@@ -47,6 +47,9 @@ final class EditorState {
     /// Taps add shapes to the selection, or take them out, instead of
     /// replacing it.
     var isSelectingMultiple = false
+    /// The groups opened to pick their members, outermost first. Their
+    /// members stand on the slide in their place while open.
+    var openGroupIDs: [SlideShape.ID] = []
     /// The shape being typed into over the slide, if any.
     var editingTextShapeID: SlideShape.ID?
     /// What is selected in the text being typed, as UTF-16 offsets.
@@ -82,9 +85,97 @@ final class EditorState {
         presentation.index(of: selectedSlideID) ?? 0
     }
 
+    /// The slide being edited, with any group opened to pick its members
+    /// standing open.
     func selectedSlide(in presentation: Presentation) -> Slide? {
+        storedSlide(in: presentation).map(opened)
+    }
+
+    /// The slide being edited, as the document holds it.
+    func storedSlide(in presentation: Presentation) -> Slide? {
         guard !presentation.slides.isEmpty else { return nil }
         return presentation.slides[min(selectedIndex(in: presentation), presentation.slides.count - 1)]
+    }
+
+    /// `slide` with the open groups opened, as far as they can be.
+    func opened(_ slide: Slide) -> Slide {
+        openGroupIDs.reduce(slide) { $0.opening($1) ?? $0 }
+    }
+
+    /// `edited`, a change to the slide with the open groups opened, gathered
+    /// back into the groups of `slide`, as the document holds it.
+    func closed(_ edited: Slide, from slide: Slide) -> Slide {
+        var levels = [slide]
+        for id in openGroupIDs {
+            guard let next = levels[levels.count - 1].opening(id) else { break }
+            levels.append(next)
+        }
+        var result = edited
+        for (level, id) in zip(levels, openGroupIDs).reversed() { result = level.closing(id, from: result) }
+        return result
+    }
+
+    /// The innermost open group, where it stands on the slide.
+    func openGroup(in presentation: Presentation) -> SlideShape? {
+        guard let id = openGroupIDs.last, let slide = storedSlide(in: presentation) else { return nil }
+        let outer = openGroupIDs.dropLast().reduce(slide) { $0.opening($1) ?? $0 }
+        return outer.shapes.first { $0.id == id }
+    }
+
+    /// What a click or tap picks, given `hit`, which finds the shape under
+    /// it on a slide. A group is picked whole; picked again, the member under
+    /// the click is picked inside it, and the group stays open while its
+    /// members are picked. With `entering` false, as for a drag, a picked
+    /// group is not opened.
+    func pick(
+        in presentation: Presentation, entering: Bool = true, hit: (Slide) -> SlideShape?
+    ) -> (shape: SlideShape?, openGroups: [SlideShape.ID]) {
+        guard let stored = storedSlide(in: presentation) else { return (nil, []) }
+        var groups = openGroupIDs
+        while !groups.isEmpty {
+            let outer = groups.dropLast().reduce(stored) { $0.opening($1) ?? $0 }
+            if case .group(let contents) = outer.shapes.first(where: { $0.id == groups.last })?.kind,
+               let opened = outer.opening(groups[groups.count - 1]) {
+                let members = Set(contents.children.map(\.id))
+                if let shape = hit(opened), members.contains(shape.id) {
+                    return entering ? enter(shape, on: opened, groups: groups, hit: hit) : (shape, groups)
+                }
+            }
+            groups.removeLast()
+        }
+        guard let shape = hit(stored) else { return (nil, []) }
+        return entering ? enter(shape, on: stored, groups: [], hit: hit) : (shape, [])
+    }
+
+    /// A group alone picked already is opened on the member under the click.
+    private func enter(
+        _ shape: SlideShape, on slide: Slide, groups: [SlideShape.ID], hit: (Slide) -> SlideShape?
+    ) -> (shape: SlideShape?, openGroups: [SlideShape.ID]) {
+        guard case .group(let contents) = shape.kind, selectedShapeIDs == [shape.id], shape.isEditable,
+              let opened = slide.opening(shape.id), let member = hit(opened),
+              contents.children.contains(where: { $0.id == member.id }) else { return (shape, groups) }
+        return (member, groups + [shape.id])
+    }
+
+    /// Picks what `pick` found, opening or closing groups to reach it.
+    func select(_ picked: (shape: SlideShape?, openGroups: [SlideShape.ID]), adding: Bool = false) {
+        if adding {
+            guard let shape = picked.shape else { return }
+            if picked.openGroups != openGroupIDs {
+                selectedShapeIDs = []
+                openGroupIDs = picked.openGroups
+            }
+            toggleSelection(shape.id)
+        } else {
+            openGroupIDs = picked.openGroups
+            selectedShapeID = picked.shape?.id
+        }
+    }
+
+    /// Steps out of the innermost open group, picking it whole.
+    func closeGroup() {
+        guard let id = openGroupIDs.popLast() else { return }
+        selectedShapeID = id
     }
 
     /// The one selected shape, or the last picked of several.
@@ -97,7 +188,10 @@ final class EditorState {
                 croppingShapeID = nil
             }
             selectedShapeIDs = newValue.map { [$0] } ?? []
-            if newValue == nil { isSelectingMultiple = false }
+            if newValue == nil {
+                isSelectingMultiple = false
+                openGroupIDs = []
+            }
             if newValue != editingTextShapeID { endEditingText() }
         }
     }
@@ -128,6 +222,7 @@ final class EditorState {
     }
 
     func selectAllShapes(in presentation: Presentation) {
+        openGroupIDs = []
         selectedShapeIDs = selectedSlide(in: presentation)?.shapes.filter { !$0.isHidden }.map(\.id) ?? []
         isSelectingMultiple = selectedShapeIDs.count > 1
         if presentedPanel == .text { presentedPanel = nil }
@@ -146,6 +241,16 @@ final class EditorState {
     func reconcile(with presentation: Presentation) {
         if presentation.index(of: selectedSlideID) == nil {
             selectedSlideID = presentation.slides.first?.id
+        }
+        if !openGroupIDs.isEmpty, let slide = storedSlide(in: presentation) {
+            var reached = slide
+            var kept: [SlideShape.ID] = []
+            for id in openGroupIDs {
+                guard let next = reached.opening(id) else { break }
+                kept.append(id)
+                reached = next
+            }
+            if kept != openGroupIDs { openGroupIDs = kept }
         }
         if !selectedShapeIDs.isEmpty {
             let existing = Set(selectedSlide(in: presentation)?.shapes.map(\.id) ?? [])
@@ -597,13 +702,20 @@ final class EditorState {
         let index = selectedIndex(in: presentation)
         guard presentation.slides.indices.contains(index), presentation.slides[index].canEditShapes else { return }
         let slideBefore = presentation.slides[index]
-        let before = Set(slideBefore.shapes.map(\.shapeID))
-        change(&presentation.slides[index])
+        let before = Set(slideBefore.shapes.flatMap(\.flattened).map(\.shapeID))
+        if openGroupIDs.isEmpty {
+            change(&presentation.slides[index])
+        } else {
+            // Members of an open group are changed where they stand, then gathered back.
+            var edited = opened(slideBefore)
+            change(&edited)
+            presentation.slides[index] = closed(edited, from: slideBefore)
+        }
         presentation.slides[index].isModified = true
         // Connectors go with the shapes they are attached to.
         presentation.slides[index].followConnections(from: slideBefore)
         // Animations go with the shapes they animate.
-        let removed = before.subtracting(presentation.slides[index].shapes.map(\.shapeID))
+        let removed = before.subtracting(presentation.slides[index].shapes.flatMap(\.flattened).map(\.shapeID))
         if presentation.slides[index].animations.contains(where: { removed.contains($0.shapeID) }) {
             presentation.slides[index].animations.removeAll { removed.contains($0.shapeID) }
             presentation.slides[index].areAnimationsModified = true

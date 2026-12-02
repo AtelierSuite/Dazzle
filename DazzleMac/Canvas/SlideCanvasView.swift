@@ -137,7 +137,7 @@ final class SlideCanvasView: NSView {
         let size = CGSize(width: slideSize.width + 2 * margin, height: slideSize.height + 2 * margin)
         if frame.size != size { setFrameSize(size) }
         // Read so that a change to any of them redraws.
-        _ = (state.selectedSlideID, state.selectedShapeIDs, state.croppingShapeID, state.selectedCell, state.isEditingCell)
+        _ = (state.selectedSlideID, state.selectedShapeIDs, state.openGroupIDs, state.croppingShapeID, state.selectedCell, state.isEditingCell)
         if !state.selectedShapeIDs.contains(where: { interaction?.originals[$0] != nil }) { interaction = nil }
         if cropDraft?.shapeID != state.croppingShapeID { cropDraft = nil }
         syncTextEditor()
@@ -170,10 +170,12 @@ final class SlideCanvasView: NSView {
             context.draw(marqueeBackdrop, in: CGRect(origin: .zero, size: slideSize))
             context.restoreGState()
         } else {
-            SlideRenderer(presentation: deck.presentation, slide: displayed, options: renderOptions(for: displayed, at: Date()))
+            let rendered = rendering(displayed)
+            SlideRenderer(presentation: deck.presentation, slide: rendered, options: renderOptions(for: rendered, at: Date()))
                 .draw(in: context, size: slideSize)
         }
         drawGuides(in: context)
+        drawOpenGroup(in: context)
         drawSelection(of: displayed, in: context)
         drawCommentPins(on: displayed, in: context)
         if let marquee {
@@ -184,6 +186,23 @@ final class SlideCanvasView: NSView {
             context.stroke(marquee)
         }
         context.restoreGState()
+    }
+
+    /// The slide as it is drawn: any open group's members back in their group.
+    private func rendering(_ displayed: Slide) -> Slide {
+        guard !state.openGroupIDs.isEmpty, let stored = state.storedSlide(in: deck.presentation) else { return displayed }
+        return state.closed(displayed, from: stored)
+    }
+
+    /// The group whose members are being picked, still marked out round them.
+    private func drawOpenGroup(in context: CGContext) {
+        guard let group = state.openGroup(in: deck.presentation) else { return }
+        withRotation(of: group, in: context) {
+            context.setStrokeColor(NSColor.controlAccentColor.withAlphaComponent(0.5).cgColor)
+            context.setLineWidth(onScreen(1))
+            context.setLineDash(phase: 0, lengths: [onScreen(4), onScreen(3)])
+            context.stroke(group.frame.points)
+        }
     }
 
     private func renderOptions(for slide: Slide, at date: Date) -> SlideRenderer.Options {
@@ -567,18 +586,19 @@ final class SlideCanvasView: NSView {
             return
         }
 
-        let hit = shape(at: point, on: slide)
         if event.clickCount >= 2 {
-            doubleClick(hit, at: point, on: slide)
+            doubleClick(at: point)
             return
         }
+        let extends = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
+        let picked = state.pick(in: deck.presentation, entering: !extends) { shape(at: point, on: $0) }
+        let hit = picked.shape
         // A click in the shape being typed into, outside its text, keeps it.
         if let editing = state.editingTextShapeID, hit?.id == editing { return }
         if state.croppingShapeID != nil, hit?.id != state.croppingShapeID { state.croppingShapeID = nil }
 
-        let extends = event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.command)
         if extends {
-            if let hit { state.toggleSelection(hit.id) }
+            state.select(picked, adding: true)
             return
         }
         // A click in a selected table picks a cell.
@@ -587,20 +607,27 @@ final class SlideCanvasView: NSView {
             let cell = layout.cell(at: point)
             if cell != state.selectedCell { state.selectCell(cell, editing: false) }
         } else if let hit, !state.isSelected(hit.id) {
-            state.selectedShapeID = hit.id
+            state.select(picked)
         } else if hit == nil {
             state.selectedShapeID = nil
         }
 
-        if let hit, hit.isEditable, slide.canEditShapes, state.isSelected(hit.id) {
+        if let hit, hit.isEditable, slide.canEditShapes, state.isSelected(hit.id), let slide = deck.selectedSlide {
             trackMove(on: slide, from: event)
         } else if hit == nil {
-            trackMarquee(on: slide, from: event)
+            trackMarquee(on: deck.selectedSlide ?? slide, from: event)
         }
     }
 
-    private func doubleClick(_ hit: SlideShape?, at point: CGPoint, on slide: Slide) {
-        guard let hit else { return }
+    private func doubleClick(at point: CGPoint) {
+        var picked = state.pick(in: deck.presentation, entering: false) { shape(at: point, on: $0) }
+        // Double-clicking a group goes straight to the member under the pointer.
+        if case .group = picked.shape?.kind {
+            state.select(picked)
+            picked = state.pick(in: deck.presentation) { shape(at: point, on: $0) }
+        }
+        if picked.shape.map({ !state.isSelected($0.id) }) == true { state.select(picked) }
+        guard let hit = picked.shape, let slide = deck.selectedSlide else { return }
         if case .table(let table) = hit.kind, hit.isEditable, slide.canEditShapes,
            let layout = tableLayout(table, shape: hit, on: slide) {
             state.selectedShapeID = hit.id
@@ -908,6 +935,8 @@ final class SlideCanvasView: NSView {
             state.croppingShapeID = nil
         } else if state.selectedCell != nil {
             state.selectCell(nil)
+        } else if !state.openGroupIDs.isEmpty {
+            state.closeGroup()
         } else {
             state.selectedShapeID = nil
         }
@@ -931,11 +960,11 @@ final class SlideCanvasView: NSView {
     // MARK: - Context menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        if let slide = deck.selectedSlide {
+        if deck.selectedSlide != nil {
             let point = slidePoint(event)
-            let hit = shape(at: point, on: slide)
-            if let hit, !state.isSelected(hit.id) { state.selectedShapeID = hit.id }
-            if hit == nil { state.selectedShapeID = nil }
+            let picked = state.pick(in: deck.presentation, entering: false) { shape(at: point, on: $0) }
+            if let hit = picked.shape, !state.isSelected(hit.id) { state.select(picked) }
+            if picked.shape == nil { state.selectedShapeID = nil }
         }
         let menu = NSMenu()
         func add(_ key: String.LocalizationValue, _ action: Selector) {
