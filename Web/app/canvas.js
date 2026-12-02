@@ -30,6 +30,38 @@ function bounds(frame, rotation = 0) {
   return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
 }
 
+/** The topmost of `shapes` under a point. */
+function hit(shapes, point) {
+  for (const node of [...shapes].reverse()) {
+    if (contains(node, node.rot ?? 0, point.x, point.y)) return node;
+  }
+  return null;
+}
+
+/** A group's member where the group shows it on the slide, turned and flipped as the group is. */
+function standing(member, group) {
+  const cx = group.x + group.w / 2;
+  const cy = group.y + group.h / 2;
+  let mx = member.x + member.w / 2;
+  let my = member.y + member.h / 2;
+  let rot = member.rot ?? 0;
+  let fh = Boolean(member.fh);
+  let fv = Boolean(member.fv);
+  if (group.fh) { mx = 2 * cx - mx; fh = !fh; rot = -rot; }
+  if (group.fv) { my = 2 * cy - my; fv = !fv; rot = -rot; }
+  const turn = ((group.rot ?? 0) * Math.PI) / 180;
+  if (turn) {
+    const dx = mx - cx;
+    const dy = my - cy;
+    mx = cx + dx * Math.cos(turn) - dy * Math.sin(turn);
+    my = cy + dx * Math.sin(turn) + dy * Math.cos(turn);
+  }
+  rot = ((((rot + (group.rot ?? 0)) % 360) + 360) % 360);
+  // Where it is drawn: inside the group's own element, before the group turns it.
+  const drawn = { x: member.x, y: member.y, groupX: (group.drawn ?? group).x, groupY: (group.drawn ?? group).y, turn: group.rot ?? 0 };
+  return { ...member, x: mx - member.w / 2, y: my - member.h / 2, rot, fh, fv, drawn };
+}
+
 function contains(frame, rotation, x, y) {
   const cx = frame.x + frame.w / 2;
   const cy = frame.y + frame.h / 2;
@@ -70,6 +102,8 @@ export class SlideCanvas extends EventTarget {
     this.scene = null;
     this.slideID = null;
     this.selection = [];
+    /** The groups opened to pick their members, outermost first. */
+    this.openGroups = [];
     this.editing = null; // { id, cell?: { r, c }, flow, timer }
     this.element.classList.add("canvas");
     this.element.tabIndex = 0;
@@ -140,35 +174,72 @@ export class SlideCanvas extends EventTarget {
 
   // MARK: - Selection
 
-  /** The slide's own shapes, topmost last, flattened to their frames. */
+  /** The slide's own shapes, topmost last, flattened to their frames, with any open group's members in its place. */
   get shapes() {
-    return this.scene?.shapes ?? [];
+    return this.opened(this.openGroups);
+  }
+
+  /** The slide's shapes with the groups `ids` opened, outermost first: each one's members standing where it shows them. */
+  opened(ids) {
+    let shapes = this.scene?.shapes ?? [];
+    for (const id of ids) {
+      const index = shapes.findIndex((node) => node.id === id);
+      const group = shapes[index];
+      if (!group?.grp) break;
+      const members = (group.children ?? []).map((child) => standing(child, group));
+      shapes = [...shapes.slice(0, index), ...members, ...shapes.slice(index + 1)];
+    }
+    return shapes;
+  }
+
+  /**
+   * What a click picks: a group whole; clicked again, the member under the pointer inside it, the group
+   * staying open while its members are picked. With `entering` false, as for a drag, a group is not opened.
+   */
+  pick(point, entering = true) {
+    const groups = [...this.openGroups];
+    while (groups.length) {
+      const group = this.opened(groups.slice(0, -1)).find((node) => node.id === groups[groups.length - 1]);
+      const node = hit(this.opened(groups), point);
+      if (node && group?.children?.some((child) => child.id === node.id)) return entering ? this.enter(node, groups, point) : { node, groups };
+      groups.pop();
+    }
+    const node = hit(this.opened([]), point);
+    if (!node) return { node: null, groups: [] };
+    return entering ? this.enter(node, [], point) : { node, groups: [] };
+  }
+
+  /** A group alone selected already opens on the member under the pointer. */
+  enter(node, groups, point) {
+    if (!node.grp || node.locked || this.selection.length !== 1 || this.selection[0] !== node.id) return { node, groups };
+    const member = hit(this.opened([...groups, node.id]), point);
+    if (!member || !node.children.some((child) => child.id === member.id)) return { node, groups };
+    return { node: member, groups: [...groups, node.id] };
+  }
+
+  shapeAt(point) {
+    return this.pick(point, false).node;
   }
 
   shape(id) {
     return this.shapes.find((node) => node.id === id) ?? null;
   }
 
-  shapeAt(point) {
-    for (const node of [...this.shapes].reverse()) {
-      if (contains(node, node.rot ?? 0, point.x, point.y)) return node;
-    }
-    return null;
-  }
-
   /** Takes the selection from the engine's state. */
   syncSelection() {
     const sel = this.engine.state?.sel;
+    this.openGroups = sel?.groups ?? [];
     this.selection = (sel?.shapes ?? []).filter((id) => this.shape(id));
     if (this.editing && !this.selection.includes(this.editing.id)) this.endEditing({ commit: false });
     this.drawOverlay();
   }
 
-  async select(ids, { slide = this.slideID } = {}) {
+  async select(ids, { slide = this.slideID, groups = ids.length ? this.openGroups : [] } = {}) {
     if (this.editing) await this.endEditing();
+    this.openGroups = groups;
     this.selection = ids;
     this.drawOverlay();
-    await this.engine.call("select", { slide, shapes: ids });
+    await this.engine.call("select", { slide, shapes: ids, groups });
     this.dispatchEvent(new CustomEvent("selection"));
   }
 
@@ -187,6 +258,16 @@ export class SlideCanvas extends EventTarget {
     for (const node of this.shapes) {
       if (!node.prompt) continue;
       // Drawn by the slide itself, dashed; nothing to add.
+    }
+    const group = this.openGroups.length
+      ? this.opened(this.openGroups.slice(0, -1)).find((node) => node.id === this.openGroups[this.openGroups.length - 1])
+      : null;
+    if (group) {
+      // The group whose members are being picked stays marked out round them.
+      make("canvas__selection is-open-group", {
+        left: `${group.x * scale}px`, top: `${group.y * scale}px`, width: `${group.w * scale}px`, height: `${group.h * scale}px`,
+        transform: group.rot ? `rotate(${group.rot}deg)` : "",
+      });
     }
     const selected = this.selection.map((id) => this.shape(id)).filter(Boolean);
     for (const node of selected) {
@@ -285,24 +366,33 @@ export class SlideCanvas extends EventTarget {
         this.drag(event, handle === "rotate" ? "rotate" : `resize:${handle}`);
         return;
       }
-      const node = this.shapeAt(point);
       const toggle = event.shiftKey || (isApple ? event.metaKey : event.ctrlKey);
+      const { node, groups } = this.pick(point, !toggle);
       if (!node) {
         if (!toggle) this.select([]);
         this.drag(event, "marquee");
         return;
       }
       if (toggle) {
-        const ids = this.selection.includes(node.id) ? this.selection.filter((id) => id !== node.id) : [...this.selection, node.id];
-        this.select(ids);
+        const current = String(groups) === String(this.openGroups) ? this.selection : [];
+        const ids = current.includes(node.id) ? current.filter((id) => id !== node.id) : [...current, node.id];
+        this.select(ids, { groups });
         return;
       }
-      if (!this.selection.includes(node.id)) this.select([node.id]);
+      if (!this.selection.includes(node.id)) this.select([node.id], { groups });
       if (!node.locked) this.drag(event, "move");
     });
-    this.element.addEventListener("dblclick", (event) => {
+    this.element.addEventListener("dblclick", async (event) => {
       if (!this.scene || this.editing) return;
-      const node = this.shapeAt(this.point(event));
+      const point = this.point(event);
+      let picked = this.pick(point, false);
+      // Double-clicking a group goes straight to the member under the pointer.
+      if (picked.node?.grp) {
+        if (!this.selection.includes(picked.node.id)) await this.select([picked.node.id], { groups: picked.groups });
+        picked = this.pick(point);
+        if (!this.selection.includes(picked.node?.id)) await this.select([picked.node.id], { groups: picked.groups });
+      }
+      const node = picked.node;
       if (!node || node.locked) return;
       if (node.kind === "table") {
         const cell = event.target.closest?.(".table__cell");
@@ -321,8 +411,8 @@ export class SlideCanvas extends EventTarget {
     });
     this.element.addEventListener("contextmenu", (event) => {
       if (event.target.closest?.("[contenteditable='true']")) return;
-      const node = this.scene ? this.shapeAt(this.point(event)) : null;
-      if (node && !this.selection.includes(node.id)) this.select([node.id]);
+      const { node, groups } = this.scene ? this.pick(this.point(event), false) : { node: null, groups: [] };
+      if (node && !this.selection.includes(node.id)) this.select([node.id], { groups });
       this.dispatchEvent(new CustomEvent("contextmenu", { detail: { event, shape: node?.id ?? null } }));
     });
   }
@@ -474,16 +564,26 @@ export class SlideCanvas extends EventTarget {
   /** Moves the drawn shapes where the drag has them, before the engine hears of it. */
   applyPreview() {
     for (const [id, frame] of Object.entries(this.preview ?? {})) {
-      const element = this.slide?.querySelector(`.shape.is-own[data-id="${id}"]`);
+      const element = this.slide?.querySelector(`.shape[data-id="${id}"]`);
       if (!element) continue;
       const node = this.shape(id);
-      element.style.left = `${frame.x}px`;
-      element.style.top = `${frame.y}px`;
+      let { x, y, rot } = frame;
+      if (node?.drawn) {
+        // A member moves within its group's element, which the group turns.
+        const turn = (-node.drawn.turn * Math.PI) / 180;
+        const dx = frame.x - node.x;
+        const dy = frame.y - node.y;
+        x = node.drawn.x + dx * Math.cos(turn) - dy * Math.sin(turn) - node.drawn.groupX;
+        y = node.drawn.y + dx * Math.sin(turn) + dy * Math.cos(turn) - node.drawn.groupY;
+        rot = (frame.rot ?? 0) - node.drawn.turn;
+      }
+      element.style.left = `${x}px`;
+      element.style.top = `${y}px`;
       element.style.width = `${frame.w}px`;
       element.style.height = `${frame.h}px`;
       const body = element.querySelector(".shape__body");
       const transforms = [];
-      if (frame.rot) transforms.push(`rotate(${frame.rot}deg)`);
+      if (rot) transforms.push(`rotate(${rot}deg)`);
       if (node?.fh || node?.fv) transforms.push(`scale(${node.fh ? -1 : 1}, ${node.fv ? -1 : 1})`);
       body.style.transform = transforms.join(" ");
       // Outlines stretch with the frame until the engine draws them again.
@@ -609,7 +709,9 @@ export class SlideCanvas extends EventTarget {
       }
       if (event.key === "Escape" && this.selection.length) {
         event.preventDefault();
-        this.select([]);
+        // Out of an open group, its member's group is picked whole.
+        const groups = this.openGroups.slice(0, -1);
+        this.select(this.openGroups.length ? [this.openGroups[this.openGroups.length - 1]] : [], { groups });
         return;
       }
       if (event.key === "Enter" && this.selection.length === 1) {
@@ -641,7 +743,7 @@ export class SlideCanvas extends EventTarget {
 
   /** The text box a shape, or one of its table cells, shows its text in. */
   textBox(id, cell) {
-    const element = this.slide?.querySelector(`.shape.is-own[data-id="${id}"]`);
+    const element = this.slide?.querySelector(`.shape[data-id="${id}"]`);
     if (!element) return null;
     if (cell) return element.querySelector(`.table__cell[data-r="${cell.r}"][data-c="${cell.c}"] .text`);
     return element.querySelector(":scope > .shape__body > .text");
@@ -653,8 +755,8 @@ export class SlideCanvas extends EventTarget {
     if (!cell && node.prompt && box?.classList.contains("text--prompt")) {
       box.remove();
       box = this.drawer.text(node.text, node);
-      this.slide.querySelector(`.shape.is-own[data-id="${node.id}"] > .shape__body`).append(box);
-      this.slide.querySelector(`.shape.is-own[data-id="${node.id}"] .shape__prompt-outline`)?.remove();
+      this.slide.querySelector(`.shape[data-id="${node.id}"] > .shape__body`).append(box);
+      this.slide.querySelector(`.shape[data-id="${node.id}"] .shape__prompt-outline`)?.remove();
     }
     return box;
   }
