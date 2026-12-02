@@ -32,6 +32,8 @@ public struct SlideShape: Identifiable, Equatable, Hashable, Sendable {
         case geometry
         /// The shapes a connector's ends are attached to.
         case connections
+        /// Which shapes a group gathers, and in what order.
+        case members
     }
 
     /// `a:stCxn` or `a:endCxn`: the shape one end of a connector is attached

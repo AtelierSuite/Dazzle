@@ -72,7 +72,7 @@ public struct ShapeWriter {
             let details = element.children.first { $0.name.hasPrefix("nv") }?.firstChild(named: "nvPr")
             if let mark = details?.firstChild(named: "ph") { details?.removeChild(mark) }
         }
-        if shape.source != nil, shape.hasEditedMembers, case .group(let group) = shape.kind {
+        if shape.source != nil, shape.hasEditedMembers || shape.edits.contains(.members), case .group(let group) = shape.kind {
             writeMembers(group.children, into: element)
         }
         return XMLLite.serialize(element, inheritedNamespaces: namespaces)
@@ -212,14 +212,24 @@ public struct ShapeWriter {
     // MARK: - Patching
 
     private mutating func writeMembers(_ members: [SlideShape], into group: XMLElement) {
-        var remaining = members
-        for child in group.children {
-            guard let id = ShapeParser.commonProperties(of: child)?.attribute("id").flatMap(Int.init),
-                  let index = remaining.firstIndex(where: { $0.shapeID == id }) else { continue }
-            let member = remaining.remove(at: index)
-            guard !member.edits.isEmpty || member.hasEditedMembers,
-                  let xml = xml(for: member), let element = fragment(xml) else { continue }
-            group.replaceChild(child, with: element)
+        let existing = group.children.compactMap { child -> (Int, XMLElement)? in
+            guard let id = ShapeParser.commonProperties(of: child)?.attribute("id").flatMap(Int.init) else { return nil }
+            return (id, child)
+        }
+        var elements = Dictionary(existing) { first, _ in first }
+        // Members go where the first of them was, after the group's own properties.
+        var position = existing.first.flatMap { first in group.children.firstIndex { $0 === first.1 } } ?? group.children.count
+        for (_, child) in existing { group.removeChild(child) }
+        position = min(position, group.children.count)
+        for member in members {
+            var element = elements.removeValue(forKey: member.shapeID)
+            if element == nil || !member.edits.isEmpty || member.hasEditedMembers,
+               let xml = xml(for: member), let written = fragment(xml) {
+                element = written
+            }
+            guard let element else { continue }
+            group.insertChild(element, at: position)
+            position += 1
         }
     }
 
@@ -262,8 +272,7 @@ public struct ShapeWriter {
         extent.setAttribute("cy", String(max(shape.frame.height, 0)))
         if offset.parent == nil { transform.insertChild(offset, at: 0) }
         if extent.parent == nil { transform.insertChild(extent, at: 1) }
-        // A group Dazzle made maps its members' space onto its frame one to one.
-        if shape.source == nil, case .group(let group) = shape.kind {
+        if case .group(let group) = shape.kind {
             transform.firstChild(named: "chOff")?.setAttribute("x", String(group.childFrame.x))
             transform.firstChild(named: "chOff")?.setAttribute("y", String(group.childFrame.y))
             transform.firstChild(named: "chExt")?.setAttribute("cx", String(max(group.childFrame.width, 0)))
