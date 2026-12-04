@@ -90,7 +90,7 @@ struct ExportController {
     private func slides(for options: ExportOptions) -> [Slide] {
         switch options.scope {
         case .current:
-            return deck.selectedSlide.map { [$0] } ?? []
+            return deck.state.storedSlide(in: deck.presentation).map { [$0] } ?? []
         case .all, .chosen:
             return presentation.slides.filter { options.includesHiddenSlides || !$0.isHidden }
         }

@@ -612,6 +612,10 @@ body {
   outline-style: dashed;
 }
 
+.canvas__selection.is-open-group {
+  outline: 1px dashed color-mix(in srgb, var(--ds-interactive) 50%, transparent);
+}
+
 .canvas__selection.is-editing {
   outline: 1px dashed var(--ds-interactive);
 }

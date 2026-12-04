@@ -192,7 +192,8 @@ struct SlideCanvas: View {
         let displayed = preview(of: slide)
         return ZStack(alignment: .topLeading) {
             TimelineView(.animation(paused: state.animationPreviewStartedAt == nil)) { timeline in
-                SlideView(presentation: presentation, slide: displayed, options: renderOptions(for: displayed, at: timeline.date))
+                let rendered = rendering(displayed)
+                SlideView(presentation: presentation, slide: rendered, options: renderOptions(for: rendered, at: timeline.date))
             }
                 .frame(width: size.width, height: size.height)
                 .clipShape(.rect(cornerRadius: 3))
@@ -220,6 +221,10 @@ struct SlideCanvas: View {
 
             if state.presentedPanel == .animations, state.animationPreviewStartedAt == nil {
                 animationBadges(on: displayed, scale: scale)
+            }
+
+            if !state.isDrawing, let group = state.openGroup(in: presentation) {
+                openGroupOutline(for: group, scale: scale)
             }
 
             if !state.isDrawing {
@@ -259,6 +264,23 @@ struct SlideCanvas: View {
             }
         }
         .coordinateSpace(.named(Self.coordinateSpace))
+    }
+
+    /// The slide as it is drawn: any open group's members back in their group.
+    private func rendering(_ displayed: Slide) -> Slide {
+        guard !state.openGroupIDs.isEmpty, let stored = state.storedSlide(in: presentation) else { return displayed }
+        return state.closed(displayed, from: stored)
+    }
+
+    /// The group whose members are being picked, still marked out round them.
+    private func openGroupOutline(for group: SlideShape, scale: CGFloat) -> some View {
+        let frame = group.frame.points
+        return Rectangle()
+            .strokeBorder(Color.accentColor.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            .frame(width: max(frame.width * scale, 1), height: max(frame.height * scale, 1))
+            .rotationEffect(.degrees(group.rotation))
+            .offset(x: frame.minX * scale, y: frame.minY * scale)
+            .allowsHitTesting(false)
     }
 
     private func renderOptions(for slide: Slide, at date: Date) -> SlideRenderer.Options {
@@ -557,25 +579,32 @@ struct SlideCanvas: View {
     private func tapGestures(on slide: Slide, scale: CGFloat) -> some Gesture {
         let doubleTap = SpatialTapGesture(count: 2).onEnded { value in
             let point = CGPoint(x: value.location.x / scale, y: value.location.y / scale)
-            guard let shape = shape(at: point, on: slide, scale: scale) else {
+            var picked = state.pick(in: presentation, entering: false) { shape(at: point, on: $0, scale: scale) }
+            guard let hit = picked.shape else {
                 // Double-tapping empty slide fits a zoomed slide back.
                 if viewport.isZoomed {
                     withAnimation(.snappy(duration: 0.3)) { viewport = Viewport() }
                 }
                 return
             }
+            // Double-tapping a group goes straight to the member under the finger.
+            if case .group = hit.kind {
+                state.select(picked)
+                picked = state.pick(in: presentation) { shape(at: point, on: $0, scale: scale) }
+            }
+            state.select(picked)
+            guard let shape = picked.shape, let slide = state.selectedSlide(in: presentation) else { return }
             if case .table(let table) = shape.kind, shape.isEditable, slide.canEditShapes {
-                state.selectedShapeID = shape.id
                 state.selectCell(tableLayout(table, shape: shape, on: slide).cell(at: point), editing: true)
             } else if shape.canHoldText, shape.isEditable, slide.canEditShapes {
                 state.beginEditingText(shape.id)
-            } else {
-                state.selectedShapeID = shape.id
             }
         }
         let singleTap = SpatialTapGesture().onEnded { value in
             let point = CGPoint(x: value.location.x / scale, y: value.location.y / scale)
-            let hit = shape(at: point, on: slide, scale: scale)
+            let adding = state.isSelectingMultiple || Self.isShiftHeld
+            let picked = state.pick(in: presentation, entering: !adding) { shape(at: point, on: $0, scale: scale) }
+            let hit = picked.shape
             // A tap in the shape being typed into belongs to the text.
             if let editing = state.editingTextShapeID, hit?.id == editing { return }
             // The tap that dismissed the menu, or the lift of the press that
@@ -603,11 +632,7 @@ struct SlideCanvas: View {
                 openMenu(at: value.location, on: slide, scale: scale)
                 return
             }
-            if state.isSelectingMultiple || Self.isShiftHeld {
-                if let hit { state.toggleSelection(hit.id) }
-            } else {
-                state.selectedShapeID = hit?.id
-            }
+            state.select(picked, adding: adding)
         }
         return doubleTap.exclusively(before: singleTap)
     }
@@ -619,12 +644,14 @@ struct SlideCanvas: View {
     private func press(at location: CGPoint, on slide: Slide, scale: CGFloat) {
         guard !state.isDrawing, interaction == nil, pinch == nil else { return }
         let point = CGPoint(x: location.x / scale, y: location.y / scale)
-        let hit = shape(at: point, on: slide, scale: scale)
+        let picked = state.pick(in: presentation, entering: false) { shape(at: point, on: $0, scale: scale) }
+        let hit = picked.shape
         // Text being typed into has the system's own menu.
         if let editing = state.editingTextShapeID, hit?.id == editing { return }
         if let hit {
-            if !state.isSelected(hit.id) { state.selectedShapeID = hit.id }
-            if case .table(let table) = hit.kind, !state.hasMultipleSelection {
+            if !state.isSelected(hit.id) { state.select(picked) }
+            if case .table(let table) = hit.kind, !state.hasMultipleSelection,
+               let slide = state.selectedSlide(in: presentation) {
                 let cell = tableLayout(table, shape: hit, on: slide).cell(at: point)
                 if cell != state.selectedCell || state.isEditingCell { state.selectCell(cell) }
             }
@@ -737,16 +764,12 @@ struct SlideCanvas: View {
                     let start = CGPoint(
                         x: (value.startLocation.x - origin.x) / scale, y: (value.startLocation.y - origin.y) / scale
                     )
-                    if let shape = shape(at: start, on: slide, scale: scale), shape.isEditable, slide.canEditShapes {
+                    let picked = state.pick(in: presentation, entering: false) { shape(at: start, on: $0, scale: scale) }
+                    if let shape = picked.shape, shape.isEditable, slide.canEditShapes {
                         // Dragging one of the selection moves the whole selection.
-                        if !state.isSelected(shape.id) {
-                            if state.isSelectingMultiple {
-                                state.toggleSelection(shape.id)
-                            } else {
-                                state.selectedShapeID = shape.id
-                            }
-                        }
-                        interaction = Interaction(shapes: slide.shapes.filter { state.isSelected($0.id) && $0.isEditable })
+                        if !state.isSelected(shape.id) { state.select(picked, adding: state.isSelectingMultiple) }
+                        let editing = state.selectedSlide(in: presentation) ?? slide
+                        interaction = Interaction(shapes: editing.shapes.filter { state.isSelected($0.id) && $0.isEditable })
                     } else if viewport.isZoomed {
                         panOrigin = viewport.pan
                     }
@@ -757,6 +780,7 @@ struct SlideCanvas: View {
                     return
                 }
                 guard var current = interaction else { return }
+                let slide = state.selectedSlide(in: presentation) ?? slide
                 var translation = CGSize(width: value.translation.width / scale, height: value.translation.height / scale)
                 // The selection as a whole settles onto nearby lines.
                 let bounds = slide.shapes.filter { current.originals[$0.id] != nil }.map(\.boundingBox)

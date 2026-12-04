@@ -127,6 +127,7 @@ final class Bridge {
                     state.endEditingText()
                     state.selectSlide(slideID)
                 }
+                if let groups = r["groups"] as? [String] { state.openGroupIDs = groups.compactMap(UUID.init(uuidString:)) }
                 if r["shapes"] != nil {
                     if state.editingTextShapeID != nil, !shapeIDs.contains(state.editingTextShapeID!) { state.endEditingText() }
                     state.selectedShapeIDs = shapeIDs
@@ -1191,6 +1192,7 @@ final class Bridge {
         var selection: [String: Any] = [
             "slide": editor.selectedSlideID?.uuidString as Any,
             "shapes": editor.selectedShapeIDs.map(\.uuidString),
+            "groups": editor.openGroupIDs.map(\.uuidString),
         ]
         if let editing = editor.editingTextShapeID { selection["editing"] = editing.uuidString }
         if let cell = editor.selectedCell { selection["cell"] = ["r": cell.row, "c": cell.column, "editing": editor.isEditingCell] }

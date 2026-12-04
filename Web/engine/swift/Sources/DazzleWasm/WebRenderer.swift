@@ -98,6 +98,7 @@ struct WebRenderer {
         switch shape.kind {
         case .group(let group):
             node["kind"] = "group"
+            node["grp"] = true
             let fill = style.fill(for: shape, sources: [])
             // Members are placed in slide space, so their lines and text keep their sizes.
             node["children"] = group.children.compactMap { member in

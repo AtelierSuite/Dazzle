@@ -901,7 +901,7 @@ struct ExportPanel: View {
     private var slides: [Slide] {
         switch options.scope {
         case .current:
-            return state.selectedSlide(in: presentation).map { [$0] } ?? []
+            return state.storedSlide(in: presentation).map { [$0] } ?? []
         case .all:
             return presentation.slides.filter { options.includesHiddenSlides || !$0.isHidden }
         case .chosen:
