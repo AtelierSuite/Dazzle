@@ -33,3 +33,8 @@ playground.xcworkspace
 Web/build/
 Web/dist/
 .wrangler/
+
+# Windows app build output (Windows/build.ps1, dotnet)
+Windows/build/
+Windows/Dazzle/bin/
+Windows/Dazzle/obj/
