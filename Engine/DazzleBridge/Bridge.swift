@@ -251,6 +251,10 @@ final class Bridge {
                 if r.keys.contains("after") { state.setAutoAdvance(r["after"] as? Double, toAll: toAll, in: &presentation) }
                 if let onClick = r["onClick"] as? Bool { state.setAdvancesOnClick(onClick, toAll: toAll, in: &presentation) }
             }
+        case "setTransition":
+            let toAll = r["toAll"] as? Bool ?? false
+            let transition = transition(named: r["effect"] as? String, direction: r["direction"] as? String, duration: r["duration"] as? Double)
+            edit { state, presentation in state.setTransition(transition, toAll: toAll, in: &presentation) }
         case "loop":
             edit { state, presentation in state.setLoopsSlideshow(r["on"] as? Bool ?? false, in: &presentation) }
         case "showSettings":
@@ -972,6 +976,55 @@ final class Bridge {
         }
     }
 
+    private static let transitionPatterns = [
+        "dissolve": "dissolve", "blinds": "blinds(horizontal)", "checkerboard": "checkerboard(across)",
+        "circle": "circle(out)", "diamond": "diamond(out)", "plus": "plus(out)", "bars": "randombar(horizontal)",
+        "wedge": "wedge", "wheel": "wheel(4)",
+    ]
+
+    private func transition(named name: String?, direction: String?, duration: Double?) -> SlideTransition? {
+        let way = direction.flatMap(SlideTransition.Direction.init(rawValue:)) ?? .left
+        let effect: SlideTransition.Effect? = switch name {
+        case "fade": .fade(throughBlack: false)
+        case "fadeBlack": .fade(throughBlack: true)
+        case "flash": .flash
+        case "push": .push(way)
+        case "wipe": .wipe(way)
+        case "cover": .cover(way)
+        case "uncover": .uncover(way)
+        case "split": .split(vertical: true, outward: true)
+        case "zoom": .zoom(outward: false)
+        case "comb": .comb(vertical: false)
+        case "morph": .morph
+        case "random": .random
+        default: name.flatMap { Self.transitionPatterns[$0] }.flatMap(AnimationFilter.init).map { .pattern($0) }
+        }
+        return effect.map { SlideTransition(effect: $0, duration: duration) }
+    }
+
+    private func transitionJSON(of slide: Slide) -> [String: Any]? {
+        guard let transition = slide.transition, transition.isAnimated else { return nil }
+        var direction: SlideTransition.Direction?
+        let name: String
+        switch transition.effect {
+        case .cut, .fade(throughBlack: true): name = "fadeBlack"
+        case .fade: name = "fade"
+        case .flash: name = "flash"
+        case .push(let way): name = "push"; direction = way
+        case .wipe(let way): name = "wipe"; direction = way
+        case .cover(let way): name = "cover"; direction = way
+        case .uncover(let way): name = "uncover"; direction = way
+        case .split: name = "split"
+        case .zoom, .newsflash: name = "zoom"
+        case .comb: name = "comb"
+        case .pattern(let filter): name = Self.transitionPatterns.first { $0.value.hasPrefix(filter.kind) }?.key ?? "other"
+        case .morph: name = "morph"
+        case .random: name = "random"
+        default: name = "other"
+        }
+        return ["effect": name, "direction": direction?.rawValue as Any, "duration": transition.duration]
+    }
+
     private func findQuery(_ r: [String: Any]) -> FindQuery {
         var query = FindQuery(text: r["text"] as? String ?? "")
         query.matchesCase = r["matchCase"] as? Bool ?? false
@@ -1398,7 +1451,7 @@ final class Bridge {
             "id": slide.id.uuidString, "layout": slide.layoutPath, "hidden": slide.isHidden,
             "background": fillJSON(slide.background.flatMap { if case .fill(let fill) = $0 { fill } else { nil } }, resolved: background.fill, style: style, placeholder: background.placeholderColor),
             "advanceAfter": slide.autoAdvanceAfter as Any, "onClick": slide.advancesOnClick, "canEdit": slide.canEditShapes,
-            "notes": slide.notes,
+            "notes": slide.notes, "transition": transitionJSON(of: slide) as Any,
         ]
         let headerFooter = editor.headerFooter(in: presentation)
         json["headerFooter"] = [

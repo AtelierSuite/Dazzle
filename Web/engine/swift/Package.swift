@@ -24,7 +24,7 @@ let package = Package(
         .executableTarget(
             name: "DazzleWasm",
             dependencies: [
-                .product(name: "DazzleEngine", package: "Engine"),
+                .product(name: "DazzleBridge", package: "Engine"),
             ],
             linkerSettings: [
                 // A reactor: no main entry point, just the exported functions.
