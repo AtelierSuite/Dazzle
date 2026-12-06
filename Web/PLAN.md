@@ -13,7 +13,7 @@ The app works end to end: start screen; new presentations; opening `.pptx`, `.pp
 | Part | Where | Notes |
 | --- | --- | --- |
 | Engine | `Engine/` (Swift package) | Shared by the Xcode project (compiled in place) and the web build. The model and both file formats build for WebAssembly; Core Graphics and Core Text drawing, ImageIO and AVFoundation stay Apple-only |
-| Editing | `Common/Editing` | `EditorState` and its extensions, compiled into the web build through `engine/swift/Sources/DazzleWasm/Shared` |
+| Editing | `Common/Editing` | `EditorState` and its extensions, compiled into the web build through `Engine/DazzleBridge/Shared` |
 | WebAssembly interface | `Web/engine/` | C exports with JSON requests, the session and scene renderer, a WASI host, the worker, a strings tool, Node smoke tests |
 | Window | `Web/app/` | Slides, canvas, navigator, inspector, slideshow and audience window, files, storage |
 | Design system | `Web/design/` | Libretto's and Tables' tokens, components, menus and lint, in Dazzle's orange, with slides and a presenter view |

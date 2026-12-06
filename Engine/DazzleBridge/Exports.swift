@@ -1,6 +1,7 @@
 import Foundation
 
-// The engine's whole interface to JavaScript: a C ABI with no dependencies.
+// The engine's whole interface to its host (the web page's worker, or the
+// Windows app): a C ABI with no dependencies.
 //
 // The host copies a UTF-8 JSON request (and optionally a byte payload, such as
 // a file being opened) into memory it allocated with `dazzle_alloc`, then calls
@@ -24,6 +25,19 @@ private struct Buffer {
     }
 }
 
+/// Handles a request as the main actor. The host makes every call from one
+/// thread: the only one WebAssembly has, and on Windows one the app keeps for
+/// the engine, which isn't the process's main thread, so isn't checked.
+private func handle(_ request: Data, payload: Data?) -> (json: Data, payload: Data?) {
+    typealias Response = (json: Data, payload: Data?)
+    let body: @MainActor () -> Response = { Bridge.shared.handle(request, payload: payload) }
+    #if os(Windows)
+    return withoutActuallyEscaping(body) { unsafeBitCast($0, to: (() -> Response).self)() }
+    #else
+    return MainActor.assumeIsolated(body)
+    #endif
+}
+
 @_expose(wasm, "dazzle_alloc")
 @_cdecl("dazzle_alloc")
 public func dazzleAlloc(_ size: Int32) -> UnsafeMutableRawPointer {
@@ -44,8 +58,7 @@ public func dazzleCall(
 ) -> Int32 {
     let requestData = Data(bytes: request, count: Int(requestLength))
     let inputData = input.map { Data(bytes: $0, count: Int(inputLength)) }
-    // The engine runs on the one thread WebAssembly has, which is the main actor's.
-    let (json, output) = MainActor.assumeIsolated { Bridge.shared.handle(requestData, payload: inputData) }
+    let (json, output) = handle(requestData, payload: inputData)
     response.replace(with: json)
     payload.replace(with: output ?? Data())
     return 0
