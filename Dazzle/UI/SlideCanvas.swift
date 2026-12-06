@@ -147,7 +147,8 @@ struct SlideCanvas: View {
                     .contentShape(.rect)
                 if let slide = state.selectedSlide(in: presentation) {
                     canvas(for: slide, scale: scale, size: size, fitting: fitting)
-                        .frame(width: size.width, height: size.height)
+                        // Shapes running past the slide mustn't move it off centre.
+                        .frame(width: size.width, height: size.height, alignment: .topLeading)
                         .scaleEffect(shown.zoom / viewport.zoom)
                         .position(x: fitting.center.x + shown.pan.width, y: fitting.center.y + shown.pan.height)
                         .animation(.snappy(duration: 0.3), value: isRaised)
