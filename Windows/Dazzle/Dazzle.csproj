@@ -29,7 +29,8 @@
     <StringsDir Condition="'$(StringsDir)' == ''">$(MSBuildProjectDirectory)\..\build\strings</StringsDir>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.*" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.8.*" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.8.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.*" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.*" />
   </ItemGroup>
@@ -39,4 +40,12 @@
     <Content Include="$(EngineDir)\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(StringsDir)\*.json" Link="Strings\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="PruneUnusedFiles" AfterTargets="Publish">
+    <ItemGroup>
+      <_UnusedLanguageFiles Include="$(PublishDir)*\*.mui" Exclude="$(PublishDir)en-us\*;$(PublishDir)ja-JP\*;$(PublishDir)ko-KR\*;$(PublishDir)zh-CN\*;$(PublishDir)zh-TW\*" />
+      <_UnusedFiles Include="$(PublishDir)createdump.exe;$(PublishDir)mscordaccore*.dll;$(PublishDir)mscordbi.dll;$(PublishDir)Microsoft.DiaSymReader.Native.*.dll;$(PublishDir)*.pdb" />
+    </ItemGroup>
+    <RemoveDir Directories="@(_UnusedLanguageFiles->'%(RootDir)%(Directory)'->Distinct())" />
+    <Delete Files="@(_UnusedFiles)" />
+  </Target>
 </Project>
