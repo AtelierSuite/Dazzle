@@ -40,4 +40,12 @@
     <Content Include="$(EngineDir)\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(StringsDir)\*.json" Link="Strings\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="PruneUnusedFiles" AfterTargets="Publish">
+    <ItemGroup>
+      <_UnusedLanguageFiles Include="$(PublishDir)*\*.mui" Exclude="$(PublishDir)en-us\*;$(PublishDir)ja-JP\*;$(PublishDir)ko-KR\*;$(PublishDir)zh-CN\*;$(PublishDir)zh-TW\*" />
+      <_UnusedFiles Include="$(PublishDir)createdump.exe;$(PublishDir)mscordaccore*.dll;$(PublishDir)mscordbi.dll;$(PublishDir)Microsoft.DiaSymReader.Native.*.dll;$(PublishDir)*.pdb" />
+    </ItemGroup>
+    <RemoveDir Directories="@(_UnusedLanguageFiles->'%(RootDir)%(Directory)'->Distinct())" />
+    <Delete Files="@(_UnusedFiles)" />
+  </Target>
 </Project>
