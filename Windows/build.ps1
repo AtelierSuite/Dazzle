@@ -27,6 +27,35 @@ function Invoke-Checked([string]$command, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$command failed ($LASTEXITCODE)." }
 }
 
+function Get-DllImports([string]$path) {
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+    $sectionCount = [BitConverter]::ToUInt16($bytes, $pe + 6)
+    $optional = $pe + 24
+    $is64 = [BitConverter]::ToUInt16($bytes, $optional) -eq 0x20B
+    $importRva = [BitConverter]::ToUInt32($bytes, $optional + $(if ($is64) { 120 } else { 104 }))
+    $sections = $optional + [BitConverter]::ToUInt16($bytes, $pe + 20)
+    $toOffset = {
+        param([uint32]$rva)
+        for ($i = 0; $i -lt $sectionCount; $i++) {
+            $s = $sections + 40 * $i
+            $va = [BitConverter]::ToUInt32($bytes, $s + 12)
+            $size = [Math]::Max([BitConverter]::ToUInt32($bytes, $s + 8), [BitConverter]::ToUInt32($bytes, $s + 16))
+            if ($rva -ge $va -and $rva -lt $va + $size) { return [int]($rva - $va + [BitConverter]::ToUInt32($bytes, $s + 20)) }
+        }
+        return -1
+    }
+    if ($importRva -eq 0) { return }
+    $entry = & $toOffset $importRva
+    while ($entry -ge 0 -and ($nameRva = [BitConverter]::ToUInt32($bytes, $entry + 12)) -ne 0) {
+        $start = & $toOffset $nameRva
+        $end = $start
+        while ($bytes[$end] -ne 0) { $end++ }
+        [Text.Encoding]::ASCII.GetString($bytes, $start, $end - $start)
+        $entry += 20
+    }
+}
+
 if (-not $SkipStrings -and (-not $SkipEngine -or -not (Test-Path $stringsDir))) {
     Write-Host "Converting strings..."
     $catalogues = @(
@@ -83,6 +112,18 @@ foreach ($architecture in $Architecture) {
             if ($redistributable) { Copy-Item (Join-Path $redistributable.FullName "*.dll") $engine }
         }
         Copy-Item (Join-Path $scratch "$triple\release\DazzleCore.dll") $engine
+
+        # Keep only the runtime DLLs the engine loads.
+        $needed = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $queue = [Collections.Generic.Queue[string]]::new()
+        $queue.Enqueue("DazzleCore.dll")
+        while ($queue.Count -gt 0) {
+            $name = $queue.Dequeue()
+            $path = Join-Path $engine $name
+            if (-not (Test-Path $path) -or -not $needed.Add($name)) { continue }
+            foreach ($import in Get-DllImports $path) { $queue.Enqueue($import) }
+        }
+        Get-ChildItem $engine -Filter *.dll | Where-Object { -not $needed.Contains($_.Name) } | Remove-Item -Force
     }
 
     Write-Host "Building the app for $architecture..."
