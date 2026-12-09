@@ -75,6 +75,8 @@ struct WebRenderer {
             "id": shape.id.uuidString, "sid": shape.shapeID, "name": shape.name,
             "x": n(frame.minX), "y": n(frame.minY), "w": n(frame.width), "h": n(frame.height),
         ]
+        node["says"] = shape.accessibilityLabel
+        node["what"] = shape.accessibilityKind
         if shape.rotation != 0 { node["rot"] = shape.rotation }
         if shape.flipsHorizontally { node["fh"] = true }
         if shape.flipsVertically { node["fv"] = true }

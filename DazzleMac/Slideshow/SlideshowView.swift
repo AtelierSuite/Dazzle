@@ -76,6 +76,7 @@ final class SlideshowView: NSView {
         updatePlayers()
         updateLinkTooltips()
         setAccessibilityLabel(session.currentSlide?.title ?? String(localized: "Slide.Untitled"))
+        setAccessibilityValue(session.currentSlide?.accessibilitySummary)
         needsDisplay = true
     }
 

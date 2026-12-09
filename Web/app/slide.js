@@ -288,6 +288,19 @@ export class SlideDrawer {
     outer.dataset.kind = node.kind;
     if (node.art) outer.classList.add("is-artwork");
     if (node.ph) outer.dataset.placeholder = node.ph;
+    if (node.art) {
+      outer.setAttribute("aria-hidden", "true");
+    } else if (context.editing) {
+      // On the canvas a shape is one thing to pick, named for what it says or shows.
+      outer.id = `shape-${node.id}`;
+      outer.setAttribute("role", "group");
+      outer.setAttribute("aria-label", node.says ?? node.name ?? "");
+      if (node.what) outer.setAttribute("aria-roledescription", node.what);
+    } else if (node.kind !== "shape" && node.kind !== "table" && node.says) {
+      // In a slideshow text is read as it stands; what has none is named.
+      outer.setAttribute("role", "img");
+      outer.setAttribute("aria-label", node.says);
+    }
     Object.assign(outer.style, {
       left: `${node.x - origin.x}px`, top: `${node.y - origin.y}px`, width: `${node.w}px`, height: `${node.h}px`,
     });

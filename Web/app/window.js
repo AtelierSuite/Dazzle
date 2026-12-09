@@ -145,6 +145,7 @@ export class PresentationWindow {
     this.media = new MediaStore(engine);
     this.build();
     this.canvas = new SlideCanvas(this.root.querySelector(".app__canvas"), engine, this.media);
+    this.canvas.element.setAttribute("aria-label", t("Mac.Canvas.Accessibility"));
     this.navigator = new SlideNavigator(this.root.querySelector(".app__navigator"), engine, this.media, {
       t, menu: (ids) => this.slideMenu(ids), sectionMenu: (id) => this.sectionMenu(id),
     });

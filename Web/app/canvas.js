@@ -245,6 +245,10 @@ export class SlideCanvas extends EventTarget {
 
   drawOverlay() {
     this.overlay.replaceChildren();
+    // A screen reader follows the keyboard to the shape it has picked.
+    const picked = this.selection[this.selection.length - 1];
+    if (picked && this.slide?.querySelector(`#shape-${CSS.escape(picked)}`)) this.element.setAttribute("aria-activedescendant", `shape-${picked}`);
+    else this.element.removeAttribute("aria-activedescendant");
     if (!this.scene) return;
     const scale = this.scale;
     const make = (className, style = {}) => {

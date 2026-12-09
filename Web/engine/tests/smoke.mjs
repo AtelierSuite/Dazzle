@@ -2237,6 +2237,16 @@ test("opens a Keynote package as its files zipped up, and saves them back", () =
   assert.deepEqual([...saved.get("Data/poster.png")], [...PIXEL]);
 });
 
+test("names each shape for a screen reader", () => {
+  const { state } = call("new", { name: "Named.pptx" });
+  const scene = call("scene", { slide: state.slides[0].id, editing: true }).result;
+  assert.ok(scene.shapes.length > 0);
+  for (const node of scene.shapes) {
+    assert.ok(node.says, "what it says or shows");
+    assert.equal(node.what, "Text Box");
+  }
+});
+
 test("chooses a slide's transition, changes it and saves it", () => {
   const { result } = call("new", { name: "Transitions.pptx" });
   const choices = result.choices.transitions;

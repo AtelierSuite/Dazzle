@@ -697,12 +697,21 @@ struct SlideCanvas: View {
                 .offset(x: box.minX * scale, y: box.minY * scale)
                 .allowsHitTesting(false)
                 .accessibilityElement()
-                .accessibilityLabel(Self.accessibilityLabel(of: shape))
-                .accessibilityValue(shape.isEditable ? "" : String(localized: "Canvas.Locked"))
+                .accessibilityLabel(shape.accessibilityLabel)
+                .accessibilityValue(
+                    shape.isEditable ? shape.accessibilityKind : shape.accessibilityKind + ", " + String(localized: "Canvas.Locked")
+                )
                 .accessibilityAddTraits(state.isSelected(shape.id) ? [.isButton, .isSelected] : .isButton)
                 .accessibilityIdentifier("canvasShape.\(shape.shapeID)")
                 .accessibilityAction { state.selectedShapeID = shape.id }
-                .accessibilityActions { menuActions(for: shape) }
+                .accessibilityActions {
+                    if shape.isEditable, slide.canEditShapes {
+                        ForEach(ShapeAdjustment.allCases) { adjustment in
+                            Button(adjustment.label) { state.adjust(shape.id, adjustment, in: &presentation) }
+                        }
+                    }
+                    menuActions(for: shape)
+                }
         }
     }
 
@@ -726,13 +735,6 @@ struct SlideCanvas: View {
                 }
             }
         }
-    }
-
-    private static func accessibilityLabel(of shape: SlideShape) -> String {
-        if let text = shape.text?.plainText.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            return text
-        }
-        return shape.name
     }
 
     /// Whether a hardware keyboard's Shift key is down. SwiftUI's taps do
