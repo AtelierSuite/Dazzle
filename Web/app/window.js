@@ -1525,10 +1525,7 @@ export class PresentationWindow {
       if (isNew || (!pageEdit && changed.includes(current))) await this.canvas.refresh();
       this.refreshInspector();
     });
-    this.engine.addEventListener("fatal", () => this.showMessage(t("Web.Error.Engine"), "error", {
-      action: { label: t("Web.Error.Reload"), run: () => location.reload() },
-      sticky: true,
-    }));
+    this.engine.addEventListener("fatal", () => this.crashed());
     this.navigator.addEventListener("pick", (event) => this.pickSlide(event.detail));
     this.navigator.addEventListener("move", (event) => this.engine.call("moveSlides", event.detail));
     this.navigator.addEventListener("moveSection", (event) => this.engine.call("moveSection", event.detail));
@@ -1666,7 +1663,7 @@ export class PresentationWindow {
   // MARK: - Messages
 
   showMessage(text, kind = "info", { action = null, sticky = false } = {}) {
-    if (!text) return;
+    if (!text || this.hasCrashed) return;
     const banner = document.createElement("div");
     banner.className = `ds-notification ds-notification--${kind === "info" ? "info" : kind} app__banner`;
     banner.setAttribute("role", kind === "error" ? "alert" : "status");
@@ -1732,11 +1729,36 @@ export class PresentationWindow {
     const backdrop = document.createElement("div");
     backdrop.className = "ds-sheet-backdrop app__sheet-backdrop";
     backdrop.innerHTML = html;
+    if (this.hasCrashed) return backdrop;
     backdrop.addEventListener("keydown", (event) => event.key === "Escape" && dismissSheet(backdrop));
     backdrop.querySelector("[data-cancel]")?.addEventListener("click", () => dismissSheet(backdrop));
     this.root.append(backdrop);
     backdrop.querySelector("input, [type=submit], button")?.focus();
     return backdrop;
+  }
+
+  /** Once the engine has trapped nothing more can be done but reload. */
+  crashed() {
+    if (this.hasCrashed) return;
+    this.slideshow.end();
+    for (const sheet of this.root.querySelectorAll(".ds-sheet-backdrop")) sheet.remove();
+    this.banners.replaceChildren();
+    this.hasCrashed = true;
+    const backdrop = document.createElement("div");
+    backdrop.className = "ds-sheet-backdrop app__sheet-backdrop";
+    backdrop.innerHTML = `
+      <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="crash-message">
+        <div class="ds-sheet__body">
+          <svg class="ds-alert__icon" viewBox="0 0 16 16" aria-hidden="true">${ICONS.warning}</svg>
+          <div><p class="ds-sheet__message" id="crash-message">${escapeHTML(t("Web.Error.Engine"))}</p></div>
+        </div>
+        <div class="ds-sheet__buttons"><button class="ds-button ds-button--primary" type="button">${escapeHTML(t("Web.Error.Reload"))}</button></div>
+      </div>`;
+    const reload = backdrop.querySelector("button");
+    reload.addEventListener("click", () => location.reload());
+    backdrop.addEventListener("keydown", (event) => event.key === "Tab" && event.preventDefault());
+    this.root.append(backdrop);
+    reload.focus();
   }
 
   showAbout() {
