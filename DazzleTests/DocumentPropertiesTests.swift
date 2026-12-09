@@ -129,7 +129,7 @@ struct DocumentPropertiesTests {
         EditorState().setProperty(.author, to: "Ada", in: &presentation)
         let saved = try PPTXWriter.data(from: presentation.stampedForSaving(by: "Grace"))
         let parts = try ZipArchive.entries(in: saved)
-        let paths = DocumentPropertiesXML.paths(in: parts)
+        let paths = DocumentPropertiesXML.paths(in: PackageParts(parts))
         #expect(paths.core == "docProps/core.xml")
         #expect(paths.app == nil, "no company, so no extended properties")
         #expect(try text(saved, "[Content_Types].xml").contains(DocumentPropertiesXML.coreContentType))

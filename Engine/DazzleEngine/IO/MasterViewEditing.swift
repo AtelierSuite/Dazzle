@@ -20,8 +20,8 @@ extension Presentation {
     }
 
     /// Every part as it stands: read, added or replaced, and not removed.
-    private var currentParts: [String: Data] {
-        var parts = package.parts.merging(addedParts) { _, added in added }
+    private var currentParts: PackageParts {
+        var parts = package.parts.merging(addedParts)
         for path in removedParts { parts[path] = nil }
         return parts
     }

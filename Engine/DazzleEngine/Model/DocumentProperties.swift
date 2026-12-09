@@ -122,7 +122,7 @@ public enum DocumentPropertiesXML {
 
     /// The properties in a package's core and extended property parts, found
     /// through the package's own relationships.
-    public static func properties(in parts: [String: Data]) -> DocumentProperties {
+    public static func properties(in parts: PackageParts) -> DocumentProperties {
         var properties = DocumentProperties()
         let (corePath, appPath) = paths(in: parts)
         if let data = corePath.flatMap({ parts[$0] }), let root = try? XMLLite.parse(data) {
@@ -148,7 +148,7 @@ public enum DocumentPropertiesXML {
     }
 
     /// Where the package keeps its core and extended properties.
-    public static func paths(in parts: [String: Data]) -> (core: String?, app: String?) {
+    public static func paths(in parts: PackageParts) -> (core: String?, app: String?) {
         let relationships = Relationship.parse(parts["_rels/.rels"])
         func path(_ type: String) -> String? {
             relationships.first { $0.type == type && !$0.isExternal }.map { PackagePath.resolve($0.target, from: "") }

@@ -76,7 +76,7 @@ public enum ZipArchive {
 
     /// Reads every entry, in the order the central directory lists them.
     public static func orderedEntries(in data: Data) throws -> [(path: String, data: Data)] {
-        try read(data).entries
+        try storedEntries(in: data).map { ($0.path, try $0.entry.contents(named: $0.path)) }
     }
 
     /// Reads every entry, along with the deflated payloads `archive(entries:compresses:reusing:)`
@@ -84,31 +84,14 @@ public enum ZipArchive {
     public static func entriesKeepingPayloads(
         in data: Data
     ) throws -> (entries: [String: Data], reusable: [String: CompressedEntry]) {
-        let contents = try read(data)
-        let entries = Dictionary(contents.entries.map { ($0.path, $0.data) }, uniquingKeysWith: { _, last in last })
-        return (entries, contents.reusable)
-    }
-
-    private static func read(
-        _ data: Data
-    ) throws -> (entries: [(path: String, data: Data)], reusable: [String: CompressedEntry]) {
-        var result: [(path: String, data: Data)] = []
+        var entries: [String: Data] = [:]
         var reusable: [String: CompressedEntry] = [:]
-        for entry in try directoryRecords(in: data) {
-            let record = entry.record
-            // Bit 0 of the general purpose flags means the entry's bytes are
-            // encrypted; decompressing them anyway would yield noise.
-            guard record.flags & 1 == 0 else { throw ZipError.encryptedEntry(record.name) }
-            guard !record.name.hasSuffix("/") else { continue }
-            let payload = try storedPayload(entry.bytes, record: record)
-            result.append((record.name, try extract(payload, record: record)))
-            // Media is stored rather than deflated on save, so holding its payload would only cost memory.
-            reusable[record.name] = record.method == 8 && !isAlreadyCompressed(path: record.name)
-                ? CompressedEntry(method: 8, crc: record.crc, uncompressedSize: record.uncompressedSize, payload: payload)
-                : nil
+        for (path, entry) in try storedEntries(in: data) {
+            entries[path] = try entry.contents(named: path)
+            // Media is stored rather than deflated on save, so its payload is no use.
+            reusable[path] = entry.method == 8 && !isAlreadyCompressed(path: path) ? entry : nil
         }
-        guard !result.isEmpty else { throw ZipError.notAnArchive }
-        return (result, reusable)
+        return (entries, reusable)
     }
 
     /// One entry of an existing archive, kept exactly as it sits on disk:
@@ -121,44 +104,112 @@ public enum ZipArchive {
         public let uncompressedSize: Int
         /// The entry's bytes as stored: the compressed payload for method 8.
         public let payload: Data
+
+        /// The entry's contents, inflated if it is deflated. The checksum is
+        /// what catches a stream that stopped early; `verifies` off skips it.
+        public func contents(named name: String = "", verifies: Bool = true) throws -> Data {
+            let content: Data
+            switch method {
+            case 0:
+                content = payload
+            case 8:
+                // An entry that deflates to nothing decodes to zero bytes, which the
+                // Compression framework reports the same way it reports failure. A
+                // zero size with a real CRC means the writer just omitted the size.
+                if uncompressedSize == 0, crc == 0 {
+                    content = Data()
+                } else if let inflated = ZipArchive.inflate(payload, expectedSize: uncompressedSize) {
+                    content = inflated
+                } else {
+                    throw ZipError.decompressionFailed(name)
+                }
+            default:
+                throw ZipError.unsupportedCompression(method)
+            }
+            guard !verifies || ZipArchive.crc32(content) == crc else { throw ZipError.corruptEntry(name) }
+            return content
+        }
     }
 
     /// Every entry of an archive with its stored payload, path-keyed, for
     /// inspecting how an archive stores them.
     public static func compressedEntries(in data: Data) throws -> [String: CompressedEntry] {
-        var result: [String: CompressedEntry] = [:]
-        for entry in try directoryRecords(in: data) {
-            let record = entry.record
-            guard record.flags & 1 == 0, !record.name.hasSuffix("/") else { continue }
-            let payload = try storedPayload(entry.bytes, record: record)
-            result[record.name] = CompressedEntry(
-                method: record.method, crc: record.crc,
-                uncompressedSize: record.uncompressedSize, payload: payload
+        Dictionary(try storedEntries(in: data, skipsEncrypted: true).map { ($0.path, $0.entry) }, uniquingKeysWith: { _, last in last })
+    }
+
+    /// Every entry as the archive stores it, in the order the central
+    /// directory lists them, read from the directory alone: nothing is
+    /// inflated, and each payload is the archive's own bytes, not a copy.
+    public static func storedEntries(
+        in data: Data, skipsEncrypted: Bool = false
+    ) throws -> [(path: String, entry: CompressedEntry)] {
+        let located: [(record: DirectoryRecord, payload: Range<Int>)] = try data.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            guard !bytes.starts(with: compoundFileSignature) else { throw ZipError.protectedOrLegacyPresentation }
+            guard let directoryStart = locateCentralDirectory(bytes) else { throw ZipError.notAnArchive }
+            var located: [(record: DirectoryRecord, payload: Range<Int>)] = []
+            var offset = directoryStart
+            while offset + 46 <= bytes.count, readUInt32(bytes, offset) == centralDirectorySignature {
+                let record = try directoryRecord(bytes, at: offset)
+                offset += record.length
+                // Bit 0 of the general purpose flags means the entry's bytes are
+                // encrypted; decompressing them anyway would yield noise.
+                if record.flags & 1 != 0 {
+                    if skipsEncrypted { continue }
+                    throw ZipError.encryptedEntry(record.name)
+                }
+                guard !record.name.hasSuffix("/") else { continue }
+                located.append((record, try payloadRange(bytes, record: record)))
+            }
+            return located
+        }
+        guard !located.isEmpty else { throw ZipError.notAnArchive }
+        let source = Source(data)
+        return located.map { record, payload in
+            (record.name, CompressedEntry(
+                method: record.method, crc: record.crc, uncompressedSize: record.uncompressedSize, payload: source.view(payload)
+            ))
+        }
+    }
+
+    /// An archive's bytes, for handing out parts of without copying them.
+    private struct Source {
+        #if canImport(Darwin)
+        private final class Owner: @unchecked Sendable {
+            let data: NSData
+            init(_ data: NSData) { self.data = data }
+        }
+
+        private let owner: Owner
+
+        init(_ data: Data) {
+            owner = Owner(data as NSData)
+        }
+
+        func view(_ range: Range<Int>) -> Data {
+            guard !range.isEmpty else { return Data() }
+            return Data(
+                bytesNoCopy: UnsafeMutableRawPointer(mutating: owner.data.bytes + range.lowerBound), count: range.count,
+                deallocator: .custom { [owner] _, _ in withExtendedLifetime(owner) {} }
             )
         }
-        guard !result.isEmpty else { throw ZipError.notAnArchive }
-        return result
-    }
+        #else
+        private let data: Data
 
-    /// The central directory records of an archive, each with the whole file
-    /// for slicing payloads out of.
-    private static func directoryRecords(in data: Data) throws -> [(bytes: [UInt8], record: DirectoryRecord)] {
-        let bytes = [UInt8](data)
-        guard !bytes.starts(with: compoundFileSignature) else { throw ZipError.protectedOrLegacyPresentation }
-        guard let directoryStart = locateCentralDirectory(bytes) else { throw ZipError.notAnArchive }
-
-        var records: [(bytes: [UInt8], record: DirectoryRecord)] = []
-        var offset = directoryStart
-        while offset + 46 <= bytes.count, readUInt32(bytes, offset) == centralDirectorySignature {
-            let record = try directoryRecord(bytes, at: offset)
-            records.append((bytes, record))
-            offset += record.length
+        init(_ data: Data) {
+            self.data = data
         }
-        return records
+
+        func view(_ range: Range<Int>) -> Data {
+            data.subdata(in: (data.startIndex + range.lowerBound)..<(data.startIndex + range.upperBound))
+        }
+        #endif
     }
 
-    /// The stored (possibly compressed) bytes of an entry, without inflating.
-    private static func storedPayload(_ bytes: [UInt8], record: DirectoryRecord) throws -> Data {
+    private typealias Bytes = UnsafeBufferPointer<UInt8>
+
+    /// Where an entry's stored (possibly compressed) bytes sit in the archive.
+    private static func payloadRange(_ bytes: Bytes, record: DirectoryRecord) throws -> Range<Int> {
         guard record.localHeaderOffset >= 0, record.localHeaderOffset + 30 <= bytes.count,
               readUInt32(bytes, record.localHeaderOffset) == localHeaderSignature else {
             throw ZipError.corruptEntry(record.name)
@@ -169,7 +220,7 @@ public enum ZipArchive {
         guard record.compressedSize >= 0, start + record.compressedSize <= bytes.count else {
             throw ZipError.corruptEntry(record.name)
         }
-        return Data(bytes[start..<(start + record.compressedSize)])
+        return start..<(start + record.compressedSize)
     }
 
     /// Everything one central directory record says about a single entry.
@@ -185,7 +236,7 @@ public enum ZipArchive {
         var length: Int
     }
 
-    private static func directoryRecord(_ bytes: [UInt8], at offset: Int) throws -> DirectoryRecord {
+    private static func directoryRecord(_ bytes: Bytes, at offset: Int) throws -> DirectoryRecord {
         let nameLength = Int(readUInt16(bytes, offset + 28))
         let extraLength = Int(readUInt16(bytes, offset + 30))
         let commentLength = Int(readUInt16(bytes, offset + 32))
@@ -228,7 +279,7 @@ public enum ZipArchive {
 
     /// Locates the body of the ZIP64 extended information field inside an extra
     /// field block, returning a cursor over its 64-bit values.
-    private static func zip64ExtraField(_ bytes: [UInt8], in range: Range<Int>) -> Zip64Cursor? {
+    private static func zip64ExtraField(_ bytes: Bytes, in range: Range<Int>) -> Zip64Cursor? {
         var offset = range.lowerBound
         while offset + 4 <= range.upperBound {
             let identifier = readUInt16(bytes, offset)
@@ -246,7 +297,7 @@ public enum ZipArchive {
         let end: Int
     }
 
-    private static func readZip64Value(_ bytes: [UInt8], at cursor: inout Zip64Cursor, name: String) throws -> Int {
+    private static func readZip64Value(_ bytes: Bytes, at cursor: inout Zip64Cursor, name: String) throws -> Int {
         guard cursor.offset + 8 <= cursor.end else { throw ZipError.corruptEntry(name) }
         let value = readUInt64(bytes, cursor.offset)
         guard value <= UInt64(Int.max) else { throw ZipError.corruptEntry(name) }
@@ -254,37 +305,9 @@ public enum ZipArchive {
         return Int(value)
     }
 
-    private static func extract(_ payload: Data, record: DirectoryRecord) throws -> Data {
-        let name = record.name
-
-        let content: Data
-        switch record.method {
-        case 0:
-            content = payload
-        case 8:
-            // An entry that deflates to nothing decodes to zero bytes, which the
-            // Compression framework reports the same way it reports failure. A
-            // zero size with a real CRC means the writer just omitted the size.
-            if record.uncompressedSize == 0, record.crc == 0 {
-                content = Data()
-            } else if let inflated = inflate(payload, expectedSize: record.uncompressedSize) {
-                content = inflated
-            } else {
-                throw ZipError.decompressionFailed(name)
-            }
-        default:
-            throw ZipError.unsupportedCompression(record.method)
-        }
-
-        // The CRC is the only thing that catches a stream which merely stopped
-        // early: a truncated DEFLATE body still decodes, just to fewer bytes.
-        guard crc32(content) == record.crc else { throw ZipError.corruptEntry(name) }
-        return content
-    }
-
     /// Scans backwards for the end-of-central-directory record, preferring the
     /// ZIP64 record behind it when the archive has one.
-    private static func locateCentralDirectory(_ bytes: [UInt8]) -> Int? {
+    private static func locateCentralDirectory(_ bytes: Bytes) -> Int? {
         guard bytes.count >= 22 else { return nil }
         let lowerBound = max(0, bytes.count - 22 - 65_535)
         var offset = bytes.count - 22
@@ -305,7 +328,7 @@ public enum ZipArchive {
 
     /// Follows the ZIP64 locator that sits immediately before the classic
     /// end-of-central-directory record.
-    private static func zip64CentralDirectoryStart(_ bytes: [UInt8], endOfCentralDirectory: Int) -> Int? {
+    private static func zip64CentralDirectoryStart(_ bytes: Bytes, endOfCentralDirectory: Int) -> Int? {
         let locator = endOfCentralDirectory - 20
         guard locator >= 0, readUInt32(bytes, locator) == zip64LocatorSignature else { return nil }
 
@@ -315,7 +338,7 @@ public enum ZipArchive {
         return offsetWithin(bytes, readUInt64(bytes, record + 48))
     }
 
-    private static func offsetWithin(_ bytes: [UInt8], _ value: UInt64) -> Int? {
+    private static func offsetWithin(_ bytes: Bytes, _ value: UInt64) -> Int? {
         guard value <= UInt64(bytes.count) else { return nil }
         return Int(value)
     }
@@ -346,26 +369,52 @@ public enum ZipArchive {
     public static func archive(
         entries: [(path: String, data: Data)], compresses: Bool = true, reusing reusable: [String: CompressedEntry] = [:]
     ) throws -> Data {
+        try archive(contents: entries.map { ($0.path, .data($0.data)) }, compresses: compresses, reusing: reusable)
+    }
+
+    /// What an entry of a new archive is made from.
+    public enum Content: Sendable {
+        case data(Data)
+        /// An entry of another archive, copied as it sits there.
+        case stored(CompressedEntry)
+    }
+
+    public static func archive(
+        contents: [(path: String, content: Content)], compresses: Bool = true, reusing reusable: [String: CompressedEntry] = [:]
+    ) throws -> Data {
         var output = Data()
         var directory = Data()
         var count: UInt16 = 0
 
-        for entry in entries {
+        for entry in contents {
             let nameBytes = Array(entry.path.utf8)
-            let crc = crc32(entry.data)
             let localOffset = UInt32(output.count)
 
-            var payload = entry.data
+            var payload: Data
             var method: UInt16 = 0
-            if let stored = reusable[entry.path], stored.method == 0 || (compresses && stored.method == 8),
-               stored.crc == crc, stored.uncompressedSize == entry.data.count {
-                // Unchanged since it was read: keep its compressed bytes.
-                payload = stored.payload
-                method = stored.method
-            } else if compresses, entry.data.count > 64, !isAlreadyCompressed(path: entry.path),
-                      let deflated = deflate(entry.data), deflated.count < entry.data.count {
-                payload = deflated
-                method = 8
+            let crc: UInt32
+            let size: Int
+            var data: Data?
+            switch entry.content {
+            case .stored(let stored) where stored.method == 0 || (compresses && stored.method == 8):
+                (payload, method, crc, size) = (stored.payload, stored.method, stored.crc, stored.uncompressedSize)
+            case .stored(let stored):
+                let contents = try stored.contents(named: entry.path)
+                (payload, crc, size, data) = (contents, stored.crc, contents.count, contents)
+            case .data(let contents):
+                (payload, crc, size, data) = (contents, crc32(contents), contents.count, contents)
+            }
+            if let data {
+                if let stored = reusable[entry.path], stored.method == 0 || (compresses && stored.method == 8),
+                   stored.crc == crc, stored.uncompressedSize == size {
+                    // Unchanged since it was read: keep its compressed bytes.
+                    payload = stored.payload
+                    method = stored.method
+                } else if compresses, size > 64, !isAlreadyCompressed(path: entry.path),
+                          let deflated = deflate(data), deflated.count < size {
+                    payload = deflated
+                    method = 8
+                }
             }
 
             var header = Data()
@@ -377,7 +426,7 @@ public enum ZipArchive {
             header.appendUInt16(0x21)           // modification date (1980-01-01)
             header.appendUInt32(crc)
             header.appendUInt32(UInt32(payload.count))
-            header.appendUInt32(UInt32(entry.data.count))
+            header.appendUInt32(UInt32(size))
             header.appendUInt16(UInt16(nameBytes.count))
             header.appendUInt16(0)              // extra field length
             header.append(contentsOf: nameBytes)
@@ -394,7 +443,7 @@ public enum ZipArchive {
             record.appendUInt16(0x21)
             record.appendUInt32(crc)
             record.appendUInt32(UInt32(payload.count))
-            record.appendUInt32(UInt32(entry.data.count))
+            record.appendUInt32(UInt32(size))
             record.appendUInt16(UInt16(nameBytes.count))
             record.appendUInt16(0)              // extra
             record.appendUInt16(0)              // comment
@@ -427,7 +476,7 @@ public enum ZipArchive {
     /// A `nil` result means the decoder produced nothing usable. Output that is
     /// merely short — a truncated stream — still comes back here; the caller's
     /// CRC check is what rejects it.
-    private static func inflate(_ data: Data, expectedSize: Int) -> Data? {
+    fileprivate static func inflate(_ data: Data, expectedSize: Int) -> Data? {
         guard !data.isEmpty else { return Data() }
 
         // The central directory usually tells us the exact output size, but a
@@ -451,13 +500,16 @@ public enum ZipArchive {
     #if canImport(Compression)
     private static func decode(_ data: Data, into capacity: Int) -> Data? {
         let destination = UnsafeMutablePointer<UInt8>.allocate(capacity: capacity)
-        defer { destination.deallocate() }
         let written = data.withUnsafeBytes { raw -> Int in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
             return compression_decode_buffer(destination, capacity, base, data.count, nil, COMPRESSION_ZLIB)
         }
-        guard written > 0 else { return nil }
-        return Data(bytes: destination, count: written)
+        // A buffer the output fills is kept as the result rather than copied.
+        guard written == capacity else {
+            defer { destination.deallocate() }
+            return written > 0 ? Data(bytes: destination, count: written) : nil
+        }
+        return Data(bytesNoCopy: destination, count: written, deallocator: .custom { pointer, _ in pointer.deallocate() })
     }
 
     private static func deflate(_ data: Data) -> Data? {
@@ -498,26 +550,30 @@ public enum ZipArchive {
 
     public static func crc32(_ data: Data) -> UInt32 {
         var crc: UInt32 = 0xFFFF_FFFF
-        for byte in data {
-            crc = (crc >> 8) ^ crcTable[Int((crc ^ UInt32(byte)) & 0xFF)]
+        crcTable.withUnsafeBufferPointer { table in
+            data.withUnsafeBytes { raw in
+                for byte in raw {
+                    crc = (crc >> 8) ^ table[Int((crc ^ UInt32(byte)) & 0xFF)]
+                }
+            }
         }
         return crc ^ 0xFFFF_FFFF
     }
 
     // MARK: - Byte access
 
-    private static func readUInt16(_ bytes: [UInt8], _ offset: Int) -> UInt16 {
+    private static func readUInt16(_ bytes: Bytes, _ offset: Int) -> UInt16 {
         guard offset + 2 <= bytes.count else { return 0 }
         return UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
     }
 
-    private static func readUInt32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+    private static func readUInt32(_ bytes: Bytes, _ offset: Int) -> UInt32 {
         guard offset + 4 <= bytes.count else { return 0 }
         return UInt32(bytes[offset]) | (UInt32(bytes[offset + 1]) << 8)
             | (UInt32(bytes[offset + 2]) << 16) | (UInt32(bytes[offset + 3]) << 24)
     }
 
-    private static func readUInt64(_ bytes: [UInt8], _ offset: Int) -> UInt64 {
+    private static func readUInt64(_ bytes: Bytes, _ offset: Int) -> UInt64 {
         guard offset + 8 <= bytes.count else { return 0 }
         return UInt64(readUInt32(bytes, offset)) | (UInt64(readUInt32(bytes, offset + 4)) << 32)
     }
