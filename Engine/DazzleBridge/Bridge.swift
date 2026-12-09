@@ -253,7 +253,8 @@ final class Bridge {
             }
         case "setTransition":
             let toAll = r["toAll"] as? Bool ?? false
-            let transition = transition(named: r["effect"] as? String, direction: r["direction"] as? String, duration: r["duration"] as? Double)
+            let direction = (r["direction"] as? String).flatMap(SlideTransition.Direction.init(rawValue:)) ?? .left
+            let transition = TransitionChoice(named: r["effect"] as? String)?.transition(direction: direction, duration: r["duration"] as? Double)
             edit { state, presentation in state.setTransition(transition, toAll: toAll, in: &presentation) }
         case "loop":
             edit { state, presentation in state.setLoopsSlideshow(r["on"] as? Bool ?? false, in: &presentation) }
@@ -976,53 +977,12 @@ final class Bridge {
         }
     }
 
-    private static let transitionPatterns = [
-        "dissolve": "dissolve", "blinds": "blinds(horizontal)", "checkerboard": "checkerboard(across)",
-        "circle": "circle(out)", "diamond": "diamond(out)", "plus": "plus(out)", "bars": "randombar(horizontal)",
-        "wedge": "wedge", "wheel": "wheel(4)",
-    ]
-
-    private func transition(named name: String?, direction: String?, duration: Double?) -> SlideTransition? {
-        let way = direction.flatMap(SlideTransition.Direction.init(rawValue:)) ?? .left
-        let effect: SlideTransition.Effect? = switch name {
-        case "fade": .fade(throughBlack: false)
-        case "fadeBlack": .fade(throughBlack: true)
-        case "flash": .flash
-        case "push": .push(way)
-        case "wipe": .wipe(way)
-        case "cover": .cover(way)
-        case "uncover": .uncover(way)
-        case "split": .split(vertical: true, outward: true)
-        case "zoom": .zoom(outward: false)
-        case "comb": .comb(vertical: false)
-        case "morph": .morph
-        case "random": .random
-        default: name.flatMap { Self.transitionPatterns[$0] }.flatMap(AnimationFilter.init).map { .pattern($0) }
-        }
-        return effect.map { SlideTransition(effect: $0, duration: duration) }
-    }
-
     private func transitionJSON(of slide: Slide) -> [String: Any]? {
-        guard let transition = slide.transition, transition.isAnimated else { return nil }
-        var direction: SlideTransition.Direction?
-        let name: String
-        switch transition.effect {
-        case .cut, .fade(throughBlack: true): name = "fadeBlack"
-        case .fade: name = "fade"
-        case .flash: name = "flash"
-        case .push(let way): name = "push"; direction = way
-        case .wipe(let way): name = "wipe"; direction = way
-        case .cover(let way): name = "cover"; direction = way
-        case .uncover(let way): name = "uncover"; direction = way
-        case .split: name = "split"
-        case .zoom, .newsflash: name = "zoom"
-        case .comb: name = "comb"
-        case .pattern(let filter): name = Self.transitionPatterns.first { $0.value.hasPrefix(filter.kind) }?.key ?? "other"
-        case .morph: name = "morph"
-        case .random: name = "random"
-        default: name = "other"
-        }
-        return ["effect": name, "direction": direction?.rawValue as Any, "duration": transition.duration]
+        guard let transition = slide.shownTransition else { return nil }
+        return [
+            "effect": TransitionChoice(transition)?.id ?? "other", "direction": transition.travelDirection?.rawValue as Any,
+            "duration": transition.duration,
+        ]
     }
 
     private func findQuery(_ r: [String: Any]) -> FindQuery {
@@ -1359,6 +1319,8 @@ final class Bridge {
             "lineEnds": FormatChoices.lineEnds.map { ["id": $0.0, "label": $0.1] },
             "charts": Chart.Kind.insertable.map { ["kind": $0.rawValue, "label": $0.label] },
             "sizes": SlideSizeConverter.Preset.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+            "transitions": TransitionChoice.all.map { ["id": $0.id, "label": $0.label, "directional": $0.hasDirection] },
+            "transitionDirections": TransitionChoice.directions.map { ["id": $0.rawValue, "label": $0.label] },
             "dateFormats": DateField.allCases.map { ["id": $0.rawValue, "label": $0.string(for: Date(), locale: Locale(identifier: PortableStrings.localeIdentifier))] },
             "animations": [
                 ["category": "entr", "label": ShapeAnimation.Category.entrance.label, "effects": effects(.entrance)],

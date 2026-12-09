@@ -868,6 +868,8 @@ extension InspectorViewController {
         })
         form.note(String(localized: "Advance.Footer"))
 
+        buildTransition(slide)
+
         form.section(String(localized: "Format.Section.Presentation"))
         let presets = SlideSizeConverter.Preset.allCases
         let shown = { [unowned self] in Self.preset(shaped: deck.presentation.slideSize) }
@@ -882,6 +884,51 @@ extension InspectorViewController {
             }
         ))
         buildSlideshowSettings()
+    }
+
+    private func buildTransition(_ slide: Slide) {
+        form.section(String(localized: "Transition.Title"))
+        let shown = { [unowned self] in deck.selectedSlide?.shownTransition }
+        let choices = TransitionChoice.all
+        let isOther = slide.shownTransition.map { TransitionChoice($0) == nil } ?? false
+        let effectPopup = form.popup(
+            [String(localized: "Effect.None")] + choices.map(\.label) + (isOther ? [String(localized: "Transition.Other")] : []),
+            get: {
+                guard let transition = shown() else { return 0 }
+                return TransitionChoice(transition).flatMap(choices.firstIndex(of:)).map { $0 + 1 } ?? choices.count + 1
+            },
+            set: { [unowned self] index in
+                guard index <= choices.count else { return }
+                let chosen = index == 0 ? nil : choices[index - 1].transition(direction: shown()?.travelDirection ?? .left)
+                edit { state.setTransition(chosen, in: &$0) }
+            }
+        )
+        effectPopup.setAccessibilityIdentifier("transitionEffect")
+        form.row(String(localized: "Animation.Effect"), effectPopup)
+        if let choice = slide.shownTransition.flatMap(TransitionChoice.init) {
+            if choice.hasDirection {
+                let directions = TransitionChoice.directions
+                form.row(String(localized: "Animation.Direction"), form.popup(directions.map(\.label), get: {
+                    directions.firstIndex(of: shown()?.travelDirection ?? .left)
+                }, set: { [unowned self] index in
+                    guard directions.indices.contains(index) else { return }
+                    edit { state.setTransition(choice.transition(direction: directions[index], duration: shown()?.duration), in: &$0) }
+                }))
+            }
+            form.row(String(localized: "Animation.Duration"), form.number(get: {
+                shown()?.duration ?? 1
+            }, set: { [unowned self] seconds in
+                guard var transition = shown() else { return }
+                transition.duration = min(max(seconds, 0.1), 60)
+                edit { state.setTransition(transition, in: &$0) }
+            }, range: 0.1...60, step: 0.25, unit: String(localized: "Advance.Seconds")))
+        }
+        if !isOther {
+            form.row(nil, form.button(String(localized: "Advance.ApplyToAll")) { [unowned self] in
+                let transition = shown()
+                edit { state.setTransition(transition, toAll: true, in: &$0) }
+            })
+        }
     }
 
     /// How every slideshow of the presentation plays: PowerPoint's Set Up Slide Show.

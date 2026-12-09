@@ -396,18 +396,9 @@ public sealed partial class Inspector : UserControl
         {
             ["effect"] = name == "none" ? null : name, ["direction"] = direction, ["duration"] = seconds, ["toAll"] = toAll,
         });
-        (string Id, string Label)[] effects =
-        [
-            ("none", Loc.T("Effect.None")), ("fade", Loc.T("Animation.Effect.Fade")), ("fadeBlack", Loc.T("Windows.Transition.FadeBlack")),
-            ("push", Loc.T("Windows.Transition.Push")), ("wipe", Loc.T("Animation.Effect.Wipe")), ("cover", Loc.T("Windows.Transition.Cover")),
-            ("uncover", Loc.T("Windows.Transition.Uncover")), ("split", Loc.T("Animation.Effect.Split")), ("zoom", Loc.T("Animation.Effect.Zoom")),
-            ("dissolve", Loc.T("Animation.Effect.Dissolve")), ("blinds", Loc.T("Animation.Effect.Blinds")), ("checkerboard", Loc.T("Animation.Effect.Checkerboard")),
-            ("circle", Loc.T("Animation.Effect.Circle")), ("diamond", Loc.T("Animation.Effect.Diamond")), ("plus", Loc.T("Animation.Effect.Plus")),
-            ("bars", Loc.T("Animation.Effect.RandomBars")), ("wedge", Loc.T("Animation.Effect.Wedge")), ("wheel", Loc.T("Animation.Effect.Wheel")),
-            ("comb", Loc.T("Windows.Transition.Comb")), ("flash", Loc.T("Windows.Transition.Flash")), ("morph", Loc.T("Windows.Transition.Morph")),
-            ("random", Loc.T("Windows.Transition.Random")),
-        ];
-        if (effect == "other") effects = [.. effects, ("other", Loc.T("Windows.Transition.Other"))];
+        IEnumerable<(string Id, string Label)> effects = info.Get("choices")?.Items("transitions").Select(choice => (choice.Str("id") ?? "", choice.Str("label") ?? "")) ?? [];
+        effects = effects.Prepend(("none", Loc.T("Effect.None")));
+        if (effect == "other") effects = effects.Append(("other", Loc.T("Windows.Transition.Other")));
         Row(Loc.T("Animation.Effect"), Choice(effects, effect, name => Transition(name, way, null)));
         if (effect is "push" or "wipe" or "cover" or "uncover")
         {

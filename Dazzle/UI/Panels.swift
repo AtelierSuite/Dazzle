@@ -741,6 +741,58 @@ struct FormatPanel: View {
     }
 
     @ViewBuilder
+    private func transitionSection(for slide: Slide) -> some View {
+        let transition = slide.shownTransition
+        let choice = transition.flatMap(TransitionChoice.init)
+        Section("Transition.Title") {
+            Picker("Animation.Effect", selection: Binding(
+                get: { transition == nil ? "none" : choice?.id ?? "other" },
+                set: { id in
+                    guard id != "other" else { return }
+                    let chosen = TransitionChoice(named: id)?.transition(direction: transition?.travelDirection ?? .left)
+                    state.setTransition(chosen, in: &presentation)
+                }
+            )) {
+                Text("Effect.None").tag("none")
+                ForEach(TransitionChoice.all) { Text($0.label).tag($0.id) }
+                if transition != nil, choice == nil { Text("Transition.Other").tag("other") }
+            }
+            .accessibilityIdentifier("transitionEffect")
+            if let transition, let choice {
+                if choice.hasDirection {
+                    Picker("Animation.Direction", selection: Binding(
+                        get: { transition.travelDirection ?? .left },
+                        set: { state.setTransition(choice.transition(direction: $0, duration: transition.duration), in: &presentation) }
+                    )) {
+                        ForEach(TransitionChoice.directions, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .accessibilityIdentifier("transitionDirection")
+                }
+                LabeledContent("Animation.Duration") {
+                    Stepper(
+                        value: Binding(get: { transition.duration }, set: { seconds in
+                            var changed = transition
+                            changed.duration = min(max((seconds * 100).rounded() / 100, 0.1), 60)
+                            state.setTransition(changed, in: &presentation)
+                        }),
+                        in: 0.1...60, step: transition.duration < 2 ? 0.25 : 0.5
+                    ) {
+                        Text(transition.duration.formatted(.number.precision(.fractionLength(0...2))) + " " + String(localized: "Advance.Seconds"))
+                            .monospacedDigit()
+                    }
+                    .fixedSize()
+                }
+            }
+            if transition == nil || choice != nil {
+                Button("Advance.ApplyToAll", systemImage: "square.stack.3d.down.right") {
+                    state.setTransition(transition, toAll: true, in: &presentation)
+                }
+                .accessibilityIdentifier("transitionToAll")
+            }
+        }
+    }
+
+    @ViewBuilder
     private var slideSections: some View {
         if let slide {
             Section {
@@ -842,6 +894,8 @@ struct FormatPanel: View {
                 } footer: {
                     Text("Advance.Footer")
                 }
+
+                transitionSection(for: slide)
 
                 Section("Format.Section.Slide") {
                     LabeledContent("Format.Slide.Layout", value: presentation.layout(for: slide)?.name ?? "")

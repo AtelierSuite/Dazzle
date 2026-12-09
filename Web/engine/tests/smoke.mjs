@@ -2237,6 +2237,24 @@ test("opens a Keynote package as its files zipped up, and saves them back", () =
   assert.deepEqual([...saved.get("Data/poster.png")], [...PIXEL]);
 });
 
+test("chooses a slide's transition, changes it and saves it", () => {
+  const { result } = call("new", { name: "Transitions.pptx" });
+  const choices = result.choices.transitions;
+  assert.ok(choices.some((choice) => choice.id === "push" && choice.directional && choice.label === "Push"));
+  assert.ok(choices.some((choice) => choice.id === "vortex" && choice.label === "Vortex"));
+  assert.equal(call("inspect").result.slide.transition, null);
+  call("setTransition", { effect: "push", direction: "u" });
+  assert.deepEqual(call("inspect").result.slide.transition, { effect: "push", direction: "u", duration: 1 });
+  call("setTransition", { effect: "vortex", duration: 2.5 });
+  const { payload } = call("save", { format: "pptx", keep: true });
+  call("open", { name: "Transitions.pptx" }, payload);
+  const read = call("inspect").result.slide.transition;
+  assert.equal(read.effect, "vortex");
+  assert.equal(read.duration, 2.5);
+  call("setTransition", { effect: null });
+  assert.equal(call("inspect").result.slide.transition, null);
+});
+
 for (const path of process.argv.slice(2)) {
   try {
     const bytes = new Uint8Array(await readFile(path));
