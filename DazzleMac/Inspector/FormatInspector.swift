@@ -837,7 +837,19 @@ extension InspectorViewController {
         }
 
         form.section(String(localized: "Format.Section.Slide"))
-        form.row(String(localized: "Format.Slide.Layout"), NSTextField(labelWithString: deck.presentation.layout(for: slide)?.name ?? ""))
+        let layouts = deck.presentation.resources.orderedLayouts
+        let layoutPopup = form.popup(layouts.map(\.name), get: { [unowned self] in
+            layouts.firstIndex { $0.path == deck.selectedSlide?.layoutPath }
+        }, set: { [unowned self] index in
+            guard layouts.indices.contains(index) else { return }
+            edit { state.setLayout(layouts[index].path, in: &$0) }
+        })
+        // Two masters can each have a layout of the same name, which `addItems(withTitles:)` would merge.
+        layoutPopup.removeAllItems()
+        for layout in layouts { layoutPopup.menu?.addItem(NSMenuItem(title: layout.name, action: nil, keyEquivalent: "")) }
+        layoutPopup.isEnabled = slide.canEditShapes
+        layoutPopup.setAccessibilityIdentifier("slideLayout")
+        form.row(String(localized: "Format.Slide.Layout"), layoutPopup)
         form.row(nil, form.checkbox(String(localized: "Format.Slide.Hidden"), get: { [unowned self] in
             deck.selectedSlide?.isHidden ?? false
         }, set: { [unowned self] _ in

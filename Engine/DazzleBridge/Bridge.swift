@@ -229,7 +229,7 @@ final class Bridge {
             }
         case "setLayout":
             guard let path = r["layout"] as? String, presentation.resources.layouts[path] != nil else { throw Failure(message: "No such layout.") }
-            edit { state, presentation in Self.changeLayout(to: path, state: state, in: &presentation) }
+            edit { state, presentation in state.setLayout(path, in: &presentation) }
         case "setBackground":
             let fill = try fill(r["fill"])
             edit { state, presentation in state.setBackground(fill, in: &presentation) }
@@ -1033,42 +1033,6 @@ final class Bridge {
     }
 
     // MARK: - Editing helpers
-
-    /// Moves the selected slide onto another layout, keeping its own shapes:
-    /// placeholders the new layout has stay placeholders and take its places.
-    private static func changeLayout(to path: String, state: EditorState, in presentation: inout Presentation) {
-        let index = state.selectedIndex(in: presentation)
-        guard presentation.slides.indices.contains(index), let layout = presentation.resources.layouts[path] else { return }
-        var slide = presentation.slides[index]
-        guard slide.layoutPath != path, slide.canEditShapes else { return }
-        let part = slide.partName ?? PartImporter.newSlidePart
-        slide.layoutPath = path
-        for relationship in slide.relationships.indices where slide.relationships[relationship].type == OOXML.RelationshipType.slideLayout {
-            slide.relationships[relationship].target = PackagePath.relativeTarget(to: path, from: part)
-        }
-        for shape in slide.shapes.indices {
-            guard let placeholder = slide.shapes[shape].placeholder else { continue }
-            if let template = layout.shapes.inheritedPlaceholder(for: placeholder) {
-                if !slide.shapes[shape].hasOwnFrame { slide.shapes[shape].frame = template.frame }
-            } else {
-                // Its place is gone; it keeps where it was as an ordinary shape.
-                slide.shapes[shape].hasOwnFrame = true
-                slide.shapes[shape].edits.formUnion([.transform])
-            }
-        }
-        // Empty placeholders the new layout has and the slide doesn't come along, as a new slide's do.
-        var nextID = slide.nextShapeID
-        for template in layout.shapes {
-            guard let placeholder = template.placeholder, !placeholder.isFurniture,
-                  !slide.shapes.contains(where: { $0.placeholder.map { placeholder.matches($0, byIndex: false) } ?? false }) else { continue }
-            var shape = SlideShape(shapeID: nextID, name: template.name, kind: .shape, frame: template.frame, hasOwnFrame: false)
-            shape.placeholder = placeholder
-            slide.shapes.append(shape)
-            nextID += 1
-        }
-        slide.isModified = true
-        presentation.slides[index] = slide
-    }
 
     /// The text the page sent back, rebuilt from the body it replaces: each
     /// paragraph and run keeps the formatting of the one it came from, and
