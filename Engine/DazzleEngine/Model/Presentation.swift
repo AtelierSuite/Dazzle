@@ -127,7 +127,7 @@ public struct Presentation: Equatable, Sendable {
 
 /// The package as read, shared between every copy of a presentation.
 public final class Package: Equatable, Sendable {
-    public let parts: [String: Data]
+    public let parts: PackageParts
     /// Where the presentation part lives, normally `ppt/presentation.xml`.
     public let mainPart: String
     public let unsupportedFeatures: UnsupportedFeatureReport
@@ -135,7 +135,7 @@ public final class Package: Equatable, Sendable {
     /// Deflated payloads of `parts` as read, so saving can copy unchanged ones instead of recompressing them.
     public let reusableEntries: [String: ZipArchive.CompressedEntry]
 
-    public init(parts: [String: Data], mainPart: String, unsupportedFeatures: UnsupportedFeatureReport,
+    public init(parts: PackageParts, mainPart: String, unsupportedFeatures: UnsupportedFeatureReport,
                 reusableEntries: [String: ZipArchive.CompressedEntry] = [:]) {
         self.parts = parts
         self.mainPart = mainPart

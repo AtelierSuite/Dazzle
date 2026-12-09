@@ -11,7 +11,7 @@ public final class ShapeParser {
     /// Where placeholders without a frame of their own find one: the
     /// layout's shapes, then the master's.
     public let inheritedShapes: [[SlideShape]]
-    public let parts: [String: Data]
+    public let parts: PackageParts
     /// Whether to keep each top-level shape's XML for writing back. Only a
     /// slide's shapes are ever written.
     public let capturesSource: Bool
@@ -23,7 +23,7 @@ public final class ShapeParser {
 
     public init(
         partPath: String, relationships: [Relationship], namespaces: [String: String],
-        inheritedShapes: [[SlideShape]] = [], parts: [String: Data], capturesSource: Bool = false
+        inheritedShapes: [[SlideShape]] = [], parts: PackageParts, capturesSource: Bool = false
     ) {
         self.partPath = partPath
         self.relationships = relationships

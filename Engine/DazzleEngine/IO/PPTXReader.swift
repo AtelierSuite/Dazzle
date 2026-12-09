@@ -11,14 +11,21 @@ public enum PresentationReadError: LocalizedError {
 /// Reads a `.pptx`, `.pptm` or `.ppsx` package.
 public enum PPTXReader {
     public static func presentation(from data: Data) throws -> Presentation {
-        let contents = try ZipArchive.entriesKeepingPayloads(in: data)
-        return try presentation(fromParts: contents.entries, reusableEntries: contents.reusable)
+        let contents = try PackageParts.reading(data)
+        return try presentation(fromParts: contents.parts, reusableEntries: contents.reusable)
+    }
+
+    public static func presentation(
+        fromParts parts: [String: Data], omissions: Set<UnsupportedFeatureReport.Omission> = [],
+        reusableEntries: [String: ZipArchive.CompressedEntry] = [:]
+    ) throws -> Presentation {
+        try presentation(fromParts: PackageParts(parts), omissions: omissions, reusableEntries: reusableEntries)
     }
 
     /// `omissions` is what a file converted into these parts lost on the way.
     /// `reusableEntries` are the parts' compressed payloads as read, for saving to copy.
     public static func presentation(
-        fromParts parts: [String: Data], omissions: Set<UnsupportedFeatureReport.Omission> = [],
+        fromParts parts: PackageParts, omissions: Set<UnsupportedFeatureReport.Omission> = [],
         reusableEntries: [String: ZipArchive.CompressedEntry] = [:]
     ) throws -> Presentation {
         let rootRelationships = Relationship.parse(parts["_rels/.rels"])
@@ -63,7 +70,7 @@ public enum PPTXReader {
         var slides: [Slide] = []
         var slidesByNumber: [String: Slide.ID] = [:]
         for entry in main.firstChild(named: "sldIdLst")?.children(named: "sldId") ?? [] {
-            guard let path = target(entry.relationshipID), parts[path] != nil else { continue }
+            guard let path = target(entry.relationshipID), parts.contains(path) else { continue }
             guard var slide = readSlide(path, resources: resources, parts: parts, features: &features) else { continue }
             for relationship in slide.relationships where !relationship.isExternal {
                 let commentsPath = PackagePath.resolve(relationship.target, from: path)
@@ -166,7 +173,7 @@ public enum PPTXReader {
     /// `p:embeddedFontLst`: each typeface and the files for its styles. They
     /// are decoded only once text asks for them.
     private static func readEmbeddedFonts(
-        _ list: XMLElement?, parts: [String: Data], target: (String?) -> String?
+        _ list: XMLElement?, parts: PackageParts, target: (String?) -> String?
     ) -> EmbeddedFonts {
         var files: [String: [EmbeddedFonts.Face: Data]] = [:]
         for entry in list?.children(named: "embeddedFont") ?? [] {
@@ -191,7 +198,7 @@ public enum PPTXReader {
 
     /// The masters, and the layouts each one offers.
     private static func readTemplates(
-        main: XMLElement, mainRelationships: [Relationship], mainPart: String, parts: [String: Data]
+        main: XMLElement, mainRelationships: [Relationship], mainPart: String, parts: PackageParts
     ) -> Templates {
         var templates = Templates()
         let masterPaths = main.firstChild(named: "sldMasterIdLst")?.children(named: "sldMasterId").compactMap { entry in
@@ -218,7 +225,7 @@ public enum PPTXReader {
 
     /// `resources` with its masters and layouts read again from `parts`,
     /// after master view has changed them.
-    static func resources(_ resources: DeckResources, rereadingTemplatesIn parts: [String: Data], mainPart: String) -> DeckResources {
+    static func resources(_ resources: DeckResources, rereadingTemplatesIn parts: PackageParts, mainPart: String) -> DeckResources {
         guard let main = parts[mainPart].flatMap({ try? XMLLite.parse($0) }) else { return resources }
         let templates = readTemplates(
             main: main, mainRelationships: Relationship.parse(parts[PackagePath.relationships(of: mainPart)]),
@@ -233,7 +240,7 @@ public enum PPTXReader {
 
     /// A master or layout as a slide of its own, for master view to edit:
     /// its shapes keep their XML, so they are written back as slides' are.
-    static func templateSlide(_ path: String, role: Slide.Role, inheritedShapes: [[SlideShape]], parts: [String: Data]) -> Slide? {
+    static func templateSlide(_ path: String, role: Slide.Role, inheritedShapes: [[SlideShape]], parts: PackageParts) -> Slide? {
         guard let data = parts[path], let root = try? XMLLite.parse(data) else { return nil }
         let relationships = Relationship.parse(parts[PackagePath.relationships(of: path)])
         let common = root.firstChild(named: "cSld")
@@ -253,7 +260,7 @@ public enum PPTXReader {
         return slide
     }
 
-    private static func readMaster(_ path: String, parts: [String: Data]) -> SlideMaster? {
+    private static func readMaster(_ path: String, parts: PackageParts) -> SlideMaster? {
         guard let data = parts[path], let root = try? XMLLite.parse(data) else { return nil }
         let relationships = Relationship.parse(parts[PackagePath.relationships(of: path)])
         let theme = relationships.first { $0.type == OOXML.RelationshipType.theme }
@@ -290,7 +297,7 @@ public enum PPTXReader {
         )
     }
 
-    private static func readLayout(_ path: String, master: SlideMaster, parts: [String: Data]) -> SlideLayout? {
+    private static func readLayout(_ path: String, master: SlideMaster, parts: PackageParts) -> SlideLayout? {
         guard let data = parts[path], let root = try? XMLLite.parse(data) else { return nil }
         let relationships = Relationship.parse(parts[PackagePath.relationships(of: path)])
         let parser = ShapeParser(
@@ -319,7 +326,7 @@ public enum PPTXReader {
         return styles
     }
 
-    private static func readTheme(at path: String, parts: [String: Data]) -> Theme? {
+    private static func readTheme(at path: String, parts: PackageParts) -> Theme? {
         guard let data = parts[path], let root = try? XMLLite.parse(data) else { return nil }
         // Picture fills in the theme name images relative to the theme part.
         let relationships = Relationship.parse(parts[PackagePath.relationships(of: path)])
@@ -331,7 +338,7 @@ public enum PPTXReader {
 
     /// `a:themeOverride`: the colours, fonts and styles a slide or layout
     /// draws with in place of its master's theme.
-    private static func readThemeOverride(for path: String, base: Theme, parts: [String: Data]) -> Theme? {
+    private static func readThemeOverride(for path: String, base: Theme, parts: PackageParts) -> Theme? {
         let relationships = Relationship.parse(parts[PackagePath.relationships(of: path)])
         guard let overridePath = relationships.first(where: { $0.type == OOXML.RelationshipType.themeOverride && !$0.isExternal })
             .map({ PackagePath.resolve($0.target, from: path) }),
@@ -423,7 +430,7 @@ public enum PPTXReader {
     // MARK: - Slides
 
     private static func readSlide(
-        _ path: String, resources: DeckResources, parts: [String: Data],
+        _ path: String, resources: DeckResources, parts: PackageParts,
         features: inout Set<UnsupportedFeatureReport.Feature>
     ) -> Slide? {
         guard let data = parts[path], let root = try? XMLLite.parse(data) else { return nil }

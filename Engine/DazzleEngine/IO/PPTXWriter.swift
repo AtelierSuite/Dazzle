@@ -27,7 +27,7 @@ public enum PPTXWriter {
 
 private struct PackageBuilder {
     let presentation: Presentation
-    var parts: [String: Data]
+    var parts: PackageParts
     var contentTypes: ContentTypes
     var mainRelationships: [Relationship]
     var slides: [Slide]
@@ -38,7 +38,7 @@ private struct PackageBuilder {
 
     init(presentation: Presentation) {
         self.presentation = presentation
-        parts = presentation.package.parts.merging(presentation.addedParts) { _, added in added }
+        parts = presentation.package.parts.merging(presentation.addedParts)
         contentTypes = ContentTypes(data: parts["[Content_Types].xml"])
         for path in presentation.removedParts {
             parts[path] = nil
@@ -89,8 +89,8 @@ private struct PackageBuilder {
         let original = presentation.package
         let reusable = original.reusableEntries.filter { parts[$0.key] == original.parts[$0.key] }
         return try ZipArchive.archive(
-            entries: (order + rest).compactMap { path in
-                parts[path].map { (path: path, data: $0) }
+            contents: (order + rest).compactMap { path in
+                parts.content(at: path).map { (path: path, content: $0) }
             },
             reusing: reusable
         )

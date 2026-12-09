@@ -57,10 +57,10 @@ public enum SlideSizeConverter {
             y: (Double(new.height) - Double(old.height) * factor) / 2
         )
 
-        var (parts, reusable) = try ZipArchive.entriesKeepingPayloads(in: PPTXWriter.data(from: presentation))
+        var (parts, reusable) = try PackageParts.reading(PPTXWriter.data(from: presentation))
         let mainPart = presentation.package.mainPart
-        for (path, data) in parts where isScaledPart(path) {
-            guard let root = try? XMLLite.parse(data) else { continue }
+        for path in Array(parts.keys) where isScaledPart(path) {
+            guard let data = parts[path], let root = try? XMLLite.parse(data) else { continue }
             if let tree = root.firstChild(named: "cSld")?.firstChild(named: "spTree") {
                 for shape in tree.children { place(shape, factor: factor, shift: shift) }
             }
