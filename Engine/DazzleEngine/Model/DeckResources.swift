@@ -156,6 +156,7 @@ public struct SlideLayout: Equatable, Sendable {
     public var shapes: [SlideShape]
     public var showsMasterShapes: Bool
     public var colorMapOverride: [String: String]?
+    public var themeOverride: Theme?
 }
 
 extension Array where Element == SlideShape {

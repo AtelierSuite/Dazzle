@@ -298,12 +298,6 @@ public enum PPTXReader {
             inheritedShapes: [master.shapes], parts: parts
         )
         let common = root.firstChild(named: "cSld")
-        var override: [String: String]?
-        if let mapping = root.firstChild(named: "clrMapOvr")?.firstChild(named: "overrideClrMapping") {
-            override = SlideMaster.defaultColorMap.keys.reduce(into: [:]) { map, key in
-                map[key] = mapping.attribute(key)
-            }
-        }
         return SlideLayout(
             path: path,
             name: common?.attribute("name") ?? (path as NSString).lastPathComponent,
@@ -311,7 +305,8 @@ public enum PPTXReader {
             background: Background(element: common?.firstChild(named: "bg"), image: parser.target(of:)),
             shapes: parser.shapes(in: common?.firstChild(named: "spTree")),
             showsMasterShapes: root.attribute("showMasterSp") != "0",
-            colorMapOverride: override
+            colorMapOverride: colorMapOverride(in: root),
+            themeOverride: readThemeOverride(for: path, base: master.theme, parts: parts)
         )
     }
 
@@ -331,9 +326,35 @@ public enum PPTXReader {
         let image: (String) -> String? = { id in
             relationships.first { $0.id == id && !$0.isExternal }.map { PackagePath.resolve($0.target, from: path) }
         }
-        let elements = root.firstChild(named: "themeElements")
-        var colors = Theme.office.colors
-        for slot in elements?.firstChild(named: "clrScheme")?.children ?? [] {
+        return theme(in: root.firstChild(named: "themeElements"), over: nil, image: image)
+    }
+
+    /// `a:themeOverride`: the colours, fonts and styles a slide or layout
+    /// draws with in place of its master's theme.
+    private static func readThemeOverride(for path: String, base: Theme, parts: [String: Data]) -> Theme? {
+        let relationships = Relationship.parse(parts[PackagePath.relationships(of: path)])
+        guard let overridePath = relationships.first(where: { $0.type == OOXML.RelationshipType.themeOverride && !$0.isExternal })
+            .map({ PackagePath.resolve($0.target, from: path) }),
+            let data = parts[overridePath], let root = try? XMLLite.parse(data) else { return nil }
+        let overrideRelationships = Relationship.parse(parts[PackagePath.relationships(of: overridePath)])
+        return theme(in: root, over: base) { id in
+            overrideRelationships.first { $0.id == id && !$0.isExternal }.map { PackagePath.resolve($0.target, from: overridePath) }
+        }
+    }
+
+    private static func colorMapOverride(in root: XMLElement) -> [String: String]? {
+        guard let mapping = root.firstChild(named: "clrMapOvr")?.firstChild(named: "overrideClrMapping") else { return nil }
+        return SlideMaster.defaultColorMap.keys.reduce(into: [:]) { map, key in
+            map[key] = mapping.attribute(key)
+        }
+    }
+
+    /// The theme `elements` holds. What it leaves out is `base`'s, or
+    /// Office's own when there is none.
+    private static func theme(in elements: XMLElement?, over base: Theme?, image: (String) -> String?) -> Theme {
+        let colorScheme = elements?.firstChild(named: "clrScheme")
+        var colors = colorScheme == nil ? base?.colors ?? Theme.office.colors : Theme.office.colors
+        for slot in colorScheme?.children ?? [] {
             if let rgb = slot.firstChild(named: "srgbClr")?.attribute("val").flatMap({ UInt32($0, radix: 16) }) {
                 colors[slot.name] = rgb
             } else if let system = slot.firstChild(named: "sysClr") {
@@ -343,6 +364,12 @@ public enum PPTXReader {
         }
         let fonts = elements?.firstChild(named: "fontScheme")
         let format = elements?.firstChild(named: "fmtScheme")
+        if var theme = base {
+            guard fonts != nil || format != nil else {
+                theme.colors = colors
+                return theme
+            }
+        }
         func fills(_ name: String) -> [Fill] {
             format?.firstChild(named: name)?.children.compactMap { Fill.parse(element: $0, image: image) } ?? []
         }
@@ -355,7 +382,7 @@ public enum PPTXReader {
             }
             return result
         }
-        return Theme(
+        var theme = Theme(
             colors: colors,
             majorFont: fonts?.firstChild(named: "majorFont")?.firstChild(named: "latin")?.attribute("typeface")
                 ?? Theme.office.majorFont,
@@ -373,6 +400,24 @@ public enum PPTXReader {
             effectStyles: format?.firstChild(named: "effectStyleLst")?.children(named: "effectStyle")
                 .map(EffectStyle.init(element:)) ?? []
         )
+        guard let base else { return theme }
+        if fonts == nil {
+            theme.majorFont = base.majorFont
+            theme.minorFont = base.minorFont
+            theme.majorEastAsianFont = base.majorEastAsianFont
+            theme.minorEastAsianFont = base.minorEastAsianFont
+            theme.majorComplexScriptFont = base.majorComplexScriptFont
+            theme.minorComplexScriptFont = base.minorComplexScriptFont
+            theme.majorScriptFonts = base.majorScriptFonts
+            theme.minorScriptFonts = base.minorScriptFonts
+        }
+        if format == nil {
+            theme.fillStyles = base.fillStyles
+            theme.backgroundFillStyles = base.backgroundFillStyles
+            theme.lineStyles = base.lineStyles
+            theme.effectStyles = base.effectStyles
+        }
+        return theme
     }
 
     // MARK: - Slides
@@ -398,6 +443,8 @@ public enum PPTXReader {
         var slide = Slide(layoutPath: layoutPath, relationships: relationships, shapes: parser.shapes(in: tree))
         slide.background = Background(element: root.firstChild(named: "cSld")?.firstChild(named: "bg"), image: parser.target(of:))
         slide.isHidden = root.attribute("show") == "0"
+        slide.colorMapOverride = colorMapOverride(in: root)
+        slide.themeOverride = readThemeOverride(for: path, base: master?.theme ?? .office, parts: parts)
         let versions = transitions(in: root)
         if let transition = versions.first {
             slide.transition = SlideTransition(versions: versions)

@@ -20,6 +20,7 @@ public enum OOXML {
         public static let notesSlide = base + "notesSlide"
         public static let notesMaster = base + "notesMaster"
         public static let theme = base + "theme"
+        public static let themeOverride = base + "themeOverride"
         public static let image = base + "image"
         public static let comments = base + "comments"
         public static let commentAuthors = base + "commentAuthors"
