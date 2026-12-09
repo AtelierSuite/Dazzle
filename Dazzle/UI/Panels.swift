@@ -844,7 +844,16 @@ struct FormatPanel: View {
                 }
 
                 Section("Format.Section.Slide") {
-                    LabeledContent("Format.Slide.Layout", value: presentation.layout(for: slide)?.name ?? "")
+                    Picker("Format.Slide.Layout", selection: Binding(
+                        get: { slide.layoutPath },
+                        set: { state.setLayout($0, in: &presentation) }
+                    )) {
+                        ForEach(presentation.resources.orderedLayouts, id: \.path) { layout in
+                            Text(verbatim: layout.name).tag(layout.path)
+                        }
+                    }
+                    .disabled(!slide.canEditShapes)
+                    .accessibilityIdentifier("slideLayout")
                     Toggle("Format.Slide.Hidden", isOn: Binding(
                         get: { slide.isHidden },
                         set: { _ in state.toggleHidden(slide.id, in: &presentation) }

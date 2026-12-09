@@ -367,6 +367,42 @@ final class EditorState {
         selectSlide(slide.id)
     }
 
+    /// Moves the selected slide onto another layout, keeping its own shapes:
+    /// placeholders the new layout has stay placeholders and take its places.
+    func setLayout(_ path: String, in presentation: inout Presentation) {
+        let index = selectedIndex(in: presentation)
+        guard presentation.slides.indices.contains(index), let layout = presentation.resources.layouts[path] else { return }
+        var slide = presentation.slides[index]
+        guard slide.layoutPath != path, slide.canEditShapes else { return }
+        let part = slide.partName ?? PartImporter.newSlidePart
+        slide.layoutPath = path
+        for relationship in slide.relationships.indices where slide.relationships[relationship].type == OOXML.RelationshipType.slideLayout {
+            slide.relationships[relationship].target = PackagePath.relativeTarget(to: path, from: part)
+        }
+        for shape in slide.shapes.indices {
+            guard let placeholder = slide.shapes[shape].placeholder else { continue }
+            if let template = layout.shapes.inheritedPlaceholder(for: placeholder) {
+                if !slide.shapes[shape].hasOwnFrame { slide.shapes[shape].frame = template.frame }
+            } else {
+                // Its place is gone; it keeps where it was as an ordinary shape.
+                slide.shapes[shape].hasOwnFrame = true
+                slide.shapes[shape].edits.formUnion([.transform])
+            }
+        }
+        // Empty placeholders the new layout has and the slide doesn't come along, as a new slide's do.
+        var nextID = slide.nextShapeID
+        for template in layout.shapes {
+            guard let placeholder = template.placeholder, !placeholder.isFurniture,
+                  !slide.shapes.contains(where: { $0.placeholder.map { placeholder.matches($0, byIndex: false) } ?? false }) else { continue }
+            var shape = SlideShape(shapeID: nextID, name: template.name, kind: .shape, frame: template.frame, hasOwnFrame: false)
+            shape.placeholder = placeholder
+            slide.shapes.append(shape)
+            nextID += 1
+        }
+        slide.isModified = true
+        presentation.slides[index] = slide
+    }
+
     func duplicateSlide(_ id: Slide.ID, in presentation: inout Presentation) {
         guard let index = presentation.index(of: id) else { return }
         if presentation.isInMasterView {
