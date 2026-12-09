@@ -21,6 +21,8 @@ final class SlideCanvasView: NSView {
 
     /// A move, resize or turn in progress, in slide points and degrees.
     private var interaction: Interaction?
+    private var shapeElements: [SlideShape.ID: ShapeAccessibilityElement] = [:]
+    private var announcedShapeID: SlideShape.ID?
     /// A crop being adjusted.
     private var cropDraft: CropDraft?
     /// An end of a connector being dragged: where it is, in slide points,
@@ -144,6 +146,43 @@ final class SlideCanvasView: NSView {
         syncAnimationPreview()
         needsDisplay = true
         window?.invalidateCursorRects(for: self)
+        announceSelection()
+    }
+
+    // MARK: - Accessibility
+
+    /// The slide's shapes in reading order, then whatever else is on the canvas.
+    override func accessibilityChildren() -> [Any]? {
+        let shapes = deck.selectedSlide?.shapes.filter { !$0.isHidden } ?? []
+        shapeElements = shapeElements.filter { id, _ in shapes.contains { $0.id == id } }
+        let elements = shapes.map { shape in
+            shapeElements[shape.id] ?? {
+                let element = ShapeAccessibilityElement(shapeID: shape.id, canvas: self)
+                shapeElements[shape.id] = element
+                return element
+            }()
+        }
+        return elements + (super.accessibilityChildren() ?? [])
+    }
+
+    override func accessibilitySelectedChildren() -> [Any]? {
+        (accessibilityChildren() ?? []).filter { ($0 as? ShapeAccessibilityElement)?.isAccessibilitySelected() ?? false }
+    }
+
+    func screenRect(ofSlideRect rect: CGRect) -> NSRect {
+        guard let window else { return .zero }
+        return window.convertToScreen(convert(viewRect(rect), to: nil))
+    }
+
+    /// Tells VoiceOver which shape the keyboard now has, as Tab moves from one to the next.
+    private func announceSelection() {
+        let selected = window?.firstResponder === self ? state.selectedShapeID : nil
+        guard selected != announcedShapeID else { return }
+        announcedShapeID = selected
+        NSAccessibility.post(element: self, notification: .selectedChildrenChanged)
+        guard let selected else { return }
+        _ = accessibilityChildren()
+        if let element = shapeElements[selected] { NSAccessibility.post(element: element, notification: .focusedUIElementChanged) }
     }
 
     // MARK: - Drawing

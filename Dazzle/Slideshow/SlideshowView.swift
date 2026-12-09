@@ -359,6 +359,7 @@ private struct TransitionPlayer: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { draw(width: $0) }
         .accessibilityElement()
         .accessibilityLabel(incoming.title ?? String(localized: "Slide.Untitled"))
+        .accessibilityValue(incoming.accessibilitySummary)
     }
 
     private func renderer(for content: TransitionFrame.Content) -> SlideRenderer {
