@@ -196,6 +196,17 @@ private struct PackageBuilder {
             tree.insertChild(element, at: tree.children.count)
         }
         root.setAttribute("show", slide.isHidden ? "0" : nil)
+        // A slide from another presentation brings its colour mapping.
+        if slide.sourcePart.flatMap({ presentation.package.parts[$0] }) == nil, let map = slide.colorMapOverride,
+           let mapping = root.firstChild(named: "clrMapOvr") {
+            let attributes = map.sorted { $0.key < $1.key }.map { "\($0.key)=\"\(XMLLite.escape($0.value))\"" }.joined(separator: " ")
+            if let created = XMLLite.fragment(
+                "<p:clrMapOvr><a:overrideClrMapping \(attributes)/></p:clrMapOvr>", namespaces: OOXML.namespaces
+            ), let index = root.children.firstIndex(where: { $0 === mapping }) {
+                root.removeChild(mapping)
+                root.insertChild(created, at: index)
+            }
+        }
         if slide.isTransitionModified { writeTransition(of: slide, into: root) }
         if slide.isBackgroundModified {
             if let existing = common.firstChild(named: "bg") { common.removeChild(existing) }

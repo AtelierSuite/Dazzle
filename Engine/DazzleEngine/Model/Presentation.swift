@@ -89,7 +89,8 @@ public struct Presentation: Equatable, Sendable {
             return SlideLayout(
                 path: slide.partName ?? "", name: slide.layoutName ?? "", masterPath: masterPath, background: nil,
                 shapes: [], showsMasterShapes: slide.showsMasterShapes,
-                colorMapOverride: slide.sourcePart.flatMap { resources.layouts[$0] }?.colorMapOverride
+                colorMapOverride: slide.sourcePart.flatMap { resources.layouts[$0] }?.colorMapOverride,
+                themeOverride: slide.sourcePart.flatMap { resources.layouts[$0] }?.themeOverride
             )
         }
     }
@@ -214,6 +215,9 @@ public struct Slide: Identifiable, Equatable, Sendable {
     public var shapes: [SlideShape]
     public var background: Background?
     public var isHidden = false
+    /// `p:clrMapOvr`: the slide's own colour mapping, over its layout's and master's.
+    public var colorMapOverride: [String: String]?
+    public var themeOverride: Theme?
     public var showsMasterShapes = true
     /// The speaker notes, as plain text.
     public var notes = ""

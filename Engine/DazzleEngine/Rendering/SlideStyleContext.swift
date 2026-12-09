@@ -16,11 +16,12 @@ public struct SlideStyleContext: Sendable {
         layout = presentation.layout(for: slide)
         master = presentation.master(for: slide)
         var map = master?.colorMap ?? SlideMaster.defaultColorMap
-        for (key, value) in layout?.colorMapOverride ?? [:] { map[key] = value }
+        for (key, value) in slide.colorMapOverride ?? layout?.colorMapOverride ?? [:] { map[key] = value }
         colorMap = map
+        theme = slide.themeOverride ?? layout?.themeOverride ?? master?.theme ?? .office
     }
 
-    public var theme: Theme { master?.theme ?? .office }
+    public let theme: Theme
 
     // MARK: - Colour
 
