@@ -204,6 +204,16 @@ export class Inspector extends EventTarget {
         + this.row("", this.check("advanceOnClick", t("Advance.OnTap"), slide.onClick)) : "")
       + this.row("", this.buttons([["advanceToAll", t("Advance.ApplyToAll")]]))
       + this.note(t("Advance.Footer")));
+    const transition = slide.transition;
+    const effects = [["none", t("Effect.None")], ...(info.choices?.transitions ?? []).map((choice) => [choice.id, choice.label])];
+    if (transition?.effect === "other") effects.push(["other", t("Transition.Other")]);
+    const directional = (info.choices?.transitions ?? []).find((choice) => choice.id === transition?.effect)?.directional;
+    const directions = (info.choices?.transitionDirections ?? []).map((direction) => [direction.id, direction.label]);
+    html += this.section(t("Transition.Title"),
+      this.row(t("Animation.Effect"), this.popup("transitionEffect", t("Animation.Effect"), effects, transition?.effect ?? "none"))
+      + (directional ? this.row(t("Animation.Direction"), this.popup("transitionDirection", t("Animation.Direction"), directions, transition.direction ?? "l")) : "")
+      + (transition && transition.effect !== "other" ? this.row(t("Animation.Duration"), this.stepper("transitionDuration", t("Animation.Duration"), transition.duration, { step: 0.25, min: 0.1, max: 60, unit: t("Advance.Seconds") })) : "")
+      + (transition?.effect !== "other" ? this.row("", this.buttons([["transitionToAll", t("Advance.ApplyToAll")]])) : ""));
     const sizes = (info.choices?.sizes ?? []).map((size) => [size.id, size.label]);
     if (!info.sizePreset) sizes.push(["custom", t("SlideSize.Custom")]);
     html += this.section(t("Format.Section.Presentation"),
@@ -628,6 +638,10 @@ export class Inspector extends EventTarget {
         const slide = data.slide;
         return engine.call("advance", { after: slide.advanceAfter ?? null, onClick: slide.onClick, toAll: true });
       }
+      case "transitionToAll": {
+        const transition = data.slide.transition;
+        return engine.call("setTransition", { effect: transition?.effect ?? null, direction: transition?.direction, duration: transition?.duration, toAll: true });
+      }
       case "animationEarlier": return engine.call("moveAnimation", { id: this.selectedAnimation, step: -1 });
       case "animationLater": return engine.call("moveAnimation", { id: this.selectedAnimation, step: 1 });
       case "animationDelete": return engine.call("deleteAnimations", { ids: [this.selectedAnimation] });
@@ -797,6 +811,17 @@ export class Inspector extends EventTarget {
       case "advanceAuto": return engine.call("advance", { after: value ? 5 : null });
       case "advanceAfter": return Number(value) > 0 && engine.call("advance", { after: Number(value) });
       case "advanceOnClick": return engine.call("advance", { onClick: value });
+      case "transitionEffect":
+        if (value === "other") return null;
+        return engine.call("setTransition", { effect: value === "none" ? null : value, direction: data.slide.transition?.direction });
+      case "transitionDirection": {
+        const transition = data.slide.transition;
+        return engine.call("setTransition", { effect: transition.effect, direction: value, duration: transition.duration });
+      }
+      case "transitionDuration": {
+        const transition = data.slide.transition;
+        return Number(value) > 0 && engine.call("setTransition", { effect: transition.effect, direction: transition.direction, duration: Number(value) });
+      }
       case "slideSize": {
         if (value === "custom") return null;
         const scaling = await this.ask.scaling();
