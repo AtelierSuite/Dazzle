@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import DazzleEngine
 
@@ -9,6 +10,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     let deck: Deck
     let split: EditorSplitViewController
     private var observing: [Observing] = []
+    private var resignObserver: NSObjectProtocol?
     /// The alert on screen for the editor's error message, if any.
     private var isShowingError = false
     lazy var finder = FindController(deck: deck)
@@ -51,6 +53,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         window.toolbar = toolbar
         observing.append(Observing { [weak self] in self?.showErrorIfAny() })
         observing.append(Observing { [weak self] in self?.updateToolbar() })
+        observing.append(Observing { [weak self] in self?.showSlide() })
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rememberPresentation(isCurrent: nil) }
+        }
+    }
+
+    override var document: AnyObject? {
+        didSet { if document != nil { rememberPresentation(isCurrent: nil) } }
     }
 
     @available(*, unavailable)
@@ -62,10 +74,43 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         document?.undoManager
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let url = presentationDocument?.fileURL else { return }
+        identify(url)
+        PresentationLibrary.makeCurrent(url, showing: currentSlide)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        if let url = presentationDocument?.fileURL { PresentationLibrary.resignCurrent(url) }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        rememberPresentation(isCurrent: false)
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         observing.forEach { $0.cancel() }
         finder.close()
         if SlideshowController.shared.ownerID == deck.id { SlideshowController.shared.end() }
+    }
+
+    // MARK: - Siri
+
+    private var currentSlide: Int { deck.state.selectedIndex(in: deck.presentation) + 1 }
+
+    private func rememberPresentation(isCurrent: Bool?) {
+        guard let url = presentationDocument?.fileURL else { return }
+        identify(url)
+        PresentationLibrary.remember(deck.presentation, at: url, isCurrent: isCurrent, showing: currentSlide)
+    }
+
+    private func identify(_ url: URL) {
+        guard #available(macOS 27.3, *) else { return }
+        window?.contentView?.appEntityIdentifier = PresentationEntity.entityIdentifier(for: url)
+    }
+
+    private func showSlide() {
+        let number = currentSlide
+        guard window?.isKeyWindow == true, let url = presentationDocument?.fileURL else { return }
+        PresentationLibrary.show(slide: number, in: url)
     }
 
     // MARK: - Errors
