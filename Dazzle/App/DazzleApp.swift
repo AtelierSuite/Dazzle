@@ -9,7 +9,7 @@ struct DazzleApp: App {
     var body: some Scene {
         DazzleLaunchScene()
         DocumentGroup(newDocument: DazzleDocument()) { configuration in
-            DeckView(document: configuration.$document, fileName: configuration.fileURL?.lastPathComponent)
+            DeckView(document: configuration.$document, fileURL: configuration.fileURL)
         }
     }
 }

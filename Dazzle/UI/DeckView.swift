@@ -5,8 +5,7 @@ import SwiftUI
 /// the slide being edited, the floating action bar, and the toolbar.
 struct DeckView: View {
     @Binding var document: DazzleDocument
-    /// The file's name, which exports are named after.
-    var fileName: String?
+    var fileURL: URL?
 
     @State private var state = EditorState()
     @State private var bottomToolbarInset: CGFloat = 0
@@ -29,6 +28,9 @@ struct DeckView: View {
     private var session: PresentationSession { .shared }
     private var pasteboard: PasteboardMonitor { .shared }
     private var presentation: Binding<Presentation> { $document.presentation }
+
+    /// The file's name, which exports are named after.
+    private var fileName: String? { fileURL?.lastPathComponent }
 
     private var name: String {
         fileName.map { ($0 as NSString).deletingPathExtension } ?? String(localized: "Document.DefaultName")
@@ -181,6 +183,10 @@ struct DeckView: View {
         .onChange(of: state.isDrawing) { _, isDrawing in
             if isDrawing { state.presentedPanel = nil }
         }
+        .modifier(PresentationTracking(
+            presentation: document.presentation, fileURL: fileURL,
+            slide: state.selectedIndex(in: document.presentation) + 1
+        ))
     }
 
     // MARK: - Layout
