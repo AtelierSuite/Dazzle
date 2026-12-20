@@ -234,6 +234,20 @@ struct ChartKindTests {
         #expect(chart.labelPosition == "outEnd")
     }
 
+    @Test("Column and bar labels follow the data end even on reversed axes")
+    func barLabels() {
+        func frame(_ position: String, horizontal: Bool = false, reverse: Bool = false) -> CGRect {
+            ChartPainter.barLabelRect(from: reverse ? 100 : 0, to: reverse ? 0 : 100, middle: 40,
+                                      horizontal: horizontal, position: position, size: CGSize(width: 20, height: 10))
+        }
+        #expect(frame("inBase").minY == 2)
+        #expect(frame("inEnd").maxY == 98)
+        #expect(frame("ctr").midY == 50)
+        #expect(frame("outEnd", reverse: true).maxY == -2)
+        #expect(frame("inBase", horizontal: true, reverse: true).maxX == 98)
+        #expect(frame("outEnd", horizontal: true).minX == 102)
+    }
+
     @Test("Logarithmic axes place powers of the base at equal distances in reverse order")
     func reversedAxis() throws {
         let series = ChartKindFixture.series(0, "Sales", [1, 10, 100])

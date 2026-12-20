@@ -462,6 +462,39 @@ public struct ChartPainter {
         return range
     }
 
+    static func barLabelRect(from: CGFloat, to: CGFloat, middle: CGFloat, horizontal: Bool,
+                             position: String?, size: CGSize, depth: CGSize? = nil) -> CGRect {
+        let direction: CGFloat = to < from ? -1 : 1
+        let half = (horizontal ? size.width : size.height) / 2
+        let midpoint = (from + to) / 2
+        let along: CGFloat
+        switch position {
+        case "ctr": along = midpoint
+        case "inBase": along = from + direction * min(abs(to - from) / 2, half + 2)
+        case "inEnd": along = to - direction * min(abs(to - from) / 2, half + 2)
+        default:
+            let shift = horizontal ? depth?.width : depth?.height
+            along = to + direction * (half + 2 + max(0, direction * (shift ?? 0)))
+        }
+        return CGRect(x: (horizontal ? along : middle) - size.width / 2,
+                      y: (horizontal ? middle : along) - size.height / 2, width: size.width, height: size.height)
+    }
+
+    private func pointLabel(_ string: String, at point: CGPoint, radius: CGFloat, centered: Bool = false, canvas: ChartCanvas) {
+        let width = canvas.measure(string, size: fontSize * 0.85) + 2
+        let height = fontSize * 1.2
+        var center = point
+        switch chart.labelPosition ?? (centered ? "ctr" : "t") {
+        case "ctr": break
+        case "l": center.x -= radius + width / 2 + 2
+        case "r": center.x += radius + width / 2 + 2
+        case "b": center.y += radius + height / 2 + 2
+        default: center.y -= radius + height / 2 + 2
+        }
+        text(string, in: CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height),
+             size: fontSize * 0.85, alignment: .center, canvas: canvas)
+    }
+
     private func bars(
         _ plot: Chart.Plot, firstIndex: Int, band: CGFloat, plot rect: CGRect, horizontal: Bool, depth: CGSize?,
         position: (Double) -> CGFloat, canvas: ChartCanvas
@@ -488,13 +521,11 @@ public struct ChartPainter {
                 let color = series.pointColors[category].map { style.color($0) } ?? seriesColor(series, index: firstIndex + index)
                 prisms.append((bar, color))
                 if chart.hasDataLabels, series.values.indices.contains(category), let value = series.values[category] {
-                    let lift = depth.map { min($0.height, 0) } ?? 0
-                    let labelRect = horizontal
-                        ? CGRect(x: bar.maxX + 2 + max(depth?.width ?? 0, 0), y: bar.midY - fontSize * 0.6, width: 80, height: fontSize * 1.2)
-                        : CGRect(x: bar.midX - 40, y: bar.minY - fontSize * 1.3 + lift, width: 80, height: fontSize * 1.2)
-                    let inside = ["ctr", "inBase", "inEnd"].contains(chart.labelPosition ?? "")
-                    let centered = CGRect(x: bar.midX - 40, y: bar.midY - fontSize * 0.6, width: 80, height: fontSize * 1.2)
-                    labels.append((label(value, series: series, category: category), inside ? centered : labelRect))
+                    let string = label(value, series: series, category: category)
+                    let size = CGSize(width: canvas.measure(string, size: fontSize * 0.85) + 2, height: fontSize * 1.2)
+                    let frame = Self.barLabelRect(from: from, to: to, middle: horizontal ? bar.midY : bar.midX,
+                                                  horizontal: horizontal, position: chart.labelPosition, size: size, depth: depth)
+                    labels.append((string, frame))
                 }
             }
         }
@@ -510,7 +541,7 @@ public struct ChartPainter {
             for prism in prisms { canvas.fill(prism.rect, color: prism.color) }
         }
         for (label, rect) in labels {
-            text(label, in: rect, size: fontSize * 0.85, alignment: horizontal ? .left : .center, canvas: canvas)
+            text(label, in: rect, size: fontSize * 0.85, alignment: .center, canvas: canvas)
         }
     }
 
@@ -581,8 +612,7 @@ public struct ChartPainter {
             }
             if chart.hasDataLabels {
                 for point in points {
-                    text(label(point.1, series: series, category: point.2), in: CGRect(x: point.0.x - 40, y: point.0.y - fontSize * 1.5, width: 80, height: fontSize * 1.2),
-                         size: fontSize * 0.85, alignment: .center, canvas: canvas)
+                    pointLabel(label(point.1, series: series, category: point.2), at: point.0, radius: fontSize * 0.3, canvas: canvas)
                 }
             }
         }
@@ -880,6 +910,9 @@ public struct ChartPainter {
                 let dot = CGMutablePath()
                 dot.addEllipse(in: CGRect(x: at.x - marker / 2, y: at.y - marker / 2, width: marker, height: marker))
                 canvas.draw(dot, fill: color, stroke: nil, lineWidth: 0, round: false)
+                if chart.hasDataLabels {
+                    pointLabel(label(value, series: series, category: pointIndex), at: at, radius: marker / 2, canvas: canvas)
+                }
             }
         }
         xyAnalysis(plot, canvas: canvas)
@@ -905,7 +938,7 @@ public struct ChartPainter {
         let largest = chart.allSeries.flatMap { $0.sizes.compactMap { $0.map(abs) } }.max() ?? 0
         guard largest > 0 else { return }
         let fullSize = min(plot.rect.width, plot.rect.height) * 0.25 * CGFloat(min(max(settings.bubbleScale, 0), 300)) / 100
-        var bubbles: [(center: CGPoint, diameter: CGFloat, color: RGBAColor, negative: Bool, value: Double)] = []
+        var bubbles: [(center: CGPoint, diameter: CGFloat, color: RGBAColor, negative: Bool, label: String?)] = []
         for (index, series) in chart.allSeries.enumerated() {
             let color = seriesColor(series, index: index)
             for (pointIndex, value) in series.values.enumerated() {
@@ -913,7 +946,8 @@ public struct ChartPainter {
                 if size < 0, !settings.showsNegativeBubbles { continue }
                 let share = abs(size) / largest
                 let diameter = fullSize * CGFloat(settings.sizeIsWidth ? share : share.squareRoot())
-                bubbles.append((plot.point(xValue(series, at: pointIndex), value), diameter, color, size < 0, value))
+                let text = chart.hasDataLabels ? label(value, series: series, category: pointIndex) : nil
+                bubbles.append((plot.point(xValue(series, at: pointIndex), value), diameter, color, size < 0, text))
             }
         }
         // The largest first, so the smaller ones show in front of them.
@@ -926,9 +960,8 @@ public struct ChartPainter {
             } else {
                 canvas.draw(circle, fill: bubble.color, stroke: background, lineWidth: 0.75, round: false)
             }
-            if chart.showsValueLabels {
-                text(format(bubble.value, percent: false), in: CGRect(x: bubble.center.x - 40, y: bubble.center.y - fontSize * 0.6, width: 80, height: fontSize * 1.2),
-                     size: fontSize * 0.85, alignment: .center, canvas: canvas)
+            if let label = bubble.label {
+                pointLabel(label, at: bubble.center, radius: bubble.diameter / 2, centered: true, canvas: canvas)
             }
         }
         xyAnalysis(plot, canvas: canvas)
@@ -1171,7 +1204,11 @@ public struct ChartPainter {
     func label(_ value: Double, series: Chart.Series, category: Int, total: Double? = nil) -> String {
         var parts: [String] = []
         if chart.showsSeries { parts.append(series.name) }
-        if chart.showsCategory { parts.append(categoryName(category)) }
+        if chart.showsCategory {
+            if series.xValues.indices.contains(category), let x = series.xValues[category] {
+                parts.append(formatted(x, code: chart.categoryFormat))
+            } else { parts.append(categoryName(category)) }
+        }
         if chart.showsValueLabels { parts.append(formatted(value, code: chart.labelFormat)) }
         if chart.showsPercent {
             let sum = total ?? chart.allSeries.reduce(0.0) { $0 + ($1.values.indices.contains(category) ? ($1.values[category] ?? 0) : 0) }
