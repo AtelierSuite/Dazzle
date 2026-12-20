@@ -11,11 +11,49 @@ struct DazzleApp: App {
         DocumentGroup(newDocument: DazzleDocument()) { configuration in
             if let data = configuration.document.protectedData {
                 ProtectedCopyView(data: data, name: configuration.fileURL?.deletingPathExtension().lastPathComponent ?? "Presentation")
+            } else if configuration.document.needsDesign {
+                NewPresentationView(document: configuration.$document)
             } else {
                 DeckView(document: configuration.$document, fileURL: configuration.fileURL)
             }
         }
         .commands { DeckCommands() }
+    }
+}
+
+private struct NewPresentationView: View {
+    @Binding var document: DazzleDocument
+    @State private var standardSize = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("SlideSize.Standard", selection: $standardSize) {
+                    Text("SlideSize.Widescreen").tag(false)
+                    Text("SlideSize.Standard").tag(true)
+                }.pickerStyle(.segmented)
+                ForEach(PresentationTemplate.Design.allCases, id: \.self) { design in
+                    Button {
+                        do {
+                            document = DazzleDocument(presentation: try design.make(standard: standardSize))
+                        } catch { message = error.localizedDescription }
+                    } label: {
+                        Text(verbatim: design.rawValue)
+                            .font(.custom(design == .paper ? "Georgia" : design == .midnight ? "Avenir Next" : "Arial", size: 26))
+                            .frame(maxWidth: .infinity, minHeight: 78)
+                            .foregroundStyle(design == .midnight ? Color.white : .black)
+                            .background(design == .midnight ? Color(red: 0.067, green: 0.114, blue: 0.22) :
+                                design == .paper ? Color(red: 0.99, green: 0.96, blue: 0.9) : .white, in: .rect(cornerRadius: 10))
+                    }.listRowBackground(Color.clear)
+                }
+            }.navigationTitle("Panel.Theme.Title")
+        }
+        .alert("Alert.Error.Title", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("Common.OK", role: .cancel) {}
+        } message: {
+            Text(message ?? "")
+        }
     }
 }
 
