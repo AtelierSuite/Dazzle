@@ -31,7 +31,7 @@ The app works end to end: start screen; new presentations; opening `.pptx`, `.pp
 | `SlideExporter` and `VideoExporter` (Core Graphics, ImageIO, AVFoundation) | The page draws a slide's HTML and SVG into a canvas through an SVG `<foreignObject>`, and makes movies with WebCodecs and an MP4 writer of its own (`app/export.js`) |
 | Core Text font lookups when importing Keynote | Apple-only; elsewhere PostScript names are taken apart as for uninstalled fonts |
 | Display P3 colours in Keynote | Converted to sRGB by hand where Core Graphics isn't there |
-| Measuring text to fit Keynote's growing text boxes | Apple-only; elsewhere the frames Keynote saved are kept |
+| Measuring text to fit Keynote's growing text boxes | Apple-only; elsewhere use saved frames and estimate missing dimensions |
 | ImageIO re-encoding of TIFF, HEIC and PDF pictures in Keynote documents | Apple-only; the browser re-encodes pictures it inserts itself |
 | Text layout for grow-to-fit shapes in `EditorState.setTextBody` | The page measures the text and passes its height |
 | Bullet, number and date labels lived in `TextRenderer` | Moved to `TextLabels`, shared |
@@ -46,20 +46,20 @@ The app works end to end: start screen; new presentations; opening `.pptx`, `.pp
 - [ ] Draw charts with the theme's fonts measured, rather than estimated, for legends and axis labels.
 - [x] Transitions between slides, Morph included.
 - [x] Text on a path and WordArt warps, 3-D effects (bevels, depth, contours) and pattern fills.
-- [ ] EMF and WMF pictures.
+- [x] Common EMF and WMF drawing records and basic EMF+ fills. Other records still need coverage.
 - [x] Keynote packages (folders), with the File System Access directory picker, or dropped on the window.
 
 ### Editing parity with the Apple apps
 
-1. Drawing (freehand ink) and custom colours with opacity.
-2. Editing a motion path's points.
-3. Rich paste from other apps.
-4. The watch remote (no web equivalent; a phone remote over WebRTC could stand in).
+- [x] Drawing (freehand ink) and custom colours with opacity.
+- [x] Editing a motion path's points.
+- [x] Rich paste from other apps.
+- [ ] The watch remote (no web equivalent; a phone remote over WebRTC could stand in).
 
 ### Engine quality
 
-- [ ] Run the engine test suite under WASI (`DazzleTests` mostly needs only `DazzleEngine`).
-- [ ] **Size.** The release module is 54 MB (about 20 MB gzipped), mostly ICU data Foundation links. As for Tables: `wasm-opt -Oz`, `FoundationEssentials`, or trimmed ICU data.
+- [x] Run portable engine tests under WASI with `./test-wasi.sh`.
+- [ ] **Size.** The release module is 58 MB (about 21 MB gzipped), mostly ICU data Foundation links. As for Tables: `wasm-opt -Oz`, `FoundationEssentials`, or trimmed ICU data.
 
 ### Release
 
