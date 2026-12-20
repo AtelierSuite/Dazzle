@@ -1044,6 +1044,11 @@ export class PresentationWindow {
   /** The slides an export takes: the current one, or all, with or without hidden ones. */
   exportedSlides(options) {
     const slides = this.engine.state.slides;
+    if (options.scope === "chosen") {
+      const ids = new Set(this.navigator?.selected ?? []);
+      if (!ids.size) ids.add(this.selection.slide);
+      return slides.filter((slide) => ids.has(slide.id)).map((slide) => slide.id);
+    }
     if (options.scope === "current") return slides.filter((slide) => slide.id === this.selection.slide).map((slide) => slide.id);
     const shown = slides.filter((slide) => options.hidden || !slide.hidden);
     return (shown.length ? shown : slides).map((slide) => slide.id);
@@ -1070,8 +1075,8 @@ export class PresentationWindow {
         <div class="ds-sheet__body">
           <h2 class="ds-sheet__title" id="export-title">${escapeHTML(t(title).replace("…", ""))}</h2>
           <div class="ds-form">
-            ${row(t("Export.Scope"), popup("scope", t("Export.Scope"), [["all", t("Export.Scope.All")], ["current", t("Export.Scope.Current")]], options.scope))}
-            ${row("", `<label class="ds-check"><input type="checkbox" name="hidden"${options.hidden ? " checked" : ""}${options.scope === "current" ? " disabled" : ""}>${escapeHTML(t("Export.IncludeHidden"))}</label>`)}
+            ${row(t("Export.Scope"), popup("scope", t("Export.Scope"), [["all", t("Export.Scope.All")], ["current", t("Export.Scope.Current")], ["chosen", t("Export.Scope.Selected")]], options.scope))}
+            ${row("", `<label class="ds-check"><input type="checkbox" name="hidden"${options.hidden ? " checked" : ""}${options.scope !== "all" ? " disabled" : ""}>${escapeHTML(t("Export.IncludeHidden"))}</label>`)}
             ${format === "pdf" ? row(t("Export.Layout"), popup("layout", t("Export.Layout"), PAGE_LAYOUTS.map(([key, label]) => [key, t(label)]), options.layout)) : ""}
             ${format === "images" ? row(t("Export.ImageFormat"), popup("image", t("Export.ImageFormat"), [["png", "PNG"], ["jpeg", "JPEG"]], options.image)) : ""}
             ${format !== "pdf" ? row(t("Export.Resolution"), popup("width", t("Export.Resolution"), RESOLUTIONS.map((width) => [width, resolution(width)]), options.width)) : ""}
@@ -1084,7 +1089,7 @@ export class PresentationWindow {
         </div>
       </form>`);
     const form = backdrop.querySelector("form");
-    form.elements.scope.addEventListener("change", () => { form.elements.hidden.disabled = form.elements.scope.value === "current"; });
+    form.elements.scope.addEventListener("change", () => { form.elements.hidden.disabled = form.elements.scope.value !== "all"; });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const data = new FormData(form);

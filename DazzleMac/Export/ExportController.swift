@@ -20,6 +20,11 @@ struct ExportController {
     func export(_ format: ExportOptions.Format) {
         var options = Self.options
         options.format = format
+        if let id = deck.selectedSlide?.id {
+            options.chosenSlideIDs = Set(deck.state.slideIDs(for: id, in: presentation))
+        } else {
+            options.chosenSlideIDs = []
+        }
         let accessory = ExportAccessory(options: options)
         switch format {
         case .pdf:
@@ -91,7 +96,9 @@ struct ExportController {
         switch options.scope {
         case .current:
             return deck.state.storedSlide(in: deck.presentation).map { [$0] } ?? []
-        case .all, .chosen:
+        case .chosen:
+            return presentation.slides.filter { options.chosenSlideIDs.contains($0.id) }
+        case .all:
             return presentation.slides.filter { options.includesHiddenSlides || !$0.isHidden }
         }
     }
@@ -188,8 +195,8 @@ private final class ExportAccessory: NSObject {
             field.alignment = .right
             return field
         }
-        scope.addItems(withTitles: [String(localized: "Export.Scope.All"), String(localized: "Export.Scope.Current")])
-        scope.selectItem(at: options.scope == .current ? 1 : 0)
+        scope.addItems(withTitles: [String(localized: "Export.Scope.All"), String(localized: "Export.Scope.Current"), String(localized: "Export.Scope.Selected")])
+        scope.selectItem(at: options.scope == .chosen ? 2 : options.scope == .current ? 1 : 0)
         rows.append([label("Export.Scope"), scope])
         includeHidden.state = options.includesHiddenSlides ? .on : .off
         rows.append([NSView(), includeHidden])
@@ -247,7 +254,7 @@ private final class ExportAccessory: NSObject {
     }
 
     @objc private func changed(_ sender: Any?) {
-        options.scope = scope.indexOfSelectedItem == 1 ? .current : .all
+        options.scope = scope.indexOfSelectedItem == 2 ? .chosen : scope.indexOfSelectedItem == 1 ? .current : .all
         options.includesHiddenSlides = includeHidden.state == .on
         if Self.layouts.indices.contains(layout.indexOfSelectedItem) {
             options.pageLayout = Self.layouts[layout.indexOfSelectedItem].1
