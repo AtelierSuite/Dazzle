@@ -97,6 +97,15 @@ struct KeynoteContainerTests {
 
 @Suite("Keynote conversion")
 struct KeynoteConversionTests {
+    @Test("Keynote names and direction codes map to playable transitions")
+    func transitionNames() {
+        #expect(KeynoteImporter.transitionEffect("apple:push", direction: 11) == .push(.right))
+        #expect(KeynoteImporter.transitionEffect("apple:slide", direction: 13) == .cover(.down))
+        #expect(KeynoteImporter.transitionEffect("apple:reveal", direction: 14) == .uncover(.up))
+        #expect(KeynoteImporter.transitionEffect("apple:magic-move-implied-motion-path", direction: 0) == .morph)
+        #expect(KeynoteImporter.transitionEffect("apple:pageflip", direction: 12) == .preset(.init(.pageCurlSingle, direction: .left)))
+    }
+
     private let presentation: Presentation
 
     init() throws {

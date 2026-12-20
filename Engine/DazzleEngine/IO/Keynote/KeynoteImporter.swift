@@ -332,36 +332,55 @@ public enum KeynoteImporter {
             """
     }
 
-    /// A slide's `KN.AnimationAttributesArchive` as `p:transition`: the
-    /// nearest of PowerPoint's own effects, at the nearest of its speeds,
-    /// moving on by itself after the delay if Keynote's does.
+    static func transitionEffect(_ name: String, direction code: Int) -> SlideTransition.Effect {
+        let direction: SlideTransition.Direction = switch code {
+        case 11: .right
+        case 13: .down
+        case 14: .up
+        case 21: .rightDown
+        case 22: .leftDown
+        case 23: .rightUp
+        case 24: .leftUp
+        default: .left
+        }
+        let effect = name.lowercased().filter(\.isLetter)
+        func preset(_ kind: SlideTransition.Preset.Kind) -> SlideTransition.Effect {
+            .preset(.init(kind, direction: direction, isReversed: direction == .right))
+        }
+        if effect.contains("magicmove") { return .morph }
+        if effect.contains("pageflip") || effect.contains("pagecurl") { return preset(.pageCurlSingle) }
+        if effect.contains("flipthrough") || effect.contains("swap") { return preset(.switch) }
+        if effect.contains("cube") || effect.contains("reflection") { return preset(.gallery) }
+        if effect.contains("door") { return preset(.doors) }
+        if effect.contains("flip") || effect.contains("revolve") || effect.contains("flop") { return preset(.flip) }
+        if effect.contains("droplet") { return preset(.ripple) }
+        if effect.contains("fall") || effect.contains("bounce") { return preset(.fallOver) }
+        if effect.contains("twirl") { return preset(.vortex) }
+        if effect.contains("confetti") || effect.contains("sparkle") || effect.contains("shimmer") { return preset(.glitter) }
+        if effect.contains("iris"), let filter = AnimationFilter("circle(out)") { return .pattern(filter) }
+        if effect.contains("blinds"), let filter = AnimationFilter(direction == .up || direction == .down ? "blinds(vertical)" : "blinds(horizontal)") {
+            return .pattern(filter)
+        }
+        if effect.contains("push") { return .push(direction) }
+        if effect.contains("wipe") { return .wipe(direction) }
+        if effect.contains("movein") || effect.contains("cover") || effect == "appleslide" { return .cover(direction) }
+        if effect.contains("reveal") || effect.contains("pull") { return .uncover(direction) }
+        if effect.contains("zoom") || effect.contains("scale") || effect.contains("pop") { return .zoom(outward: false) }
+        return .fade(throughBlack: effect.contains("fadethru"))
+    }
+
     private static func transitionXML(_ attributes: ProtoMessage?) -> String {
         guard let attributes else { return "" }
-        let effect = (attributes.string(2) ?? "none").lowercased()
-        let isAutomatic = attributes.bool(6) ?? false
-        guard effect != "none" || isAutomatic else { return "" }
-        let element: String? = if effect == "none" {
-            nil
-        } else if effect.contains("push") {
-            "push"
-        } else if effect.contains("wipe") {
-            "wipe"
-        } else if effect.contains("move-in") || effect.contains("cover") {
-            "cover"
-        } else if effect.contains("reveal") || effect.contains("pull") {
-            "pull"
-        } else if effect.contains("zoom") || effect.contains("scale") {
-            "zoom"
-        } else {
-            // Dissolve, Magic Move and everything PowerPoint has no match for.
-            "fade"
+        let name = attributes.string(2) ?? "none"
+        let automatic = attributes.bool(6) ?? false
+        func seconds(_ field: Int, fallback: Double) -> Double {
+            guard let value = attributes.float(field), value.isFinite else { return fallback }
+            return min(max(value, 0), 86_400)
         }
-        let duration = attributes.float(3) ?? 1
-        var properties = element == nil ? "" : " spd=\"\(duration < 0.75 ? "fast" : duration < 1.25 ? "med" : "slow")\""
-        if isAutomatic {
-            properties += " advClick=\"0\" advTm=\"\(Int(((attributes.float(5) ?? 0) * 1_000).rounded()))\""
-        }
-        return "<p:transition\(properties)>\(element.map { "<p:\($0)/>" } ?? "")</p:transition>"
+        let transition = name.lowercased() == "none" ? nil : SlideTransition(
+            effect: transitionEffect(name, direction: attributes.int(4) ?? 0), duration: seconds(3, fallback: 1)
+        )
+        return TransitionXML.xml(for: transition, advanceAfter: automatic ? seconds(5, fallback: 0) : nil, advancesOnClick: !automatic) ?? ""
     }
 
     /// Back to front. Older files list only the slide's own objects.
