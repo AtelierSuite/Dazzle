@@ -104,13 +104,14 @@ private struct AudienceControls: View {
                     }
                 }
             )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("slideshow")
             .overlay(alignment: .top) {
                 if showsControls || session.tool != .off { controls.transition(.opacity) }
             }
             .animation(.easeInOut(duration: 0.25), value: showsControls)
             .onAppear(perform: revealControls)
             .onDisappear { hideTask?.cancel() }
-            .accessibilityIdentifier("slideshow")
     }
 
     private var controls: some View {
