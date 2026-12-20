@@ -45,12 +45,13 @@ export class Inspector extends EventTarget {
   /**
    * @param {HTMLElement} element
    * @param {import("./engine-client.js").EngineClient} engine
-   * @param {{ t: Function, language: string, run: (command: string) => any, ask: object }} options
+   * @param {{ t: Function, language: string, stage: HTMLElement, run: (command: string) => any, ask: object }} options
    */
-  constructor(element, engine, { t, language, run, ask }) {
+  constructor(element, engine, { t, language, stage, run, ask }) {
     super();
     this.element = element;
     this.engine = engine;
+    this.stage = stage;
     this.t = t;
     this.language = language;
     this.run = run;
@@ -96,8 +97,9 @@ export class Inspector extends EventTarget {
       </div>
       <div class="ds-inspector__body">${body}</div>`;
     this.bind();
+    this.clearMotion();
     const canvas = this.element.querySelector("[data-motion]");
-    if (canvas) this.bindMotion(canvas, data.animations.find((a) => a.id === this.selectedAnimation));
+    if (canvas && !this.element.hidden && data.slide.canEdit) this.bindMotion(canvas, data.animations.find((a) => a.id === this.selectedAnimation));
     this.stale = false;
   }
 
@@ -522,7 +524,7 @@ export class Inspector extends EventTarget {
       let body = selected.editable && effects.length
         ? this.row(t("Animation.Effect"), this.popup("animationEffect", t("Animation.Effect"), effects, selected.effect))
         : this.row(t("Animation.Effect"), `<span class="ds-caption">${escapeHTML(selected.effectLabel)}</span>`) + (selected.editable ? "" : this.note(t("Animation.Custom.Footer")));
-      if (selected.points?.length) {
+      if (selected.points?.length && canEdit) {
         body = '<canvas class="ds-form__wide" data-motion width="640" height="360" style="width:100%;background:#8882;touch-action:none"></canvas>';
       }
       if (directional) {
@@ -537,10 +539,64 @@ export class Inspector extends EventTarget {
     return html;
   }
 
+  clearMotion() {
+    this.motionObserver?.disconnect();
+    this.motionLayer?.remove();
+    this.motionLayer = null;
+  }
+
   bindMotion(canvas, animation) {
+    const size = this.engine.info.size;
+    canvas.height = Math.max(1, Math.min(4096, Math.round(canvas.width * size.h / size.w)));
+    const layer = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    layer.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible";
+    layer.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS(layer.namespaceURI, "polyline");
+    line.style.cssText = "fill:none;stroke:#3478f6;stroke-width:2;stroke-dasharray:5 3;vector-effect:non-scaling-stroke";
+    layer.setAttribute("viewBox", "0 0 1 1");
+    layer.setAttribute("preserveAspectRatio", "none");
+    layer.append(line);
+    this.motionLayer = layer;
+    this.stage.append(layer);
     const ctx = canvas.getContext("2d");
     const points = animation.points.map((p) => p.slice());
+    const handles = points.map((_, index) => {
+      const handle = document.createElementNS(layer.namespaceURI, "ellipse");
+      handle.style.cssText = "pointer-events:all;touch-action:none;cursor:move;stroke:white;stroke-width:2;vector-effect:non-scaling-stroke";
+      handle.setAttribute("fill", index ? "#3478f6" : "#32b765");
+      handle.onpointerdown = (event) => {
+        event.stopPropagation();
+        if (event.button !== 0 || active >= 0) return;
+        active = index;
+        handle.setPointerCapture(event.pointerId);
+      };
+      handle.onpointermove = (event) => {
+        if (!handle.hasPointerCapture(event.pointerId) || active !== index) return;
+        const bounds = layer.getBoundingClientRect();
+        points[index] = [(event.clientX - bounds.left) / bounds.width, (event.clientY - bounds.top) / bounds.height];
+        paint();
+      };
+      handle.onpointerup = (event) => {
+        if (handle.hasPointerCapture(event.pointerId)) canvas.onpointerup();
+      };
+      handle.onpointercancel = () => canvas.onpointercancel();
+      handle.ondblclick = (event) => {
+        event.stopPropagation();
+        if (points.length > 2) {
+          this.engine.call("updateAnimation", { id: animation.id, set: { points: points.filter((_, i) => i !== index) } });
+        }
+      };
+      layer.append(handle);
+      return handle;
+    });
     const paint = () => {
+      line.setAttribute("points", points.map((p) => p.join(",")).join(" "));
+      handles.forEach((handle, i) => {
+        handle.setAttribute("cx", Math.max(0, Math.min(1, points[i][0])));
+        handle.setAttribute("cy", Math.max(0, Math.min(1, points[i][1])));
+        handle.setAttribute("rx", 8 / Math.max(1, this.stage.clientWidth));
+        handle.setAttribute("ry", 8 / Math.max(1, this.stage.clientHeight));
+      });
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.beginPath();
       ctx.lineWidth = 4;
@@ -554,12 +610,15 @@ export class Inspector extends EventTarget {
         ctx.fill();
       });
     };
-    paint();
     let active = -1;
+    paint();
+    this.motionObserver = new ResizeObserver(paint);
+    this.motionObserver.observe(this.stage);
     const point = (e) => [e.offsetX / canvas.clientWidth, e.offsetY / canvas.clientHeight];
     canvas.onpointerdown = (e) => {
       const [x, y] = point(e);
       active = points.findIndex(([a, b]) => Math.hypot((x - Math.max(0, Math.min(a, 1))) * canvas.clientWidth, (y - Math.max(0, Math.min(b, 1))) * canvas.clientHeight) < 12);
+      if (active < 0 && points.length >= 4096) return;
       if (active < 0) active = points.push([x, y]) - 1;
       canvas.setPointerCapture(e.pointerId);
       paint();
@@ -572,6 +631,7 @@ export class Inspector extends EventTarget {
     canvas.onpointerup = () => {
       if (active < 0) return;
       active = -1;
+      if (points.length === animation.points.length && points.every(([x, y], i) => x === animation.points[i][0] && y === animation.points[i][1])) return;
       this.engine.call("updateAnimation", { id: animation.id, set: { points } });
     };
     canvas.onpointercancel = () => { active = -1; points.splice(0, points.length, ...animation.points); paint(); };

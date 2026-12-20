@@ -150,7 +150,7 @@ export class PresentationWindow {
       t, menu: (ids) => this.slideMenu(ids), sectionMenu: (id) => this.sectionMenu(id),
     });
     this.inspector = new Inspector(this.root.querySelector(".app__inspector"), engine, {
-      t, language, run: (command) => this.run(command), ask: { scaling: () => this.askScaling() },
+      t, language, stage: this.canvas.stage, run: (command) => this.run(command), ask: { scaling: () => this.askScaling() },
     });
     this.slideshow = new Slideshow(this.root, engine, this.media, { t, language });
     this.bindEngine();
@@ -1699,6 +1699,7 @@ export class PresentationWindow {
       inspector.hidden = !visible;
       this.root.querySelector("#inspector-toggle").setAttribute("aria-pressed", String(visible));
       if (visible) this.inspector?.refresh({ force: true });
+      else this.inspector?.clearMotion();
     } else {
       this.root.classList.toggle(`hides-${panel}`, !visible);
       this.root.querySelector(`[data-command="toggle${panel[0].toUpperCase()}${panel.slice(1)}"]`)?.setAttribute("aria-pressed", String(visible));
@@ -2405,6 +2406,7 @@ export class PresentationWindow {
     this.toolbarOverflow.layout();
     this.start.hidden = false;
     this.findForm.hidden = true;
+    this.inspector.clearMotion();
     this.canvas.dispose();
     this.navigator.clear();
     this.updateTitle();
