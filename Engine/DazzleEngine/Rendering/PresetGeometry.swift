@@ -5,10 +5,6 @@ import Foundation
 
 /// Outlines for DrawingML's preset shapes.
 ///
-/// The shapes decks are most often built from are drawn by hand here; every
-/// other preset is drawn from ECMA-376's definition (PresetShapeDefinition).
-/// An unknown name is drawn as its bounding rectangle, which keeps it in
-/// place and the right size.
 public enum PresetGeometry {
     /// Whether the preset is a line rather than an area, so is never filled.
     public static func isOpen(_ name: String) -> Bool {
@@ -98,101 +94,14 @@ public enum PresetGeometry {
     /// The presets drawn by hand, or nil for the rest.
     private static func handWrittenPath(_ name: String, adjustments: [String: Int], in rect: CGRect) -> CGPath? {
         let path = CGMutablePath()
-        let w = rect.width
-        let h = rect.height
-        let x = rect.minX
-        let y = rect.minY
-        let shortSide = min(w, h)
-        /// An adjust value as a fraction, from the file or the preset's default.
         func adjust(_ key: String, _ fallback: Int) -> CGFloat {
             CGFloat(adjustments[key] ?? fallback) / 100_000
         }
-        func point(_ px: CGFloat, _ py: CGFloat) -> CGPoint { CGPoint(x: x + px, y: y + py) }
-        func polygon(_ points: [CGPoint]) {
-            path.addLines(between: points)
-            path.closeSubpath()
-        }
-
         switch name {
-        case "flowChartTerminator":
-            path.addRoundedRect(in: rect, cornerWidth: min(w / 2, h / 2), cornerHeight: h / 2)
-        case "round2SameRect":
-            let radius = min(shortSide * adjust("adj1", 16_667), shortSide / 2)
-            path.move(to: point(0, h))
-            path.addLine(to: point(0, radius))
-            path.addArc(tangent1End: point(0, 0), tangent2End: point(radius, 0), radius: radius)
-            path.addLine(to: point(w - radius, 0))
-            path.addArc(tangent1End: point(w, 0), tangent2End: point(w, radius), radius: radius)
-            path.addLine(to: point(w, h))
-            path.closeSubpath()
-        case "snip1Rect":
-            let snip = shortSide * adjust("adj", 16_667)
-            polygon([point(0, 0), point(w - snip, 0), point(w, snip), point(w, h), point(0, h)])
-        case "rtTriangle":
-            polygon([point(0, 0), point(w, h), point(0, h)])
-        case "parallelogram", "flowChartInputOutput":
-            let offset = min(shortSide * adjust("adj", 25_000), w)
-            polygon([point(offset, 0), point(w, 0), point(w - offset, h), point(0, h)])
-        case "trapezoid":
-            let offset = min(shortSide * adjust("adj", 25_000), w / 2)
-            polygon([point(offset, 0), point(w - offset, 0), point(w, h), point(0, h)])
-        case "pentagon":
-            polygon(regularPolygon(sides: 5, in: rect))
-        case "chevron":
-            let tip = min(shortSide * adjust("adj", 50_000), w)
-            polygon([point(0, 0), point(w - tip, 0), point(w, h / 2), point(w - tip, h), point(0, h), point(tip, h / 2)])
-        case "hexagon":
-            let inset = min(shortSide * adjust("adj", 25_000), w / 2)
-            polygon([point(inset, 0), point(w - inset, 0), point(w, h / 2), point(w - inset, h), point(inset, h), point(0, h / 2)])
-        case "octagon":
-            let inset = shortSide * adjust("adj", 29_289)
-            polygon([
-                point(inset, 0), point(w - inset, 0), point(w, inset), point(w, h - inset),
-                point(w - inset, h), point(inset, h), point(0, h - inset), point(0, inset),
-            ])
-        case "star4", "star5", "star6", "star7", "star8", "star10", "star12", "star16", "star24", "star32":
-            let points = Int(name.dropFirst(4)) ?? 5
-            let defaults = [4: 12_500, 5: 19_098, 6: 28_868, 7: 34_601, 8: 37_500, 10: 42_533, 12: 37_500]
-            let inner = adjust("adj", defaults[points] ?? 37_500) * 2
-            polygon(star(points: points, innerRatio: inner, in: rect))
-        case "plus", "mathPlus":
-            let arm = shortSide * adjust("adj", 25_000)
-            polygon([
-                point(arm, 0), point(w - arm, 0), point(w - arm, arm), point(w, arm), point(w, h - arm),
-                point(w - arm, h - arm), point(w - arm, h), point(arm, h), point(arm, h - arm), point(0, h - arm),
-                point(0, arm), point(arm, arm),
-            ])
-        case "rightArrow", "leftArrow", "upArrow", "downArrow", "leftRightArrow":
-            arrow(name, path: path, rect: rect, shaft: adjust("adj1", 50_000), head: adjust("adj2", 50_000))
-        case "heart":
-            path.move(to: point(w / 2, h / 4))
-            path.addCurve(to: point(w / 2, h), control1: point(w * 1.1, -h / 3), control2: point(w * 1.25, h / 2))
-            path.addCurve(to: point(w / 2, h / 4), control1: point(-w * 0.25, h / 2), control2: point(-w * 0.1, -h / 3))
-            path.closeSubpath()
         case "wedgeRectCallout", "wedgeRoundRectCallout", "wedgeEllipseCallout":
             callout(name, path: path, rect: rect,
                     offset: CGPoint(x: adjust("adj1", -20_833), y: adjust("adj2", 62_500)),
                     corner: adjust("adj3", 16_667))
-        case "can", "flowChartMagneticDisk":
-            let lid = h * adjust("adj", 25_000) / 2
-            path.move(to: point(0, lid / 2))
-            path.addLine(to: point(0, h - lid / 2))
-            path.addCurve(to: point(w, h - lid / 2), control1: point(0, h + lid / 6), control2: point(w, h + lid / 6))
-            path.addLine(to: point(w, lid / 2))
-            path.addEllipse(in: CGRect(x: x, y: y, width: w, height: lid))
-        case "arc":
-            let start = CGFloat(adjustments["adj1"] ?? 16_200_000) / 60_000 * .pi / 180
-            let end = CGFloat(adjustments["adj2"] ?? 0) / 60_000 * .pi / 180
-            let transform = CGAffineTransform(translationX: rect.midX, y: rect.midY).scaledBy(x: w / 2, y: h / 2)
-            path.addArc(center: .zero, radius: 1, startAngle: start, endAngle: end, clockwise: false, transform: transform)
-        case "leftBracket", "rightBracket":
-            let isLeft = name == "leftBracket"
-            let edge = isLeft ? w : 0
-            let spine = isLeft ? 0 : w
-            path.move(to: point(edge, 0))
-            path.addQuadCurve(to: point(spine, h * 0.1), control: point(spine, 0))
-            path.addLine(to: point(spine, h * 0.9))
-            path.addQuadCurve(to: point(edge, h), control: point(spine, h))
         case "wave", "doubleWave":
             path.addPath(wave(name, adjustments: adjustments, in: rect).outline)
         case "ellipseRibbon":
@@ -255,26 +164,6 @@ public enum PresetGeometry {
         case "wedgeRoundRectCallout":
             let corner = min(max(shortSide * adjust("adj3", 16_667), 0), shortSide / 2) * 0.292_9
             return inset(left: corner, top: corner, right: corner, bottom: corner)
-        case "rtTriangle":
-            return inset(left: w / 12, top: h * 7 / 12, right: w * 7 / 12, bottom: h / 12)
-        case "star4", "star5", "star6", "star7", "star8":
-            return inset(left: w * 0.31, top: h * 0.38, right: w * 0.31, bottom: h * 0.24)
-        case "hexagon", "octagon":
-            let side = shortSide * adjust("adj", name == "hexagon" ? 25_000 : 29_289) * 0.5
-            return inset(left: side, top: side, right: side, bottom: side)
-        case "parallelogram", "trapezoid", "flowChartInputOutput":
-            let slant = min(shortSide * adjust("adj", 25_000), w / 2) * 0.5
-            return inset(left: slant, top: 0, right: slant, bottom: 0)
-        case "rightArrow", "leftArrow", "leftRightArrow":
-            let shaft = h * (1 - adjust("adj1", 50_000)) / 2
-            return inset(left: name == "rightArrow" ? 0 : shortSide * 0.25, top: shaft,
-                         right: name == "leftArrow" ? 0 : shortSide * 0.25, bottom: shaft)
-        case "upArrow", "downArrow":
-            let shaft = w * (1 - adjust("adj1", 50_000)) / 2
-            return inset(left: shaft, top: 0, right: shaft, bottom: 0)
-        case "chevron":
-            let tip = min(shortSide * adjust("adj", 50_000), w) * 0.5
-            return inset(left: tip, top: 0, right: tip, bottom: 0)
         default:
             return PresetShapeDefinition.named(name)?.textRect(adjustments: adjustments, in: rect) ?? rect
         }
@@ -563,61 +452,6 @@ public enum PresetGeometry {
         let transform = CGAffineTransform(translationX: centre.x, y: centre.y).scaledBy(x: rx, y: ry)
         path.addArc(center: .zero, radius: 1, startAngle: t0, endAngle: t1, clockwise: delta < 0, transform: transform)
         return CGPoint(x: centre.x + rx * cos(t1), y: centre.y + ry * sin(t1))
-    }
-
-    private static func regularPolygon(sides: Int, in rect: CGRect) -> [CGPoint] {
-        (0..<sides).map { index in
-            let angle = -CGFloat.pi / 2 + CGFloat(index) * 2 * .pi / CGFloat(sides)
-            return CGPoint(x: rect.midX + rect.width / 2 * cos(angle), y: rect.midY + rect.height / 2 * sin(angle))
-        }
-    }
-
-    private static func star(points: Int, innerRatio: CGFloat, in rect: CGRect) -> [CGPoint] {
-        (0..<(points * 2)).map { index in
-            let angle = -CGFloat.pi / 2 + CGFloat(index) * .pi / CGFloat(points)
-            let scale = index.isMultiple(of: 2) ? 1 : innerRatio
-            return CGPoint(
-                x: rect.midX + rect.width / 2 * scale * cos(angle),
-                y: rect.midY + rect.height / 2 * scale * sin(angle)
-            )
-        }
-    }
-
-    /// Block arrows, drawn pointing right and turned to face their way.
-    private static func arrow(_ name: String, path: CGMutablePath, rect: CGRect, shaft: CGFloat, head: CGFloat) {
-        let isVertical = name == "upArrow" || name == "downArrow"
-        // Lay the arrow out along its own length.
-        let length = isVertical ? rect.height : rect.width
-        let breadth = isVertical ? rect.width : rect.height
-        let headLength = min(min(length, breadth) * head, length)
-        let shaftInset = breadth * (1 - shaft) / 2
-        var points: [CGPoint]
-        if name == "leftRightArrow" {
-            points = [
-                CGPoint(x: 0, y: breadth / 2), CGPoint(x: headLength, y: 0), CGPoint(x: headLength, y: shaftInset),
-                CGPoint(x: length - headLength, y: shaftInset), CGPoint(x: length - headLength, y: 0),
-                CGPoint(x: length, y: breadth / 2), CGPoint(x: length - headLength, y: breadth),
-                CGPoint(x: length - headLength, y: breadth - shaftInset), CGPoint(x: headLength, y: breadth - shaftInset),
-                CGPoint(x: headLength, y: breadth),
-            ]
-        } else {
-            points = [
-                CGPoint(x: 0, y: shaftInset), CGPoint(x: length - headLength, y: shaftInset),
-                CGPoint(x: length - headLength, y: 0), CGPoint(x: length, y: breadth / 2),
-                CGPoint(x: length - headLength, y: breadth), CGPoint(x: length - headLength, y: breadth - shaftInset),
-                CGPoint(x: 0, y: breadth - shaftInset),
-            ]
-        }
-        points = points.map { local in
-            switch name {
-            case "leftArrow": CGPoint(x: rect.maxX - local.x, y: rect.minY + local.y)
-            case "downArrow": CGPoint(x: rect.minX + local.y, y: rect.minY + local.x)
-            case "upArrow": CGPoint(x: rect.minX + local.y, y: rect.maxY - local.x)
-            default: CGPoint(x: rect.minX + local.x, y: rect.minY + local.y)
-            }
-        }
-        path.addLines(between: points)
-        path.closeSubpath()
     }
 
     /// A freeform outline, scaled from its own coordinate space to `rect`.
