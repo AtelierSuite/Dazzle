@@ -1235,7 +1235,7 @@ export class PresentationWindow {
   /** Export as PDF, Images or Movie: what to export and how, as the options under the Mac's save panel. */
   showExport(format) {
     if (!this.hasDocument) return;
-    const options = { scope: "all", hidden: false, layout: "slides", image: "png", width: 1920, seconds: 5, ...this.exportOptions };
+    const options = { scope: "all", hidden: false, layout: "slides", image: "png", width: 1920, seconds: 5, useTimings: true, ...this.exportOptions };
     const size = this.engine.info.size;
     const resolution = (width) => `${width} × ${Math.round(width / (size.w / size.h))}`;
     const row = (label, control) => `<span class="ds-form__label">${escapeHTML(label)}</span><span class="ds-form__control">${control}</span>`;
@@ -1253,6 +1253,7 @@ export class PresentationWindow {
             ${format === "pdf" ? row(t("Export.Layout"), popup("layout", t("Export.Layout"), PAGE_LAYOUTS.map(([key, label]) => [key, t(label)]), options.layout)) : ""}
             ${format === "images" ? row(t("Export.ImageFormat"), popup("image", t("Export.ImageFormat"), [["png", "PNG"], ["jpeg", "JPEG"]], options.image)) : ""}
             ${format !== "pdf" ? row(t("Export.Resolution"), popup("width", t("Export.Resolution"), RESOLUTIONS.map((width) => [width, resolution(width)]), options.width)) : ""}
+            ${format === "video" ? row("", `<label class="ds-check"><input type="checkbox" name="useTimings"${options.useTimings ? " checked" : ""}>${escapeHTML(t("Show.UseTimings"))}</label>`) : ""}
             ${format === "video" ? row(t("Export.SecondsPerSlide"), `<span class="ds-stepper ds-stepper--xs"><input class="ds-stepper__input ds-numeric" type="number" name="seconds" min="1" max="60" step="1" value="${options.seconds}" aria-label="${escapeHTML(t("Export.SecondsPerSlide"))}"></span><span class="ds-caption">${escapeHTML(t("Export.Seconds", "").trim())}</span>`) : ""}
           </div>
         </div>
@@ -1271,7 +1272,7 @@ export class PresentationWindow {
         ...(format === "pdf" ? { layout: data.get("layout") } : {}),
         ...(format === "images" ? { image: data.get("image") } : {}),
         ...(format !== "pdf" ? { width: Number(data.get("width")) } : {}),
-        ...(format === "video" ? { seconds: Math.min(Math.max(Number(data.get("seconds")) || 5, 1), 60) } : {}),
+        ...(format === "video" ? { useTimings: data.has("useTimings"), seconds: Math.min(Math.max(Number(data.get("seconds")) || 5, 1), 60) } : {}),
       });
       this.exportOptions = options;
       dismissSheet(backdrop);
@@ -1358,7 +1359,7 @@ export class PresentationWindow {
     const ids = this.exportedSlides(options);
     // Slides that move on by themselves keep their own time.
     const durations = [];
-    for (const id of ids) durations.push((await this.engine.call("timeline", { slide: id })).after ?? options.seconds);
+    for (const id of ids) durations.push(options.useTimings ? (await this.engine.call("timeline", { slide: id })).after ?? options.seconds : options.seconds);
     const size = this.engine.info.size;
     const width = options.width;
     const height = Math.round(width / (size.w / size.h));
