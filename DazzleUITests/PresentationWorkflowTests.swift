@@ -15,20 +15,24 @@ final class PresentationWorkflowTests: XCTestCase {
         let create = app.buttons["New Presentation"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
         let paper = app.buttons["Paper"].firstMatch
-        for _ in 0..<3 {
+        let importError = app.alerts["Unable to Import Document"]
+        for attempt in 0..<3 {
             let buttons = app.buttons.matching(identifier: "New Presentation").allElementsBoundByIndex
-            if let visible = buttons.first(where: { $0.isHittable }) {
+            if let visible = buttons.filter({ $0.isHittable }).max(by: { $0.frame.height < $1.frame.height }) {
                 visible.tap()
-                if paper.waitForExistence(timeout: 7) || element("slideCanvas").exists { break }
+                if paper.waitForExistence(timeout: 8) { break }
+                if importError.exists {
+                    guard attempt < 2, importError.staticTexts.containing(
+                        NSPredicate(format: "label CONTAINS %@", "com.apple.DocumentManager error 1")
+                    ).firstMatch.exists else { return XCTFail(importError.debugDescription) }
+                    importError.buttons["OK"].tap()
+                } else if !create.exists || element("slideCanvas").exists { break }
             } else if app.collectionViews.firstMatch.exists {
                 app.collectionViews.firstMatch.swipeDown()
-                Thread.sleep(forTimeInterval: 1)
             }
+            Thread.sleep(forTimeInterval: 1)
         }
-        guard paper.waitForExistence(timeout: 10) else {
-            print(app.debugDescription.split(separator: "\n").filter { $0.contains("Button,") }.prefix(15))
-            return XCTFail("Missing new presentation chooser")
-        }
+        XCTAssertTrue(paper.waitForExistence(timeout: 10))
         paper.tap()
         XCTAssertTrue(element("slideCanvas").waitForExistence(timeout: 15))
         let first = element("slideThumbnail.1")
