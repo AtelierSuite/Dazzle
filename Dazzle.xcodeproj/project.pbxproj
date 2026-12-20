@@ -392,6 +392,7 @@
 			buildConfigurationList = DA00000000000000000000F5 /* Build configuration list for PBXNativeTarget "DazzleMacUITests" */;
 			buildPhases = (
 				DA00000000000000000000F0 /* Sources */,
+				DC0000000000000000000001 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -474,6 +475,13 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		DC0000000000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		DA0000000000000000000041 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;

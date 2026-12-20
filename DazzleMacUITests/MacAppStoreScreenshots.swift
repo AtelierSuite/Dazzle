@@ -102,6 +102,7 @@ final class MacAppStoreScreenshots: XCTestCase {
     private func open(_ path: String) {
         // The app starts with an untitled presentation; File ▸ Open needs it up first.
         XCTAssertTrue(canvas.waitForExistence(timeout: 20), "the app never opened a window")
+        if app.sheets.firstMatch.waitForExistence(timeout: 3) { app.typeKey(.return, modifierFlags: []) }
         app.typeKey("o", modifierFlags: .command)
         // A sandboxed app's open panel is drawn by another process, which UI tests
         // can't see, so it is given time to come up rather than waited for.
