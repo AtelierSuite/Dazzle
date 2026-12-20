@@ -229,6 +229,7 @@ struct TemplateTests {
         var deck = try PPTXReader.presentation(from: ZipArchive.archive(entries: parts.map { ($0.key, $0.value) }))
         #expect(deck.resources.orderedLayouts.count == 5)
         deck.slides[0].isHidden = true
+        deck.slides[0].isModified = true
         let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
         let slide = try #require(saved.slides.first)
         #expect(slide.isHidden)
