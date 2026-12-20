@@ -85,6 +85,7 @@ struct KeynoteContainerTests {
         }
     }
 
+    #if canImport(SwiftUI)
     @Test("Keynote files open and are saved as Keynote, while new documents are PowerPoint")
     func documentTypes() {
         #expect(DazzleDocument.readableContentTypes.contains(.keynote))
@@ -93,6 +94,7 @@ struct KeynoteContainerTests {
         #expect(DazzleDocument.writableContentTypes.contains(.keynotePackage))
         #expect(DazzleDocument.writableContentTypes.first == .openXMLPresentation)
     }
+    #endif
 }
 
 @Suite("Keynote conversion")
@@ -1402,6 +1404,9 @@ struct KeynoteTableStructureTests {
     private let presentation: Presentation
 
     init() throws {
+        #if os(WASI)
+        try loadWebTestStrings()
+        #endif
         presentation = try KeynoteImporter.presentation(from: KeynoteFixture.tablesDeck())
     }
 

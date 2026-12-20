@@ -30,6 +30,9 @@ struct ShapeAccessibilityTests {
 
     @Test("Moving and resizing by steps changes the frame")
     func adjustments() throws {
+        #if os(WASI)
+        try loadWebTestStrings()
+        #endif
         var (presentation, state) = deck()
         let id = try #require(state.selectedShapeID)
         var frame: CGRect { presentation.slides[0].shapes.first { $0.id == id }!.frame.points }

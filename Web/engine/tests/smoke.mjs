@@ -2273,6 +2273,22 @@ test("opens the protected engine fixture as a separate presentation", () => {
   assert.match(JSON.stringify(call("scene").result), /Sample/);
 });
 
+test("round-trips Office Math and custom motion coordinates", () => {
+  call("new");
+  call("equation", { text: "sqrt(x^2+1)/2" });
+  assert.match(call("equationPreview", { text: "sqrt(x^2+1)/2" }).result.math, /mfrac/);
+  call("insertShape", { preset: "rect" });
+  const id = call("addAnimation", { category: "path", effect: { name: "path" } }).result;
+  const points = [[0.25, 0.25], [0.3, 0.5], [0.75, 0.75]];
+  call("updateAnimation", { id, set: { points } });
+  const saved = call("save", { format: "pptx" });
+  call("open", { name: "Math.pptx" }, saved.payload);
+  const restored = call("inspect").result.animations[0].points;
+  assert.equal(restored.length, points.length);
+  restored.forEach(([x, y], i) => assert.ok(Math.hypot(x - points[i][0], y - points[i][1]) < 1e-6));
+  assert.match(JSON.stringify(call("scene").result), /msqrt/);
+});
+
 for (const path of process.argv.slice(2)) {
   try {
     const bytes = new Uint8Array(await readFile(path));

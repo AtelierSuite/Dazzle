@@ -5,6 +5,10 @@ The offline, installable web version of Dazzle: the same Swift engine the Apple 
 - [PLAN.md](PLAN.md): the porting plan and where it stands.
 - [design/](design/): the design system. Rules are in `design/DESIGN.md`.
 
+## Shared engine tests
+
+Run `./test-wasi.sh` from the web directory with Node and the Swift WebAssembly SDK installed. The test target links the portable suites from `DazzleTests`. The runner loads the same English strings as the app. Apple framework and UI tests run in Xcode.
+
 ## Layout
 
 | Folder | What's in it |

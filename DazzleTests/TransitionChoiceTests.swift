@@ -23,7 +23,10 @@ struct TransitionChoiceTests {
     }
 
     @Test("Choices have names of their own in every language")
-    func labels() {
+    func labels() throws {
+        #if os(WASI)
+        try loadWebTestStrings()
+        #endif
         let labels = TransitionChoice.all.map(\.label)
         #expect(Set(labels).count == labels.count)
         for choice in TransitionChoice.all {
