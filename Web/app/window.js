@@ -864,6 +864,51 @@ export class PresentationWindow {
     await this.engine.call("redo");
   }
 
+  async pasteHTML(html) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const paragraphs = [];
+    let paragraph;
+    const context = document.createElement("canvas").getContext("2d");
+    function read(node, attributes, lists) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.data.replace(/\s+/g, " ");
+        if (!text.trim() && !paragraph) return;
+        if (!paragraph) {
+          paragraph = { runs: [], list: lists.at(-1), level: lists.length - 1 };
+          paragraphs.push(paragraph);
+        }
+        paragraph.runs.push({ ...attributes, text });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const tag = node.localName;
+      if (["style", "script", "noscript", "head", "template"].includes(tag)) return;
+      const block = /^(p|div|li|h[1-6]|br|tr|blockquote)$/.test(tag);
+      if (block) paragraph = null;
+      if (tag === "ul" || tag === "ol") lists = [...lists, tag];
+      const run = { ...attributes };
+      const style = node.style;
+      if (tag === "strong" || tag === "b" || /^h[1-6]$/.test(tag)) run.bold = true;
+      if (style.fontWeight) run.bold = style.fontWeight === "bold" || Number(style.fontWeight) >= 600;
+      if (["i", "em"].includes(tag) || style.fontStyle === "italic") run.italic = true;
+      if (tag === "u" || style.textDecoration.includes("underline")) run.underline = true;
+      if (tag === "a") run.link = node.getAttribute("href");
+      if (style.fontFamily) run.font = style.fontFamily.split(",")[0].replace(/["']/g, "").trim();
+      if (/^[\d.]+(px|pt)$/.test(style.fontSize)) run.size = parseFloat(style.fontSize) * (style.fontSize.endsWith("px") ? 0.75 : 1);
+      if (style.color || node.getAttribute("color")) {
+        context.fillStyle = style.color || node.getAttribute("color");
+        if (context.fillStyle.startsWith("#")) run.color = context.fillStyle;
+      }
+      for (const child of node.childNodes) read(child, run, lists);
+      if (block) paragraph = null;
+    }
+    for (const child of template.content.childNodes) read(child, {}, []);
+    if (!paragraphs.length) return false;
+    await this.insert("pasteRichText", { paragraphs });
+    return true;
+  }
+
   async clipboard(action) {
     if (this.canvas.editing || document.activeElement?.matches?.("input, textarea")) {
       // Text being typed uses the browser's own clipboard.
@@ -895,6 +940,8 @@ export class PresentationWindow {
       await this.insertPictureBytes(new Uint8Array(await blob.arrayBuffer()));
       return;
     }
+    const formatted = items?.find((item) => item.types.includes("text/html"));
+    if (formatted && await this.pasteHTML(await (await formatted.getType("text/html")).text())) return;
     const text = await navigator.clipboard?.readText?.().catch(() => null);
     const hasOwn = await this.engine.call("hasClipboard");
     if (hasOwn && (text == null || text === this.clipboardStamp)) {
@@ -1634,8 +1681,10 @@ export class PresentationWindow {
     this.canvas.element.addEventListener("paste", (event) => {
       if (this.canvas.editing) return;
       const file = [...(event.clipboardData?.files ?? [])].find((candidate) => candidate.type.startsWith("image/"));
-      if (!file) return;
+      const html = event.clipboardData?.getData("text/html");
+      if (!file && !html) return;
       event.preventDefault();
+      if (!file) return this.pasteHTML(html);
       file.arrayBuffer().then((buffer) => this.insertPictureBytes(new Uint8Array(buffer), file.name));
     });
     this.inspector.addEventListener("format", (event) => this.format(event.detail));

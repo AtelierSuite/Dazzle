@@ -827,6 +827,37 @@ final class Bridge {
                 return false
             }
             return true
+        case "pasteRichText":
+            let paragraphs = (r["paragraphs"] as? [[String: Any]] ?? []).map { item in
+                var paragraph = Paragraph(runs: [])
+                if let list = item["list"] as? String {
+                    paragraph.properties.bullet = list == "ol" ? .autoNumber(scheme: "arabicPeriod", startAt: 1) : .character("•")
+                    paragraph.properties.level = min(8, max(0, item["level"] as? Int ?? 0))
+                }
+                for span in item["runs"] as? [[String: Any]] ?? [] {
+                    guard let text = span["text"] as? String else { continue }
+                    var run = RunProperties()
+                    run.isBold = span["bold"] as? Bool
+                    run.isItalic = span["italic"] as? Bool
+                    run.isUnderlined = span["underline"] as? Bool
+                    run.latinFont = span["font"] as? String
+                    if let size = span["size"] as? Double, size.isFinite { run.size = Int(min(400, max(1, size)) * 100) }
+                    run.color = (span["color"] as? String).flatMap(Self.color)
+                    if let link = span["link"] as? String, ["https", "http", "mailto"].contains(URL(string: link)?.scheme ?? "") {
+                        run.link = .url(link)
+                    }
+                    paragraph.runs.append(TextRun(text: text, properties: run))
+                }
+                return paragraph
+            }
+            guard !paragraphs.isEmpty else { break }
+            edit { state, presentation in
+                state.insertTextBox(in: &presentation)
+                var body = TextBody(paragraphs: paragraphs)
+                body.properties.autofit = .shape
+                state.setTextBody(body, in: &presentation)
+                state.endEditingText()
+            }
         case "pasteText":
             let text = r["text"] as? String ?? ""
             guard !text.isEmpty else { break }
