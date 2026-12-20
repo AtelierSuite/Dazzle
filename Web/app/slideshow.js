@@ -110,7 +110,7 @@ export class Slideshow extends EventTarget {
    * asks for the audience window and presenter view; without it, or when the
    * window can't open, the show plays full screen here.
    */
-  async start(slideID, { presenter = hasSecondDisplay(), customShow = null } = {}) {
+  async start(slideID, { presenter = hasSecondDisplay(), customShow = null, rehearse = false } = {}) {
     if (this.active) return;
     const state = this.engine.state;
     const slides = state.slides;
@@ -123,6 +123,9 @@ export class Slideshow extends EventTarget {
     this.returnPoints = [];
     // How the presentation asks to be played: a kiosk show moves on only by its timings and links.
     this.settings = { ...(this.engine.info?.show ?? {}) };
+    this.timings = rehearse ? {} : null;
+    this.recording = null;
+    if (rehearse) Object.assign(this.settings, { kiosk: false, timings: false });
     this.startingOrder = [...this.order];
     this.active = true;
     this.blanked = false;
@@ -184,9 +187,17 @@ export class Slideshow extends EventTarget {
   }
 
   /** Ends the show, closing the audience window and going back to editing. */
+  record(id) {
+    if (!this.timings) return;
+    const now = performance.now();
+    if (this.recording) this.timings[this.recording.id] = (now - this.recording.start) / 1000;
+    this.recording = id ? { id, start: now } : null;
+  }
+
   end() {
     clearTimeout(this.restartTimer);
     if (!this.active) return;
+    this.record(null);
     this.active = false;
     this.transitions?.finish();
     cancelAnimationFrame(this.animationFrame);
@@ -297,7 +308,7 @@ export class Slideshow extends EventTarget {
       // A custom show played from a link comes back to the link's slide, as it was left.
       ({ order: this.order, position: this.position } = this.returnPoints.pop());
       fullyBuilt = true;
-    } else if (timeline.loop) {
+    } else if (timeline.loop && !this.timings) {
       this.position = 0;
     } else {
       // Moving on from the last slide ends the show, as in Keynote.
@@ -403,6 +414,7 @@ export class Slideshow extends EventTarget {
    */
   async showSlide({ fullyBuilt, transition: withTransition = false, zoom = null, sound = withTransition && !zoom }) {
     const id = this.slideID;
+    this.record(id);
     // How far through its animations the slide being left is, for a Morph.
     const leftAt = this.builds;
     const timeline = await this.timeline(id);
@@ -699,7 +711,7 @@ export class Slideshow extends EventTarget {
     }
     if (!this.isManual) return;
     const timeline = await this.timeline();
-    if (this.builds < timeline.steps || timeline.onClick) this.next();
+    if (this.timings || this.builds < timeline.steps || timeline.onClick) this.next();
   }
 
   follow(link) {
@@ -778,6 +790,17 @@ export class Slideshow extends EventTarget {
     this.root.append(view);
     this.view = view;
     this.stage = view.querySelector(".slideshow__stage");
+    if (this.timings) {
+      const clock = document.createElement("output");
+      clock.style.cssText = "position:absolute;top:1rem;left:1rem;padding:6px 10px;color:white;background:#000b;border-radius:10px;z-index:10;pointer-events:none";
+      view.append(clock);
+      const update = () => {
+        const seconds = Math.floor((Date.now() - this.startedAt) / 1000);
+        clock.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+      };
+      update();
+      this.clockTimer = setInterval(update, 1000);
+    }
     this.transitions = new TransitionPlayer(this.stage, (slide) => this.fit(this.stage, slide));
     showLinkTips(view);
     view.requestFullscreen?.().catch(() => {});

@@ -17,6 +17,12 @@ struct SlideshowView: View {
                 AudienceControls(session: session)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if session.isRehearsing, !session.hasExternalDisplay, let start = session.startedAt {
+                Text(start, style: .timer).monospacedDigit().fixedSize().padding(8)
+                    .background(.ultraThinMaterial, in: Capsule()).padding().allowsHitTesting(false)
+            }
+        }
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(action: handleKey)

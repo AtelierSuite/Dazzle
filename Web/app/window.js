@@ -502,6 +502,7 @@ export class PresentationWindow {
       flipH: { label: t("Arrange.FlipHorizontal"), enabled: shapes === 1, run: () => this.engine.call("flip", { horizontally: true }) },
       flipV: { label: t("Arrange.FlipVertical"), enabled: shapes === 1, run: () => this.engine.call("flip", { horizontally: false }) },
       play: { label: t("Toolbar.PlayFromCurrent"), shortcut: shortcut("↩", { alt: true }), enabled: has && !master, run: () => this.play(this.selection.slide) },
+      rehearse: { label: t("Play.Rehearse"), enabled: has && !master, run: () => this.play(null, { rehearse: true }) },
       playFromStart: { label: t("Toolbar.PlayFromStart"), shortcut: shortcut("↩", { alt: true, shift: true }), enabled: has && !master, run: () => this.play(this.engine.state?.slides[0]?.id) },
       playFromCurrent: { label: t("Toolbar.PlayFromCurrent"), enabled: has && !master, run: () => this.play(this.selection.slide) },
       playHere: { label: t("Web.Play.ThisWindow"), enabled: has && !master, run: () => this.play(this.selection.slide, { presenter: false }) },
@@ -627,7 +628,7 @@ export class PresentationWindow {
       } },
       { label: t("Menu.Play"), get items() {
         return [
-          ...self.items("playFromStart", "playFromCurrent"),
+          ...self.items("playFromStart", "playFromCurrent", "rehearse"),
           { label: t("Toolbar.PlayCustomShow"), disabled: !self.hasDocument, submenu: self.customShowItems() },
           ...self.items("customShows", "-", "playPresenter", "playHere", "-", "previewAnimations"),
         ];
@@ -1260,7 +1261,7 @@ export class PresentationWindow {
     await this.canvas.endEditing();
     await this.flushNotes();
     const presenter = options.presenter ?? hasSecondDisplay();
-    await this.slideshow.start(slideID ?? this.engine.state.slides[0]?.id, { presenter, customShow: options.customShow });
+    await this.slideshow.start(slideID ?? this.engine.state.slides[0]?.id, { presenter, customShow: options.customShow, rehearse: options.rehearse });
     if (presenter && this.slideshow.mode !== "presenter") this.showMessage(t("Web.Play.PopupBlocked"), "info");
   }
 
@@ -1577,6 +1578,10 @@ export class PresentationWindow {
     });
     this.inspector.addEventListener("format", (event) => this.format(event.detail));
     this.slideshow.addEventListener("end", async (event) => {
+      const timings = this.slideshow.timings;
+      if (timings && Object.keys(timings).length && window.confirm(t("Play.KeepTimings"))) {
+        await this.engine.call("applyTimings", { timings });
+      }
       // Back to editing where the presenter left off.
       if (event.detail && event.detail !== this.selection.slide) await this.engine.call("select", { slide: event.detail, shapes: [] });
       this.canvas.element.focus();

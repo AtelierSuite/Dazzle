@@ -245,6 +245,7 @@ enum MainMenu {
         let menu = NSMenu(title: String(localized: "Menu.Play"))
         menu.addItem(item(String(localized: "Toolbar.PlayFromCurrent"), #selector(Commands.playSlideshow(_:)), "p", [.command, .option]))
         menu.addItem(item(String(localized: "Toolbar.PlayFromStart"), #selector(Commands.playFromBeginning(_:))))
+        menu.addItem(item(String(localized: "Play.Rehearse"), #selector(Commands.rehearse(_:))))
         menu.addItem(CustomShowMenuFiller.item())
         menu.addItem(item(String(localized: "Menu.Play.CustomShows"), #selector(Commands.showCustomShows(_:))))
         menu.addItem(.separator())

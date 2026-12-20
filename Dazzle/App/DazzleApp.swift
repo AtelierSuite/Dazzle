@@ -42,6 +42,7 @@ struct DeckCommandContext {
     let state: EditorState
     @Binding var presentation: Presentation
     let play: (Int) -> Void
+    let rehearse: () -> Void
     let step: (Bool) -> Void
 }
 
@@ -133,6 +134,7 @@ private struct DeckCommands: Commands {
                 Button("Toolbar.PlayFromCurrent") { deck.play(deck.state.selectedIndex(in: deck.presentation)) }
                     .keyboardShortcut("p", modifiers: [.command, .option])
                 Button("Toolbar.PlayFromStart") { deck.play(0) }
+                Button("Play.Rehearse") { deck.rehearse() }
                 Button("Menu.Play.PreviewAnimations") { deck.state.previewAnimations(in: deck.presentation) }
             }
         }

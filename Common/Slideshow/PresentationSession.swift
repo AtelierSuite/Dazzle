@@ -28,6 +28,16 @@ final class PresentationSession {
     private var returnPoints: [(order: [Int], position: Int)] = []
     private(set) var isPresenting = false
     private(set) var startedAt: Date?
+    private(set) var isRehearsing = false
+    private(set) var timings: [Slide.ID: Double] = [:]
+    private var recording: (id: Slide.ID, start: TimeInterval)?
+
+    private func record(until next: Slide.ID?) {
+        guard isRehearsing else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let recording { timings[recording.id] = now - recording.start }
+        recording = next.map { ($0, now) }
+    }
     /// The audience sees black, while the presenter keeps their place.
     private(set) var isBlanked = false
     /// The editor window the slideshow was started from.
@@ -80,7 +90,7 @@ final class PresentationSession {
     // MARK: - Starting and stopping
 
     /// Starts the slideshow from a slide, or a custom show from its start.
-    func start(_ presentation: Presentation, title: String, fromSlide slideIndex: Int, customShow: CustomShow.ID? = nil, owner: UUID) {
+    func start(_ presentation: Presentation, title: String, fromSlide slideIndex: Int, customShow: CustomShow.ID? = nil, owner: UUID, rehearse: Bool = false) {
         self.presentation = presentation
         self.title = title
         order = presentation.slideshowOrder(customShow: customShow)
@@ -91,6 +101,14 @@ final class PresentationSession {
         startedAt = Date()
         ownerID = owner
         settings = presentation.showSettings
+        isRehearsing = rehearse
+        timings.removeAll()
+        recording = nil
+        if rehearse {
+            settings.isKiosk = false
+            settings.usesTimings = false
+            settings.loops = false
+        }
         loops = settings.playsInLoop
         startingOrder = order
         zoomReturns = []
@@ -103,6 +121,8 @@ final class PresentationSession {
 
     func end() {
         guard isPresenting else { return }
+        record(until: nil)
+        isRehearsing = false
         lastShownSlideID = currentSlide?.id
         isPresenting = false
         isBlanked = false
@@ -171,7 +191,7 @@ final class PresentationSession {
 
     /// Whether a tap on the slide moves the show on: as the slide says, but
     /// always while animations wait for one.
-    var advancesOnTap: Bool { !isKiosk && (hasStepsLeft || (currentSlide?.advancesOnClick ?? true)) }
+    var advancesOnTap: Bool { !isKiosk && (isRehearsing || hasStepsLeft || (currentSlide?.advancesOnClick ?? true)) }
 
     /// Whether the current slide has animations still to play.
     var hasStepsLeft: Bool { builds < (currentSlide?.animationTimeline.steps.count ?? 0) }
@@ -350,6 +370,7 @@ final class PresentationSession {
     /// Starts the slide now showing: the animations that run as it appears
     /// begin, the rest wait for taps.
     private func beginSlide(fullyBuilt: Bool = false) {
+        record(until: currentSlide?.id)
         let timeline = currentSlide?.animationTimeline
         // Without animations, every slide shows as it ends up.
         if fullyBuilt || !settings.showsAnimations {

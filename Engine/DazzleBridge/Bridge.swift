@@ -358,6 +358,12 @@ final class Bridge {
                 frame = Self.placed(CGSize(width: media.size.width * scale, height: media.size.height * scale), at: point, in: bounds)
             }
             edit { state, presentation in state.insertPicture(media, frame: frame, name: r["name"] as? String, in: &presentation) }
+        case "applyTimings":
+            var timings: [Slide.ID: Double] = [:]
+            for (key, value) in r["timings"] as? [String: Double] ?? [:] {
+                if let id = UUID(uuidString: key) { timings[id] = value }
+            }
+            edit { state, presentation in state.applyTimings(timings, in: &presentation) }
         case "insertAudio":
             guard let payload, !payload.isEmpty, let ext = r["ext"] as? String, ["mp3", "m4a", "wav"].contains(ext) else {
                 throw Failure(message: String(localized: "Error.UnreadableAudio"))

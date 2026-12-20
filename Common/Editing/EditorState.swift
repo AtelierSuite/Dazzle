@@ -649,6 +649,18 @@ final class EditorState {
 
     /// How long the slide stays before the show moves on by itself, or
     /// with `nil`, until tapped. Applied to every slide with `toAll`.
+    func applyTimings(_ timings: [Slide.ID: Double], in presentation: inout Presentation) {
+        var changed = false
+        for index in presentation.slides.indices {
+            guard let seconds = timings[presentation.slides[index].id], seconds.isFinite else { continue }
+            presentation.slides[index].autoAdvanceAfter = min(max(seconds, 0.1), 86_400)
+            presentation.slides[index].isTransitionModified = true
+            presentation.slides[index].isModified = true
+            changed = true
+        }
+        if changed { updateShowSettings(in: &presentation) { $0.usesTimings = true } }
+    }
+
     func setAutoAdvance(_ seconds: Double?, toAll: Bool = false, in presentation: inout Presentation) {
         updateTransitions(toAll: toAll, in: &presentation) { $0.autoAdvanceAfter = seconds }
     }

@@ -12,6 +12,7 @@ final class SlideshowController {
     static let shared = SlideshowController()
 
     private let session = PresentationSession.shared
+    private var clockTimer: Timer?
     private var audienceWindow: NSWindow?
     private var presenterWindow: NSWindow?
     private weak var editorWindow: NSWindow?
@@ -22,9 +23,9 @@ final class SlideshowController {
     var isPresenting: Bool { session.isPresenting }
     var ownerID: UUID? { session.ownerID }
 
-    func start(deck: Deck, title: String, from index: Int, customShow: CustomShow.ID? = nil, editorWindow: NSWindow?) {
+    func start(deck: Deck, title: String, from index: Int, customShow: CustomShow.ID? = nil, editorWindow: NSWindow?, rehearse: Bool = false) {
         guard !session.isPresenting else { return }
-        session.start(deck.presentation, title: title, fromSlide: index, customShow: customShow, owner: deck.id)
+        session.start(deck.presentation, title: title, fromSlide: index, customShow: customShow, owner: deck.id, rehearse: rehearse)
         guard session.isPresenting else { return }
         self.deck = deck
         self.editorWindow = editorWindow
@@ -44,6 +45,21 @@ final class SlideshowController {
             audience.orderFront(nil)
         } else {
             audience.makeKeyAndOrderFront(nil)
+            if rehearse, let start = session.startedAt, let view = audience.contentView {
+                let clock = NSTextField(labelWithString: "0:00")
+                clock.font = .monospacedDigitSystemFont(ofSize: 20, weight: .medium)
+                clock.textColor = .white
+                clock.backgroundColor = .black
+                clock.drawsBackground = true
+                clock.frame = CGRect(x: 16, y: 16, width: 100, height: 28)
+                view.addSubview(clock)
+                clockTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak clock] _ in
+                    MainActor.assumeIsolated {
+                        let seconds = Int(-start.timeIntervalSinceNow)
+                        clock?.stringValue = String(format: "%d:%02d", seconds / 60, seconds % 60)
+                    }
+                }
+            }
         }
         // The screen with the menu bar shows nothing but the slides.
         if audienceScreen == NSScreen.screens.first || presenterWindow != nil {
@@ -62,6 +78,8 @@ final class SlideshowController {
     }
 
     private func tearDown() {
+        clockTimer?.invalidate()
+        clockTimer = nil
         observing?.cancel()
         observing = nil
         audienceWindow?.orderOut(nil)
@@ -75,6 +93,16 @@ final class SlideshowController {
             deck.state.selectSlide(id)
         }
         editorWindow?.makeKeyAndOrderFront(nil)
+        let timings = session.timings
+        if !timings.isEmpty, let deck, let editorWindow {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Play.KeepTimings")
+            alert.addButton(withTitle: String(localized: "Play.Keep"))
+            alert.addButton(withTitle: String(localized: "Common.Cancel"))
+            alert.beginSheetModal(for: editorWindow) { response in
+                if response == .alertFirstButtonReturn { deck.edit { deck.state.applyTimings(timings, in: &$0) } }
+            }
+        }
     }
 }
 

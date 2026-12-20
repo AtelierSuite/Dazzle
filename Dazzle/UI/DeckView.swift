@@ -13,6 +13,7 @@ struct DeckView: View {
     /// The presentation an edit Keynote can't keep was just taken back to.
     @State private var undoneTo: Presentation?
     /// Tells this window's slideshow apart from another window's.
+    @State private var recordedTimings: [Slide.ID: Double] = [:]
     @State private var standardSize = false
     @State private var editorID = UUID()
     /// Flipped to put the quick Paste button back in the bar; see `quickPasteToolbar`.
@@ -76,7 +77,7 @@ struct DeckView: View {
                             .accessibilityIdentifier("closeMasterView")
                             .accessibilityLabel("MasterView.Close")
                         } else {
-                            PlayMenu(play: play, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
+                            PlayMenu(play: play, rehearse: rehearse, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
                                 Image(systemName: "play.fill")
                                     .font(.system(size: 17))
                                     .frame(width: 44, height: 44)
@@ -134,7 +135,12 @@ struct DeckView: View {
                 .presentationDragIndicator(.visible)
                 .presentationContentInteraction(.scrolls)
         }
+        .alert("Play.KeepTimings", isPresented: Binding(get: { !recordedTimings.isEmpty }, set: { if !$0 { recordedTimings.removeAll() } })) {
+            Button("Play.Keep") { state.applyTimings(recordedTimings, in: &document.presentation) }
+            Button("Common.Cancel", role: .cancel) {}
+        }
         .fullScreenCover(isPresented: slideshowBinding, onDismiss: {
+            recordedTimings = session.timings
             restoreQuickPaste()
             if let id = session.lastShownSlideID, document.presentation.index(of: id) != nil { state.selectSlide(id) }
         }) {
@@ -173,7 +179,7 @@ struct DeckView: View {
                 }.navigationTitle("Panel.Theme.Title")
             }
         }
-        .focusedSceneValue(\.deckCommands, DeckCommandContext(state: state, presentation: presentation, play: play, step: step))
+        .focusedSceneValue(\.deckCommands, DeckCommandContext(state: state, presentation: presentation, play: play, rehearse: rehearse, step: step))
         .onAppear {
             state.reconcile(with: document.presentation)
             fontSubstitutions = document.presentation.fontSubstitutions
@@ -273,6 +279,13 @@ struct DeckView: View {
         )
     }
 
+    private func rehearse() {
+        guard !session.isPresenting, !document.presentation.isInMasterView else { return }
+        state.presentedPanel = nil
+        state.isDrawing = false
+        session.start(document.presentation, title: name, fromSlide: 0, owner: editorID, rehearse: true)
+    }
+
     private func play(from index: Int) {
         // The slideshow shows the slides, which master view has set aside.
         guard !session.isPresenting, !document.presentation.isInMasterView else { return }
@@ -339,7 +352,7 @@ struct DeckView: View {
                     .buttonStyle(.glassProminent)
                     .accessibilityIdentifier("closeMasterView")
                 } else {
-                    PlayMenu(play: play, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
+                    PlayMenu(play: play, rehearse: rehearse, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
                         Label("Toolbar.Play", systemImage: "play.fill")
                     }
                     .buttonStyle(.glassProminent)
@@ -663,6 +676,7 @@ struct DeckView: View {
 /// Play, from the slide being edited; held, from the beginning or a custom show instead.
 private struct PlayMenu<Label: View>: View {
     let play: (Int) -> Void
+    let rehearse: () -> Void
     let current: () -> Int
     var customShows: [CustomShow] = []
     var playCustomShow: (CustomShow.ID) -> Void = { _ in }
@@ -670,6 +684,7 @@ private struct PlayMenu<Label: View>: View {
 
     var body: some View {
         Menu {
+            Button("Play.Rehearse", systemImage: "stopwatch") { rehearse() }
             Button("Toolbar.PlayFromStart", systemImage: "backward.end") { play(0) }
             Button("Toolbar.PlayFromCurrent", systemImage: "play") { play(current()) }
             if !customShows.isEmpty {

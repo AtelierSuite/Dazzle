@@ -6,6 +6,22 @@ import Testing
 @Suite("Slideshow settings")
 @MainActor
 struct SlideshowSettingsTests {
+    @Test("Rehearsal only applies recorded times when kept")
+    func rehearsal() throws {
+        var (presentation, state) = try deck(slides: 3)
+        let session = PresentationSession.shared
+        session.start(presentation, title: "Test", fromSlide: 0, owner: UUID(), rehearse: true)
+        session.next()
+        session.end()
+        #expect(session.timings.count == 2)
+        #expect(presentation.slides.allSatisfy { $0.autoAdvanceAfter == nil })
+        state.applyTimings(session.timings, in: &presentation)
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
+        #expect(saved.slides[0].autoAdvanceAfter != nil)
+        #expect(saved.slides[1].autoAdvanceAfter != nil)
+        #expect(saved.slides[2].autoAdvanceAfter == nil)
+    }
+
     private func deck(slides count: Int) throws -> (Presentation, EditorState) {
         var presentation = Presentation.blank
         let state = EditorState()

@@ -304,12 +304,14 @@ extension DocumentWindowController: NSMenuItemValidation {
     @objc func playSlideshow(_ sender: Any?) { play(from: deck.selectedIndex) }
     @objc func playFromBeginning(_ sender: Any?) { play(from: 0) }
 
-    func play(from index: Int, customShow: CustomShow.ID? = nil) {
+    @objc func rehearse(_ sender: Any?) { play(from: 0, rehearse: true) }
+
+    func play(from index: Int, customShow: CustomShow.ID? = nil, rehearse: Bool = false) {
         // The slideshow shows the slides, which master view has set aside.
         guard !deck.presentation.isInMasterView else { return }
         state.endEditingText()
         state.stopPreviewingAnimations()
-        SlideshowController.shared.start(deck: deck, title: name, from: index, customShow: customShow, editorWindow: window)
+        SlideshowController.shared.start(deck: deck, title: name, from: index, customShow: customShow, editorWindow: window, rehearse: rehearse)
     }
 
     /// Plays the custom show a menu item stands for, by its tag.
