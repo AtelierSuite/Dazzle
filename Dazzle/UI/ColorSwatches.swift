@@ -18,7 +18,7 @@ struct ColorSwatches: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
-                ColorPicker("ColorSwatches.MoreColours", selection: customColor, supportsOpacity: false)
+                ColorPicker("ColorSwatches.MoreColours", selection: customColor, supportsOpacity: true)
                     .labelsHidden()
                     .frame(width: swatchSize, height: swatchSize)
                     .padding(3)
@@ -59,11 +59,17 @@ struct ColorSwatches: View {
 
     private var customColor: Binding<Color> {
         Binding(
-            get: { choices.first { $0.value == selected }.map { Color(cgColor: $0.display) } ?? .accentColor },
+            get: {
+                if let selected, case .rgb(let hex) = selected.base {
+                    let color = selected.transforms.reduce(RGBAColor(hex: hex)) { $0.applying($1) }
+                    return Color(cgColor: color.cgColor)
+                }
+                return choices.first { $0.value == selected }.map { Color(cgColor: $0.display) } ?? .accentColor
+            },
             set: { color in
                 let resolved = color.resolve(in: EnvironmentValues())
                 let rgb = RGBAColor(red: Double(resolved.red), green: Double(resolved.green), blue: Double(resolved.blue))
-                onSelect(.rgb(rgb.hexValue))
+                onSelect(.rgb(rgb.hexValue, opacity: Double(resolved.opacity)))
             }
         )
     }

@@ -163,8 +163,10 @@ export class Inspector extends EventTarget {
     const value = current === null ? "none" : options.find(([key]) => key === current?.toLowerCase())?.[0]
       ?? theme.find((entry) => entry.color === current)?.slot?.replace(/^/, "scheme:") ?? "custom";
     if (value === "custom") options.push(["custom", t("Mac.Inspector.CustomColour")]);
-    const hex = /^#[0-9a-f]{6}$/i.test(current ?? "") ? current : "#000000";
-    return `<span class="app__color">${this.popup(`${field}`, label, options, value)}<input type="color" class="ds-color-well" data-field="${field}" data-well="1" value="${hex}" aria-label="${escapeHTML(t("Mac.Inspector.CustomColour"))}"></span>`;
+    const resolved = theme.find((entry) => `scheme:${entry.slot}` === current)?.color ?? current;
+    const hex = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(resolved ?? "") ? resolved.slice(0, 7) : "#000000";
+    const alpha = resolved?.length === 9 ? parseInt(resolved.slice(7), 16) : 255;
+    return `<span class="app__color">${this.popup(`${field}`, label, options, value)}<input type="color" class="ds-color-well" data-field="${field}" data-well="1" value="${hex}" aria-label="${escapeHTML(t("Mac.Inspector.CustomColour"))}"><input type="range" min="0" max="255" value="${alpha}" data-field="${field}" data-well="1" aria-label="${escapeHTML(t("Format.Opacity"))}"></span>`;
   }
 
   // MARK: - Panes
@@ -674,7 +676,11 @@ export class Inspector extends EventTarget {
     const format = (set) => this.dispatchEvent(new CustomEvent("format", { detail: set }));
     /** A colour from a pop-up or well: a theme slot, a hex value, or none. */
     const colorValue = () => {
-      if (field.dataset.well) return value;
+      if (field.dataset.well) {
+        const controls = field.closest(".app__color");
+        const alpha = Number(controls.querySelector('[type="range"]').value);
+        return controls.querySelector('[type="color"]').value + (alpha === 255 ? "" : alpha.toString(16).padStart(2, "0"));
+      }
       if (value === "custom") {
         field.closest(".app__color")?.querySelector("[data-well]")?.showPicker?.();
         return null;

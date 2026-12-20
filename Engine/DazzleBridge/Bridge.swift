@@ -881,15 +881,17 @@ final class Bridge {
         }
     }
 
+    private func inspectorColor(_ color: RGBAColor) -> String {
+        let alpha = Int((min(max(color.alpha, 0), 1) * 255).rounded())
+        return String(format: "#%06x", color.hexValue) + (alpha == 255 ? "" : String(format: "%02x", alpha))
+    }
+
     static func color(_ hex: String) -> DrawingColor? {
         if hex.hasPrefix("scheme:") { return .scheme(String(hex.dropFirst(7))) }
         let digits = hex.replacingOccurrences(of: "#", with: "")
         guard digits.count >= 6, let value = UInt32(digits.prefix(6), radix: 16) else { return nil }
-        var color = DrawingColor.rgb(value)
-        if digits.count == 8, let alpha = UInt32(digits.suffix(2), radix: 16), alpha < 255 {
-            color.transforms = [.init(name: "alpha", value: Int(Double(alpha) / 255 * 100_000))]
-        }
-        return color
+        let alpha = digits.count == 8 ? UInt32(digits.suffix(2), radix: 16) ?? 255 : 255
+        return .rgb(value, opacity: Double(alpha) / 255)
     }
 
     /// A fill the inspector describes: `{ kind, color, start, end, angle, path, focus, tile, scaled }`,
@@ -1345,10 +1347,10 @@ final class Bridge {
         if let slide = editor.selectedSlide(in: presentation) {
             let style = SlideStyleContext(presentation: presentation, slide: slide)
             json["font"] = style.typeface(run.latinFont) ?? style.theme.minorFont
-            json["color"] = css(run.color.map { style.color($0) } ?? style.color(.scheme("tx1")))
+            json["color"] = inspectorColor(run.color.map { style.color($0) } ?? style.color(.scheme("tx1")))
             if case .scheme(let name)? = run.color?.base, run.color?.transforms.isEmpty == true { json["scheme"] = name }
             if let highlight = run.highlight?.color {
-                json["highlight"] = css(style.color(highlight))
+                json["highlight"] = inspectorColor(style.color(highlight))
                 if case .scheme(let name) = highlight.base, highlight.transforms.isEmpty { json["highlightScheme"] = name }
             }
         }
@@ -1385,7 +1387,7 @@ final class Bridge {
         json["themeSettings"] = [
             "canEdit": editor.canEditTheme(in: presentation),
             "colors": ThemeColorSlot.all.map { slot, key in
-                ["slot": slot, "label": ThemeColorSlot.label(key), "color": css(RGBAColor(hex: theme.colors[slot] ?? 0))]
+                ["slot": slot, "label": ThemeColorSlot.label(key), "color": inspectorColor(RGBAColor(hex: theme.colors[slot] ?? 0))]
             },
             "heading": theme.majorFont, "body": theme.minorFont,
         ] as [String: Any]
@@ -1394,7 +1396,7 @@ final class Bridge {
             ("tx1", "Color.Theme.Text"), ("bg1", "Color.Theme.Background"), ("tx2", "Color.Theme.Text2"), ("bg2", "Color.Theme.Background2"),
             ("accent1", "Color.Theme.Accent1"), ("accent2", "Color.Theme.Accent2"), ("accent3", "Color.Theme.Accent3"),
             ("accent4", "Color.Theme.Accent4"), ("accent5", "Color.Theme.Accent5"), ("accent6", "Color.Theme.Accent6"),
-        ].map { slot, key in ["slot": slot, "label": String(localized: String.LocalizationValue(key)), "color": css(style.color(.scheme(slot)))] }
+        ].map { slot, key in ["slot": slot, "label": String(localized: String.LocalizationValue(key)), "color": inspectorColor(style.color(.scheme(slot)))] }
         json["comments"] = slide.comments.map(commentJSON)
         json["animations"] = slide.animations.map { animation -> [String: Any] in
             let shape = slide.shapes.flatMap(\.flattened).first { $0.shapeID == animation.shapeID }
@@ -1445,7 +1447,7 @@ final class Bridge {
             var line: [String: Any] = ["width": EMU.points(resolved?.line.width ?? 9_525)]
             if case .solid(let color)? = resolved?.line.fill {
                 line["kind"] = "solid"
-                line["color"] = css(style.color(color, placeholder: resolved?.placeholderColor))
+                line["color"] = inspectorColor(style.color(color, placeholder: resolved?.placeholderColor))
             } else {
                 line["kind"] = "none"
             }
@@ -1459,7 +1461,7 @@ final class Bridge {
             if let glow = shape.effects.glow {
                 var color = glow.color
                 color.transforms.removeAll { $0.name == "alpha" }
-                shapeJSON["glowColor"] = css(style.color(color))
+                shapeJSON["glowColor"] = inspectorColor(style.color(color))
             }
             shapeJSON["softEdge"] = shape.effects.softEdge.map(EMU.points) ?? 0
             shapeJSON["innerShadow"] = FormatChoices.innerShadows.first { $0.shadow == shape.effects.innerShadow }?.id
@@ -1518,11 +1520,11 @@ final class Bridge {
             json["kind"] = "none"
         case .solid(let color):
             json["kind"] = "solid"
-            json["color"] = css(style.color(color, placeholder: placeholder))
+            json["color"] = inspectorColor(style.color(color, placeholder: placeholder))
         case .gradient(let gradient):
             json["kind"] = "gradient"
-            json["start"] = gradient.stops.first.map { css(style.color($0.color, placeholder: placeholder)) } ?? "#ffffff"
-            json["end"] = gradient.stops.last.map { css(style.color($0.color, placeholder: placeholder)) } ?? "#000000"
+            json["start"] = gradient.stops.first.map { inspectorColor(style.color($0.color, placeholder: placeholder)) } ?? "#ffffff"
+            json["end"] = gradient.stops.last.map { inspectorColor(style.color($0.color, placeholder: placeholder)) } ?? "#000000"
             json["angle"] = gradient.angle
             json["path"] = gradient.path?.rawValue ?? "linear"
             json["focus"] = [gradient.fillToRect.left, gradient.fillToRect.top, gradient.fillToRect.right, gradient.fillToRect.bottom]
@@ -1532,8 +1534,8 @@ final class Bridge {
             // Its foreground is its colour, carried over to a solid fill.
             json["kind"] = "pattern"
             json["preset"] = pattern.preset
-            json["color"] = css(style.color(pattern.foreground, placeholder: placeholder))
-            json["background"] = css(style.color(pattern.background, placeholder: placeholder))
+            json["color"] = inspectorColor(style.color(pattern.foreground, placeholder: placeholder))
+            json["background"] = inspectorColor(style.color(pattern.background, placeholder: placeholder))
         case .picture:
             json["kind"] = "picture"
         case .tiledPicture:

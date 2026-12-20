@@ -305,14 +305,16 @@ final class InspectorForm {
             let color = NSColorPanel.shared.color.usingColorSpace(.sRGB) ?? .black
             let hex = UInt32((color.redComponent * 255).rounded()) << 16 | UInt32((color.greenComponent * 255).rounded()) << 8
                 | UInt32((color.blueComponent * 255).rounded())
-            set(.rgb(hex))
+            set(.rgb(hex, opacity: color.alphaComponent))
         }
         targets.append(panelTarget)
         bind(popup) {
             guard let item = popup.selectedItem else { return }
             if item === more {
                 let panel = NSColorPanel.shared
-                panel.showsAlpha = false
+                panel.setTarget(nil)
+                panel.showsAlpha = true
+                if let color = get().color { panel.color = NSColor(cgColor: resolve(color)) ?? .black }
                 panel.isContinuous = false
                 panel.setTarget(panelTarget)
                 panel.setAction(#selector(ActionTarget.run(_:)))
