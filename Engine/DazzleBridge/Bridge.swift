@@ -102,6 +102,10 @@ final class Bridge {
             return scene
         case "media":
             guard let path = r["path"] as? String, let data = presentation.data(at: path) else { throw Failure(message: "No such part.") }
+            if ["wmf", "emf"].contains(String(path.split(separator: ".").last ?? "").lowercased()), let metafile = Metafile(data) {
+                output = metafile.svg
+                return ["mime": "image/svg+xml"]
+            }
             output = data
             return ["mime": Self.mimeType(of: data, path: path)]
         case "fonts":
