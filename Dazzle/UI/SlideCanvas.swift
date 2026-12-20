@@ -1,5 +1,6 @@
 import DazzleEngine
 import GameController
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// The slide being edited, fitted to the space it has, with the selected
@@ -265,6 +266,17 @@ struct SlideCanvas: View {
             }
         }
         .coordinateSpace(.named(Self.coordinateSpace))
+        .dropDestination(for: DroppedMedia.self) { items, location in
+            let point = CGPoint(x: location.x / scale, y: location.y / scale)
+            Task {
+                for item in items {
+                    defer { try? FileManager.default.removeItem(at: item.url) }
+                    guard slide.canEditShapes, state.selectedSlideID == slide.id else { continue }
+                    await state.insertFile(item.url, at: point, into: $presentation)
+                }
+            }
+            return slide.canEditShapes && !items.isEmpty
+        }
     }
 
     /// The slide as it is drawn: any open group's members back in their group.
@@ -1152,5 +1164,46 @@ struct SlideCanvas: View {
         let dx = point.x - center.x
         let dy = point.y - center.y
         return CGPoint(x: center.x + dx * cos(radians) - dy * sin(radians), y: center.y + dx * sin(radians) + dy * cos(radians))
+    }
+}
+
+private struct DroppedMedia: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { try copy($0.file) }
+        FileRepresentation(importedContentType: .movie) { try copy($0.file) }
+    }
+
+    private static func copy(_ source: URL) throws -> Self {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).appendingPathExtension(source.pathExtension)
+        try FileManager.default.copyItem(at: source, to: url)
+        return Self(url: url)
+    }
+}
+
+extension EditorState {
+    func insertFile(_ url: URL, at point: CGPoint?, into document: Binding<Presentation>) async {
+        let target = selectedSlideID
+        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType ?? UTType(filenameExtension: url.pathExtension)
+        do {
+            if type?.conforms(to: .movie) == true {
+                let video = try await PreparedVideo.prepare(from: url)
+                guard selectedSlideID == target else { return }
+                insertVideo(video, in: &document.wrappedValue)
+            } else {
+                let media = try await Task.detached { PreparedMedia(data: try Data(contentsOf: url)) }.value
+                guard let media else { throw CocoaError(.fileReadCorruptFile) }
+                guard selectedSlideID == target else { return }
+                insertPicture(media, in: &document.wrappedValue)
+            }
+            if let point, let shape = selectedShape(in: document.wrappedValue) {
+                let bounds = document.wrappedValue.slideSize.points
+                let size = shape.frame.points.size
+                let origin = CGPoint(x: max(0, min(point.x - size.width / 2, bounds.width - size.width)),
+                                     y: max(0, min(point.y - size.height / 2, bounds.height - size.height)))
+                setTransform(frame: CGRect(origin: origin, size: size), rotation: 0, of: shape.id, in: &document.wrappedValue)
+            }
+        } catch { errorMessage = error.localizedDescription }
     }
 }

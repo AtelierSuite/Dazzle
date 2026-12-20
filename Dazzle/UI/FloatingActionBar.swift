@@ -1,5 +1,6 @@
 import DazzleEngine
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// The Liquid Glass bar that floats over the slide, keeping what is added
@@ -10,6 +11,7 @@ struct FloatingActionBar: View {
     /// Lets the panels this bar opens zoom out of the button that opened them.
     var namespace: Namespace.ID
 
+    @State private var choosingFile = false
     @State private var photo: PhotosPickerItem?
     /// A video being made ready, which takes a moment.
     @State private var isPreparingVideo = false
@@ -47,6 +49,16 @@ struct FloatingActionBar: View {
             }
         }
         .frame(height: 60)
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image, .movie]) { result in
+            do {
+                let url = try result.get()
+                Task {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    await state.insertFile(url, at: nil, into: $presentation)
+                }
+            } catch { state.errorMessage = error.localizedDescription }
+        }
         .onChange(of: photo) { _, item in
             guard let item else { return }
             photo = nil
@@ -72,6 +84,8 @@ struct FloatingActionBar: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("insertPhoto")
             .accessibilityLabel("ActionBar.Photo")
+            action("folder", label: "Menu.Insert.Choose") { choosingFile = true }
+                .accessibilityIdentifier("insertFile")
             action("pencil.tip.crop.circle", isOn: state.isDrawing, label: "ActionBar.Draw") {
                 state.selectedShapeID = nil
                 state.presentedPanel = nil
