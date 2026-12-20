@@ -833,9 +833,9 @@ export class PresentationWindow {
     await this.engine.call("select", { slide: id, shapes: [] });
   }
 
-  async insert(command, args = {}) {
+  async insert(command, args = {}, payload) {
     await this.canvas.endEditing();
-    await this.engine.call(command, args);
+    await this.engine.call(command, args, payload);
   }
 
   /** Sets character or paragraph formatting: on the text selected while typing, or all of the selected shapes' text. */
