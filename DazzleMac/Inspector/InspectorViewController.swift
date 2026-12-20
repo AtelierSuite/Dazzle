@@ -158,7 +158,14 @@ final class InspectorViewController: NSViewController {
         case .format:
             key += [slide?.autoAdvanceAfter != nil, SlideSizeConverter.Preset.matching(presentation.slideSize)]
             key += [slide?.shownTransition.map { TransitionChoice($0)?.id ?? "other" }]
-            if case .pattern? = deck.selectedShape?.fill { key.append("pattern") }
+            let fill: Fill? = if let shape = deck.selectedShape { shape.fill }
+                else if case .fill(let value)? = slide?.background { value } else { nil }
+            switch fill {
+            case .pattern?: key.append("pattern")
+            case .gradient(let gradient)?: key.append(gradient.stops.map(\.position))
+            case .picture?, .tiledPicture?: key.append("picture")
+            default: break
+            }
         case .comments:
             key += [slide?.comments.map { [$0.id, $0.isResolved, $0.replies.map(\.id)] as [AnyHashable] }]
         case .animate:
