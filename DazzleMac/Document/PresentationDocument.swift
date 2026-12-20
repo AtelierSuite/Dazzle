@@ -40,7 +40,7 @@ final class PresentationDocument: NSDocument {
     // MARK: - Reading
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
-        needsDesign = false
+        MainActor.assumeIsolated { needsDesign = false }
         let type = UTType(typeName) ?? .openXMLPresentation
         let presentation: Presentation
         if Self.isKeynote(type) {
