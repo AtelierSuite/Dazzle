@@ -2709,6 +2709,8 @@ export class PresentationWindow {
       if (!(await files.writeHandle(record.handle, payload))) return;
       await this.saved(record);
     } catch (error) {
+      const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
+      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
       this.showMessage(error.message, "error");
     }
   }
@@ -2724,9 +2726,11 @@ export class PresentationWindow {
       await this.engine.call("rename", { name: saved.name });
       await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: false }).catch(() => {});
       record.name = saved.name;
-      if (saved.handle) record.handle = saved.handle;
+      record.handle = saved.handle;
       await this.saved(record);
     } catch (error) {
+      const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
+      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
       this.showMessage(error.message, "error");
     }
   }

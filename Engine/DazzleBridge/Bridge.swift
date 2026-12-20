@@ -76,7 +76,8 @@ final class Bridge {
             session = try WebSession(data: data, fileName: r["name"] as? String ?? "Untitled.pptx")
             return info()
         case "save":
-            let format = (r["format"] as? String).flatMap(WebSession.Format.init(rawValue:)) ?? session.saveFormats[0]
+            var format = (r["format"] as? String).flatMap(WebSession.Format.init(rawValue:)) ?? session.saveFormats[0]
+            if format == .key, r["draft"] as? Bool == true, !KeynoteEditor.canSave(presentation) { format = .pptx }
             output = try session.data(as: format, savedBy: r["draft"] as? Bool == true ? nil : r["author"] as? String ?? "")
             let fileName = session.fileName(for: format)
             if r["keep"] as? Bool != true { session.markSaved(as: format) }

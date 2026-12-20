@@ -780,7 +780,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    async Task<bool> Save(bool choose)
+    async Task<bool> Save(bool choose, bool powerPointCopy = false)
     {
         var path = documentPath;
         var format = engine.Info.Str("format") ?? "pptx";
@@ -791,6 +791,7 @@ public sealed partial class MainWindow : Window
             foreach (var choice in engine.Info.Items("saveFormats"))
             {
                 var extension = "." + (choice.Str("extension") ?? "pptx");
+                if (powerPointCopy && extension != ".pptx") continue;
                 picker.FileTypeChoices.Add(extension.TrimStart('.').ToUpperInvariant(), [extension]);
             }
             var file = await picker.PickSaveFileAsync();
@@ -801,6 +802,14 @@ public sealed partial class MainWindow : Window
         var result = await engine.Call("save", new JsonObject { ["format"] = format, ["author"] = Environment.UserName });
         if (!result.Ok || result.Payload == null)
         {
+            if (format == "key" && !powerPointCopy)
+            {
+                var prompt = new ContentDialog {
+                    XamlRoot = Root.XamlRoot, Title = Loc.T("Keynote.Copy.Message"),
+                    PrimaryButtonText = Loc.T("Keynote.Copy"), CloseButtonText = Loc.T("Common.Cancel")
+                };
+                return await prompt.ShowAsync() == ContentDialogResult.Primary && await Save(true, true);
+            }
             await Report(result);
             return false;
         }
