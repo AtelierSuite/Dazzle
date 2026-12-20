@@ -441,6 +441,14 @@ struct RoundTripTests {
         let untouched = try ZipArchive.entries(in: PPTXWriter.data(from: formatted))
         #expect(untouched[notesPath] == entries[notesPath])
 
+        var hidden = formatted
+        hidden.slides[0].isHidden = true
+        hidden.slides[0].isModified = true
+        let hiddenCopy = try reread(hidden)
+        #expect(hiddenCopy.slides[0].isHidden)
+        #expect(hiddenCopy.data(at: notesPath) == entries[notesPath])
+        #expect(hiddenCopy.data(at: relsPath) == entries[relsPath])
+
         var edited = formatted
         edited.slides[0].notes = "Bold red bullet\nA link\nTypo here"
         edited.slides[0].areNotesModified = true
@@ -1604,6 +1612,18 @@ struct CommentTests {
 
     private func serialized(_ element: DazzleEngine.XMLElement?) -> String? {
         element.flatMap { XMLLite.serialize($0) }
+    }
+
+    @Test("Hiding a slide preserves threaded comments and authors byte for byte")
+    func hiddenComments() throws {
+        var original = try formattedModernComments()
+        EditorState().toggleHidden(original.slides[0].id, in: &original)
+        let copy = try PPTXReader.presentation(from: PPTXWriter.data(from: original))
+        #expect(copy.slides[0].isHidden)
+        for path in ["ppt/authors.xml", "ppt/comments/modernComment_1.xml"] {
+            let before = try #require(original.data(at: path))
+            #expect(copy.data(at: path) == before)
+        }
     }
 
     @Test("Editing one threaded comment leaves the others, and what it does not change, as read")

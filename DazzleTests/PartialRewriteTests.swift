@@ -185,4 +185,19 @@ struct PartialRewriteTests {
         let added = try #require(ids.first ?? nil)
         #expect(!Self.columnIDs.contains(added))
     }
+
+    @Test("Hiding a slide preserves the entire table including row and column IDs")
+    func hiddenTable() throws {
+        var original = Presentation.blank
+        original.slides[0].shapes = [try shape(tableXML)]
+        original.slides[0].isModified = true
+        original = try PPTXReader.presentation(from: PPTXWriter.data(from: original))
+        let before = try grid(of: #require(original.slides[0].shapes.first))
+        original.slides[0].isHidden = true
+        original.slides[0].isModified = true
+        let copy = try PPTXReader.presentation(from: PPTXWriter.data(from: original))
+        #expect(copy.slides[0].isHidden)
+        let after = try grid(of: #require(copy.slides[0].shapes.first))
+        #expect(canonical(after) == canonical(before))
+    }
 }

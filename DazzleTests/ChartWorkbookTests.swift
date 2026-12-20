@@ -204,4 +204,16 @@ struct ChartWorkbookTests {
         try edit(&presentation) { $0.title = "New title" }
         #expect(presentation.data(at: path) == before)
     }
+
+    @Test("Hiding a slide preserves the chart and its workbook byte for byte")
+    func hiddenChart() throws {
+        var (original, workbook) = try presentation(sharedStrings: true)
+        EditorState().toggleHidden(original.slides[0].id, in: &original)
+        let copy = try reread(original)
+        #expect(copy.slides[0].isHidden)
+        for path in [try chart(in: original).path, workbook] {
+            let before = try #require(original.data(at: path))
+            #expect(copy.data(at: path) == before)
+        }
+    }
 }

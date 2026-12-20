@@ -131,4 +131,15 @@ struct TransitionSoundTests {
         let archive = try ZipArchive.archive(entries: entries.sorted { $0.key < $1.key }.map { ($0.key, $0.value) })
         return try PPTXReader.presentation(from: archive)
     }
+
+    @Test("Hiding a slide keeps both transition variants and their audio")
+    func hiddenSound() throws {
+        var original = try deck()
+        EditorState().toggleHidden(original.slides[0].id, in: &original)
+        let data = try PPTXWriter.data(from: original)
+        let copy = try PPTXReader.presentation(from: data)
+        #expect(copy.slides[0].isHidden)
+        #expect(copy.slides[0].transition == original.slides[0].transition)
+        try expectSoundKept(in: data, versions: 2)
+    }
 }
