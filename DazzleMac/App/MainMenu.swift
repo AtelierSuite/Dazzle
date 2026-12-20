@@ -53,6 +53,7 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Menu.File.MoveTo"), #selector(NSDocument.move(_:))))
         menu.addItem(item(String(localized: "Menu.File.RevertToSaved"), #selector(NSDocument.revertToSaved(_:))))
         menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Toolbar.Share"), #selector(Commands.sharePresentation(_:))))
         let export = NSMenu(title: String(localized: "Menu.File.ExportTo"))
         export.addItem(item(String(localized: "Menu.File.Export.PDF"), #selector(Commands.exportPDF(_:))))
         export.addItem(item(String(localized: "Menu.File.Export.Images"), #selector(Commands.exportImages(_:))))

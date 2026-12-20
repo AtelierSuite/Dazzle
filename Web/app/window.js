@@ -421,6 +421,7 @@ export class PresentationWindow {
       rename: { label: t("Menu.File.Rename"), enabled: has, run: () => this.renameDocument() },
       properties: { label: t("Mac.Menu.File.Properties"), enabled: has, run: () => this.showProperties() },
       exportPowerPoint: { label: t("Menu.File.Export.PowerPoint"), enabled: has, run: () => this.exportAs({ key: "pptx", extension: "pptx", mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }) },
+      share: { label: t("Toolbar.Share"), enabled: has && !master && !!navigator.share, run: () => this.sharePresentation() },
       exportPDF: { label: t("Menu.File.Export.PDF"), enabled: has && !master, run: () => this.showExport("pdf") },
       exportImages: { label: t("Menu.File.Export.Images"), enabled: has && !master, run: () => this.showExport("images") },
       exportMovie: { label: t("Menu.File.Export.Movie"), enabled: has && !master && canMakeMovies, run: () => this.showExport("video") },
@@ -653,6 +654,7 @@ export class PresentationWindow {
       { label: t("Menu.File.OpenRecent"), submenu: this.recentItems() },
       { separator: true },
       ...this.items("close", "save", "saveAs", "duplicate", "rename", "revert"),
+      ...(navigator.share ? this.items("share") : []),
       { separator: true },
       { label: t("Menu.File.ExportTo"), disabled: !this.document, submenu: [
         this.item("exportPDF"), this.item("exportImages"), this.item("exportMovie"), this.item("exportPowerPoint"),
@@ -2466,6 +2468,21 @@ export class PresentationWindow {
 
   formatLabel(key) {
     return t({ pptx: "Web.FileType.PowerPoint", pptm: "Web.FileType.PowerPointMacros", ppsx: "Web.FileType.SlideShow", key: "Web.Export.Keynote" }[key] ?? "Web.FileType.PowerPoint");
+  }
+
+  async sharePresentation() {
+    if (!this.document || !navigator.share) return;
+    try {
+      await this.flushEdits();
+      const format = this.defaultFormat();
+      const { result, payload } = await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: true });
+      const file = new File([payload], result.fileName, { type: format.mime });
+      const data = { files: [file], title: result.fileName };
+      if (navigator.canShare && !navigator.canShare(data)) return files.download(payload, file.name, file.type);
+      await navigator.share(data);
+    } catch (error) {
+      if (error.name !== "AbortError") this.showMessage(error.message, "error");
+    }
   }
 
   async save() {

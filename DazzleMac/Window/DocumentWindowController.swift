@@ -181,6 +181,7 @@ extension NSToolbarItem.Identifier {
     static let newSlide = Self("newSlide")
     static let play = Self("play")
     static let insertTextBox = Self("insertTextBox")
+    static let sharePresentation = Self("sharePresentation")
     static let insertShape = Self("insertShape")
     static let insertTable = Self("insertTable")
     static let insertChart = Self("insertChart")
@@ -195,7 +196,7 @@ extension DocumentWindowController: NSToolbarDelegate {
         [
             .toggleSidebar, .sidebarTrackingSeparator, .newSlide, .play, .flexibleSpace,
             .insertTextBox, .insertShape, .insertTable, .insertChart, .insertMedia, .flexibleSpace,
-            .unsupportedFeatures, .notes, .inspectorTrackingSeparator, .toggleInspector,
+            .sharePresentation, .unsupportedFeatures, .notes, .inspectorTrackingSeparator, .toggleInspector,
         ]
     }
 
@@ -219,6 +220,8 @@ extension DocumentWindowController: NSToolbarDelegate {
                                          keyEquivalent: ""))
             item.menu.addItem(CustomShowMenuFiller.item())
             return item
+        case .sharePresentation:
+            return button(identifier, "Toolbar.Share", "square.and.arrow.up", #selector(sharePresentation(_:)))
         case .insertTextBox:
             return button(identifier, "Menu.Insert.TextBox", "character.textbox", #selector(insertTextBox(_:)))
         case .insertShape:

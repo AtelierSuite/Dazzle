@@ -341,6 +341,23 @@ extension DocumentWindowController: NSMenuItemValidation {
 
     // MARK: - Exporting
 
+    @objc func sharePresentation(_ sender: Any?) {
+        guard let view = window?.contentView else { return }
+        let snapshot = deck.presentation.outOfMasterView
+        let fileName = name
+        Task {
+            do {
+                let url = try await Task.detached {
+                    try ExportFile.write(name: fileName, extension: "pptx") { try PPTXWriter.data(from: snapshot) }
+                }.value
+                let anchor = NSRect(x: view.bounds.midX, y: view.bounds.maxY, width: 1, height: 1)
+                NSSharingServicePicker(items: [url]).show(relativeTo: anchor, of: view, preferredEdge: .minY)
+            } catch {
+                state.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     @objc func exportPDF(_ sender: Any?) { exporter.export(.pdf) }
     @objc func exportImages(_ sender: Any?) { exporter.export(.images) }
     @objc func exportMovie(_ sender: Any?) { exporter.export(.video) }
