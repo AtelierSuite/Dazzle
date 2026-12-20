@@ -151,8 +151,8 @@ struct DeckView: View {
             if case .failure(let error) = result { state.errorMessage = error.localizedDescription }
             copyDocument = nil
         }
-        .alert("Play.KeepTimings", isPresented: Binding(get: { !recordedTimings.isEmpty }, set: { if !$0 { recordedTimings.removeAll() } })) {
-            Button("Play.Keep") { state.applyTimings(recordedTimings, in: &document.presentation) }
+        .alert("Play.KeepTimings", isPresented: Binding(get: { !recordedTimings.isEmpty }, set: { if !$0 { recordedTimings.removeAll() } }), presenting: recordedTimings) { timings in
+            Button("Play.Keep") { state.applyTimings(timings, in: &document.presentation) }
             Button("Common.Cancel", role: .cancel) {}
         }
         .fullScreenCover(isPresented: slideshowBinding, onDismiss: {
