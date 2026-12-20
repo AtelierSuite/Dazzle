@@ -144,8 +144,43 @@ public enum KeynoteImporter {
         }
     }
     #else
-    /// Without a text layout engine, text keeps the frames Keynote saved.
-    private static func fittedFrames(in presentation: Presentation) -> [[Int: EMURect]] { [] }
+    private static func fittedFrames(in presentation: Presentation) -> [[Int: EMURect]] {
+        presentation.slides.map { slide in
+            var frames: [Int: EMURect] = [:]
+            for shape in slide.shapes.flatMap(\.flattened) {
+                guard let body = shape.text, case .shape = body.properties.autofit,
+                      shape.frame.width == 0 || shape.frame.height == 0 else { continue }
+                var frame = shape.frame
+                let lines = body.paragraphs.map { paragraph in
+                    let size = min(1000, max(1, Double(paragraph.runs.compactMap(\.properties.size).max() ?? 1800) / 100))
+                    let width = paragraph.plainText.unicodeScalars.reduce(0.0) { $0 + ($1.value >= 0x2e80 ? size : size * 0.56) }
+                    return (width: width, height: size * 1.2)
+                }
+                if frame.width == 0 {
+                    frame.width = EMU.from(points: min(100000, max(1, lines.map(\.width).max() ?? 1)))
+                    switch body.paragraphs.first?.properties.alignment {
+                    case .center: frame.x -= frame.width / 2
+                    case .right: frame.x -= frame.width
+                    default: break
+                    }
+                }
+                if frame.height == 0 {
+                    let height = lines.reduce(0.0) { sum, line in
+                        let rows = body.properties.wraps == false ? 1 : max(1, ceil(line.width / max(1, EMU.points(frame.width))))
+                        return sum + rows * line.height
+                    }
+                    frame.height = EMU.from(points: min(100000, max(1, height)))
+                    switch body.properties.anchor {
+                    case .center: frame.y -= frame.height / 2
+                    case .bottom: frame.y -= frame.height
+                    default: break
+                    }
+                }
+                frames[shape.shapeID] = frame
+            }
+            return frames
+        }
+    }
     #endif
 
     public struct Conversion {
