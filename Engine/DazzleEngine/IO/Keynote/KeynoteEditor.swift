@@ -3,14 +3,6 @@ import CoreGraphics
 #endif
 import Foundation
 
-/// Carries what was changed in Dazzle back into the Keynote objects the
-/// presentation was converted from.
-///
-/// Edits are measured against the presentation as it was opened. Those
-/// Keynote can be given field by field are: shapes moved, resized or
-/// turned; text typed or deleted in a shape or in the speaker notes;
-/// slides hidden, shown or reordered. Anything else would need objects
-/// made or styles changed, so it can't be saved to Keynote at all.
 public struct KeynoteEditor {
     private let source: KeynoteSource
     public private(set) var archive: KeynoteArchive
@@ -61,6 +53,7 @@ public struct KeynoteEditor {
         // Everything but the shapes, notes and visibility must be as it was.
         var rest = slide
         rest.shapes = before.shapes
+        rest.hasRemovedShapes = before.hasRemovedShapes
         rest.notes = before.notes
         rest.isHidden = before.isHidden
         rest.isModified = before.isModified
@@ -124,6 +117,13 @@ public struct KeynoteEditor {
         for (shape, old) in zip(shapes, before) where shape != old {
             // Everything but where the shape is and what it says must be as it was.
             var rest = shape
+            if shape.fill != old.fill || shape.line != old.line || shape.shadow != old.shadow {
+                guard let drawable = origin.drawables[shape.shapeID] else { throw KeynoteSaveError.unsupportedChange }
+                try appearance(drawable, from: old, to: shape)
+                rest.fill = old.fill
+                rest.line = old.line
+                rest.shadow = old.shadow
+            }
             rest.frame = old.frame
             rest.rotation = old.rotation
             rest.text = old.text
@@ -221,7 +221,11 @@ public struct KeynoteEditor {
 
     private mutating func editText(_ storage: UInt64, from old: TextBody, to new: TextBody) throws {
         guard let fields = archive.fields(storage) else { throw KeynoteSaveError.unsupportedChange }
-        try archive.replace(storage, with: KeynoteTextEdit.edit(fields, from: old, to: new))
+        if old.plainText == new.plainText, old.properties == new.properties, old.listStyle == new.listStyle {
+            try restyle(storage, fields: fields, from: old, to: new)
+        } else {
+            try archive.replace(storage, with: KeynoteTextEdit.edit(fields, from: old, to: new))
+        }
     }
 
     private mutating func editNotes(_ storage: UInt64, from old: String, to new: String) throws {
@@ -235,5 +239,159 @@ public struct KeynoteEditor {
         guard var fields = archive.fields(identifier) else { throw KeynoteSaveError.unsupportedChange }
         try change(&fields)
         try archive.replace(identifier, with: fields)
+    }
+}
+
+private extension KeynoteEditor {
+    static func reference(_ id: UInt64) -> [UInt8] {
+        var value = ProtoFields()
+        value.setVarint(1, id)
+        return value.bytes
+    }
+
+    static func color(_ value: DrawingColor) throws -> [UInt8] {
+        guard case .rgb(let rgb) = value.base else { throw KeynoteSaveError.unsupportedChange }
+        let resolved = value.transforms.reduce(RGBAColor(hex: rgb)) { $0.applying($1) }
+        var result = ProtoFields()
+        result.setVarint(1, 1)
+        for (i, component) in [resolved.red, resolved.green, resolved.blue, resolved.alpha].enumerated() {
+            result.setFloat(3 + i, Float(component))
+        }
+        return result.bytes
+    }
+
+    mutating func style(_ type: UInt32, parent: UInt64?, properties: ProtoFields, key: Int, owner: UInt64) throws -> UInt64 {
+        var base = ProtoFields()
+        if let parent { base.setBytes(3, Self.reference(parent)) }
+        var fields = ProtoFields()
+        fields.setBytes(1, base.bytes)
+        fields.setBytes(key, properties.bytes)
+        let id = try archive.append(type, fields: fields, near: owner, references: [parent].compactMap { $0 })
+        try archive.reference(id, from: owner)
+        return id
+    }
+
+    mutating func appearance(_ id: UInt64, from old: SlideShape, to new: SlideShape) throws {
+        let path: [Int]
+        switch archive[id]?.type {
+        case KeynoteType.shape: path = []
+        case KeynoteType.shapeInfo: path = [1]
+        case KeynoteType.placeholder: path = [1, 1]
+        default: throw KeynoteSaveError.unsupportedChange
+        }
+        guard var fields = archive.fields(id) else { throw KeynoteSaveError.unsupportedChange }
+        let base = path.reduce(archive[id]?.message) { $0?.message($1) }?.reference(2)
+        var properties = ProtoFields()
+        if new.fill != old.fill {
+            var fill = ProtoFields()
+            switch new.fill {
+            case .solid(let value)?: fill.setBytes(1, try Self.color(value))
+            case .none?: fill.setBytes(1, try Self.color(.rgb(0, opacity: 0)))
+            default: throw KeynoteSaveError.unsupportedChange
+            }
+            properties.setBytes(1, fill.bytes)
+        }
+        if new.line != old.line {
+            var stroke = ProtoFields()
+            if let line = new.line, case .solid(let color)? = line.fill {
+                guard line.dash == nil || line.dash == "solid" else { throw KeynoteSaveError.unsupportedChange }
+                stroke.setBytes(1, try Self.color(color))
+                stroke.setFloat(2, Float(EMU.points(line.width ?? 12700)))
+            } else if new.line == nil || new.line?.fill == Fill.none {
+                stroke.setFloat(2, 0)
+            } else { throw KeynoteSaveError.unsupportedChange }
+            properties.setBytes(2, stroke.bytes)
+        }
+        if new.shadow != old.shadow {
+            var shadow = ProtoFields()
+            shadow.setBool(6, new.shadow != nil)
+            if let value = new.shadow {
+                shadow.setBytes(1, try Self.color(value.color))
+                shadow.setFloat(2, Float(360 - value.direction))
+                shadow.setFloat(3, Float(EMU.points(value.distance)))
+                shadow.setVarint(4, UInt64(max(0, EMU.points(value.blur).rounded())))
+            }
+            properties.setBytes(4, shadow.bytes)
+        }
+        let child = try style(KeynoteType.shapeStyle, parent: base, properties: properties, key: 11, owner: id)
+        try Self.update(&fields, path: path) { $0.setBytes(2, Self.reference(child)) }
+        try archive.replace(id, with: fields)
+    }
+
+    mutating func restyle(_ id: UInt64, fields: ProtoFields, from old: TextBody, to new: TextBody) throws {
+        let data = try ProtoMessage(fields.bytes)
+        guard data.strings(3).joined() == old.plainText, old.paragraphs.count == new.paragraphs.count else {
+            throw KeynoteSaveError.unsupportedChange
+        }
+        var updated = fields
+        var paragraphEntries: [[UInt8]] = []
+        var characterEntries: [[UInt8]] = []
+        var offset = 0
+        func parent(_ field: Int, at index: Int) -> UInt64? {
+            data.message(field)?.messages(1).last { ($0.int(1) ?? 0) <= index && (field != 5 || $0.reference(2) != nil) }?.reference(2)
+        }
+        func entry(_ index: Int, _ style: UInt64?) -> [UInt8] {
+            var span = ProtoFields()
+            span.setVarint(1, UInt64(index))
+            if let style { span.setBytes(2, Self.reference(style)) }
+            return span.bytes
+        }
+        for (before, after) in zip(old.paragraphs, new.paragraphs) {
+            var paragraph = parent(5, at: offset)
+            if before.properties != after.properties {
+                var check = after.properties
+                check.alignment = before.properties.alignment
+                guard check == before.properties else { throw KeynoteSaveError.unsupportedChange }
+                var settings = ProtoFields()
+                let alignments: [ParagraphAlignment: UInt64] = [.left: 0, .right: 1, .center: 2, .justified: 3]
+                settings.setVarint(1, alignments[after.properties.effectiveAlignment] ?? 0)
+                paragraph = try style(KeynoteType.paragraphStyle, parent: paragraph, properties: settings, key: 12, owner: id)
+            }
+            paragraphEntries.append(entry(offset, paragraph))
+            var priorIndex = 0
+            var priorEnd = 0
+            var local = 0
+            for run in after.runs where !run.text.isEmpty {
+                let length = run.text.utf16.count
+                while priorEnd <= local, priorIndex < before.runs.count {
+                    priorEnd += before.runs[priorIndex].text.utf16.count
+                    priorIndex += 1
+                }
+                guard priorIndex > 0, priorEnd >= local + length else { throw KeynoteSaveError.unsupportedChange }
+                let original = before.runs[priorIndex - 1].properties
+                var character = parent(8, at: offset)
+                let value = run.properties
+                if original != value {
+                    var check = original
+                    check.isBold = value.isBold
+                    check.isItalic = value.isItalic
+                    check.size = value.size
+                    check.latinFont = value.latinFont
+                    check.fill = value.fill
+                    check.underline = value.underline
+                    check.strike = value.strike
+                    guard check == value else { throw KeynoteSaveError.unsupportedChange }
+                    var settings = ProtoFields()
+                    if original.isBold != value.isBold { settings.setBool(1, value.isBold == true) }
+                    if original.isItalic != value.isItalic { settings.setBool(2, value.isItalic == true) }
+                    if let size = value.size { settings.setFloat(3, Float(size) / 100) }
+                    if let name = value.latinFont, name != original.latinFont { settings.setBytes(5, Array(name.utf8)) }
+                    if value.fill != original.fill {
+                        guard case .solid(let color)? = value.fill else { throw KeynoteSaveError.unsupportedChange }
+                        settings.setBytes(7, try Self.color(color))
+                    }
+                    if value.underline != original.underline { settings.setVarint(11, value.isUnderlined == true ? 1 : 0) }
+                    if value.strike != original.strike { settings.setVarint(12, value.isStruckThrough == true ? 1 : 0) }
+                    character = try style(KeynoteType.characterStyle, parent: character, properties: settings, key: 11, owner: id)
+                }
+                characterEntries.append(entry(offset, character))
+                local += length
+                offset += length
+            }
+            offset += 1
+        }
+        updated.update(5) { $0.setRepeatedBytes(1, paragraphEntries) }
+        updated.update(8) { $0.setRepeatedBytes(1, characterEntries) }
+        try archive.replace(id, with: updated)
     }
 }

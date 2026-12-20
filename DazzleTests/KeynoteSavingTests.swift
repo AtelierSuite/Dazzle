@@ -179,12 +179,30 @@ struct KeynoteEditWritingTests {
         #expect(paragraphs[2].properties == paragraphs[1].properties)
     }
 
-    @Test("Text in a style Keynote has nowhere can't be saved")
+    @Test("Character and paragraph edits use local styles")
     func restyledText() throws {
         var edited = presentation
         let title = try index(edited.slides[0], Self.isTitle)
         edited.slides[0].shapes[title].text?.paragraphs[0].runs[0].properties.isItalic = true
-        #expect(!KeynoteEditor.canSave(edited))
+        edited.slides[0].shapes[title].text?.paragraphs[0].properties.alignment = .right
+        let saved = try reread(edited)
+        let paragraph = saved.slides[0].shapes[title].text?.paragraphs.first
+        #expect(paragraph?.runs.first?.properties.isItalic == true)
+        #expect(paragraph?.properties.alignment == .right)
+    }
+
+    @Test("Changing a solid fill, stroke and shadow leaves other styles alone")
+    func appearance() throws {
+        var edited = presentation
+        let i = try index(edited.slides[0], Self.isTurned)
+        edited.slides[0].shapes[i].fill = .solid(.rgb(0x123456))
+        edited.slides[0].shapes[i].line = LineStyle(fill: .solid(.rgb(0xabcdef)), width: 25400)
+        edited.slides[0].shapes[i].shadow = Shadow(blur: 12700, distance: 25400, direction: 45, color: .rgb(0x456789))
+        let saved = try reread(edited)
+        let shape = saved.slides[0].shapes[i]
+        #expect(shape.fill == .solid(.rgb(0x123456)))
+        #expect(shape.line?.width == 25400)
+        #expect(shape.shadow?.direction == 45)
     }
 
     @Test("Speaker notes are written to the notes' storage")

@@ -34,6 +34,53 @@ public struct KeynoteArchive: Sendable {
     /// Whether the index came out of an `Index.zip`, as packages from older
     /// versions keep it, which Dazzle reads but doesn't write.
     public private(set) var hasZippedIndex = false
+    private var nextIdentifier: UInt64?
+
+    mutating func append(_ type: UInt32, fields: ProtoFields, near owner: UInt64, references: [UInt64] = [],
+                         dataReferences: [UInt64] = []) throws -> UInt64 {
+        guard let location = locations[owner], let records = files[location.file] else { throw KeynoteWriteError.missingObject }
+        let metadata = objects.values.first { $0.type == KeynoteType.packageMetadata }
+        let last = nextIdentifier ?? max(objects.keys.max() ?? 0, data.keys.max() ?? 0, metadata?.message.uint(1) ?? 0)
+        guard last < UInt64.max else { throw KeynoteSaveError.unsupportedChange }
+        let id = last + 1
+        nextIdentifier = id
+        if let metadata, var fields = self.fields(metadata.identifier) {
+            fields.setVarint(1, id)
+            try replace(metadata.identifier, with: fields)
+        }
+        let bytes = fields.bytes
+        var info = ProtoFields()
+        info.setVarint(1, UInt64(type))
+        let sample = objects.values.filter { $0.type == type }.map(\.identifier).min() ?? owner
+        if let source = locations[sample], let record = files[source.file]?[source.index],
+           let version = record.header.nested(2)?.all(2).first { info.setBytes(2, version) }
+        info.setVarint(3, UInt64(bytes.count))
+        if !references.isEmpty { info.setBytes(5, references.flatMap(ProtoFields.varint)) }
+        if !dataReferences.isEmpty { info.setBytes(6, dataReferences.flatMap(ProtoFields.varint)) }
+        var header = ProtoFields()
+        header.setVarint(1, id)
+        header.setBytes(2, info.bytes)
+        locations[id] = (location.file, records.count)
+        files[location.file]?.append(Record(identifier: id, header: header, messages: [bytes[...]]))
+        objects[id] = Object(identifier: id, type: type, message: try ProtoMessage(bytes))
+        changedFiles.insert(location.file)
+        return id
+    }
+
+    mutating func reference(_ child: UInt64, from owner: UInt64) throws {
+        guard let location = locations[owner], var record = files[location.file]?[location.index] else {
+            throw KeynoteWriteError.missingObject
+        }
+        var infos = record.header.all(2)
+        guard let first = infos.first else { throw KeynoteWriteError.missingObject }
+        var info = try ProtoFields(first)
+        let existing = try ProtoMessage(first).uints(5)
+        if !existing.contains(child) { info.setBytes(5, (existing + [child]).flatMap(ProtoFields.varint)) }
+        infos[0] = info.bytes
+        record.header.setRepeatedBytes(2, infos)
+        files[location.file]?[location.index] = record
+        changedFiles.insert(location.file)
+    }
 
     public init(entries: [String: Data]) throws {
         var entries = entries
