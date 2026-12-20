@@ -235,6 +235,18 @@ struct KeynoteEditWritingTests {
         #expect(saved.slides[0].shapes.last?.text?.plainText == "Sample")
     }
 
+    @Test("A new Keynote slide keeps the selected layout")
+    @MainActor func newSlide() throws {
+        var edited = presentation
+        let state = EditorState()
+        state.selectSlide(edited.slides[0].id)
+        let layout = try #require(edited.layout(for: edited.slides[0]))
+        state.addSlide(using: layout, in: &edited)
+        let saved = try reread(edited)
+        #expect(saved.slides.count == 3)
+        #expect(saved.slides[1].layoutPath == saved.slides[0].layoutPath)
+    }
+
     @Test("An inserted picture is stored in the Keynote package")
     @MainActor func newPicture() throws {
         var edited = presentation
