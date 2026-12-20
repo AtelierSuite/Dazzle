@@ -724,7 +724,7 @@ public struct SlideRenderer {
             context.saveGState()
             context.addPath(path)
             context.clip(using: rule)
-            drawGradient(
+            Self.drawGradient(
                 gradient, cgGradient, outline: path, rule: rule, bounds: bounds, context: context,
                 color: { style.color($0, placeholder: placeholderColor) }
             )
@@ -808,7 +808,7 @@ public struct SlideRenderer {
     /// the way PowerPoint does: along a line, or outward from `fillToRect`
     /// in circles, rectangles or copies of `outline`. Beyond its tile, it
     /// carries on in its end colours.
-    private func drawGradient(
+    static func drawGradient(
         _ gradient: Fill.Gradient, _ cgGradient: CGGradient, outline: CGPath, rule: CGPathFillRule, bounds: CGRect,
         context: CGContext,
         color: (DrawingColor) -> RGBAColor

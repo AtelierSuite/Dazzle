@@ -298,7 +298,7 @@ public struct TextRenderer {
         for (line, origin, column) in placed {
             inColumn(column) {
                 context.textPosition = origin
-                CTLineDraw(line, context)
+                drawGlyphs(line, at: origin, context: context)
                 drawStackedLetters(in: line, at: origin, context: context)
                 drawEquations(in: line, at: origin, context: context)
                 drawPictureBullets(in: line, at: origin, context: context)
@@ -328,6 +328,39 @@ public struct TextRenderer {
     }
 
     /// Highlighted runs' colour, behind their letters, as tall as the line's letters reach.
+    private static let gradientKey = NSAttributedString.Key("DazzleTextGradient")
+
+    private func drawGlyphs(_ line: CTLine, at origin: CGPoint, context: CGContext) {
+        CTLineDraw(line, context)
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            guard let gradient = attributes[Self.gradientKey.rawValue] as? Fill.Gradient,
+                  let value = attributes[Self.fontKey.rawValue] else { continue }
+            let font = value as! CTFont
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            let path = CGMutablePath()
+            for index in glyphs.indices {
+                var transform = CGAffineTransform(translationX: positions[index].x, y: -positions[index].y).scaledBy(x: 1, y: -1)
+                if let letter = CTFontCreatePathForGlyph(font, glyphs[index], &transform) { path.addPath(letter) }
+            }
+            let colors = gradient.stops.map { style.color($0.color).cgColor } as CFArray
+            let stops = gradient.stops.map { CGFloat($0.position) }
+            guard !path.isEmpty, let paint = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: stops) else { continue }
+            context.saveGState()
+            context.translateBy(x: origin.x, y: origin.y)
+            context.scaleBy(x: 1, y: -1)
+            context.addPath(path)
+            context.clip()
+            SlideRenderer.drawGradient(gradient, paint, outline: path, rule: .winding, bounds: path.boundingBoxOfPath,
+                                       context: context, color: { style.color($0) })
+            context.restoreGState()
+        }
+    }
+
     private func drawHighlights(in line: CTLine, origin: CGPoint, context: CGContext) {
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -419,7 +452,7 @@ public struct TextRenderer {
                 context.scaleBy(x: 1, y: -1)
                 context.textMatrix = .identity
                 context.textPosition = .zero
-                CTLineDraw(entry.line, context)
+                drawGlyphs(entry.line, at: .zero, context: context)
                 drawStackedLetters(in: entry.line, at: .zero, context: context)
                 drawEquations(in: entry.line, at: .zero, context: context)
                 drawPictureBullets(in: entry.line, at: .zero, context: context)
@@ -867,6 +900,23 @@ public struct TextRenderer {
     /// complex script set in `run`'s complex-script typeface, at the same
     /// size and weight.
     private func string(_ text: String, run: RunProperties, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        if run.capitalization == "small", let value = attributes[Self.fontKey] {
+            let font = value as! CTFont
+            let smaller = CTFontCreateCopyWithAttributes(font, CTFontGetSize(font) * 0.8, nil, nil)
+            var normal = run
+            normal.capitalization = nil
+            let result = NSMutableAttributedString(string: "")
+            var start = text.startIndex
+            while start < text.endIndex {
+                let lower = text[start].isLowercase
+                let end = text[start...].firstIndex { $0.isLowercase != lower } ?? text.endIndex
+                var attrs = attributes
+                if lower { attrs[Self.fontKey] = smaller }
+                result.append(string(String(text[start..<end]).uppercased(), run: normal, attributes: attrs))
+                start = end
+            }
+            return result
+        }
         let stretches = ComplexScript.stretches(in: text)
         guard !stretches.isEmpty, let latin = attributes[Self.fontKey] else { return NSAttributedString(string: text, attributes: attributes) }
         let result = NSMutableAttributedString(string: text, attributes: attributes)
@@ -895,6 +945,13 @@ public struct TextRenderer {
             Self.fontKey: font,
             Self.colorKey: color.cgColor,
         ]
+        if colorOverride == nil {
+            if run.fill == Fill.none { attributes[Self.colorKey] = CGColor(gray: 0, alpha: 0) }
+            if case .gradient(let gradient)? = run.fill {
+                attributes[Self.gradientKey] = gradient
+                attributes[Self.colorKey] = CGColor(gray: 0, alpha: 0)
+            }
+        }
         if let underline = run.underline, underline != .none {
             attributes[Self.underlineKey] = underline.rawValue
             if let underlineColor = run.underlineColor {
@@ -913,7 +970,7 @@ public struct TextRenderer {
         }
         if case .line(let width, let outlineColor) = run.outline, width > 0 {
             // CoreText strokes by a percentage of the font size; negative fills the letters too.
-            attributes[Self.strokeWidthKey] = NSNumber(value: -EMU.points(width) / Double(size) * 100)
+            attributes[Self.strokeWidthKey] = NSNumber(value: (run.fill == Fill.none ? 1 : -1) * EMU.points(width) / Double(size) * 100)
             attributes[Self.strokeColorKey] = (colorOverride ?? style.color(outlineColor)).cgColor
         }
         // Prompts and text laid out unseen cast no shadow, and show no highlight.

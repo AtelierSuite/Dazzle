@@ -1174,6 +1174,14 @@ export function runStyle(element, run, scale = 1) {
   element.style.fontFamily = fontStack(run.f, run.ea, run.cs);
   element.style.fontSize = `${size}px`;
   element.style.color = run.c;
+  if (run.smallCaps) element.style.fontVariantCaps = "small-caps";
+  if (run.gradient?.stops?.length) {
+    const stops = run.gradient.stops.map(([o, c]) => c + " " + o * 100 + "%").join(", ");
+    element.style.backgroundImage = run.gradient.t === "linear"
+      ? "linear-gradient(" + (run.gradient.angle + 90) + "deg, " + stops + ")" : "radial-gradient(" + stops + ")";
+    element.style.backgroundClip = "text";
+    element.style.color = "transparent";
+  }
   if (run.b) element.style.fontWeight = "700";
   if (run.i) element.style.fontStyle = "italic";
   // CSS gives one style to all of an element's lines; an underline's style wins over a strikethrough's.

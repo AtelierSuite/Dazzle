@@ -946,7 +946,7 @@ public struct ShapeWriter {
         if let strike = properties.strike { element.setAttribute("strike", strike.rawValue) }
         if let baseline = properties.baseline { element.setAttribute("baseline", baseline == 0 ? nil : String(baseline)) }
         if let spacing = properties.spacing { element.setAttribute("spc", spacing == 0 ? nil : String(spacing)) }
-        if let color = properties.color, let fill = fragment("<a:solidFill>\(color.xml)</a:solidFill>") {
+        if let paint = properties.fill, let fill = fragment(paint.xml) {
             for child in element.children where Fill.elementNames.contains(child.name) {
                 element.removeChild(child)
             }

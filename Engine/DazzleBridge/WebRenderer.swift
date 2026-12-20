@@ -650,7 +650,7 @@ struct WebRenderer {
         if color != nil || bold != nil {
             body.updateRuns { run in
                 if run.isBold == nil, let bold { run.isBold = bold }
-                if run.color == nil, let color { run.color = color }
+                if run.fill == nil, let color { run.color = color }
             }
             for index in body.paragraphs.indices {
                 var end = body.paragraphs[index].endProperties ?? RunProperties()
@@ -880,6 +880,9 @@ struct WebRenderer {
         // Character spacing, in points (`spc` is hundredths of a point).
         if let spacing = run.spacing, spacing != 0 { json["sp"] = Double(spacing) / 100 }
         json["c"] = css(run.color.map { style.color($0) } ?? style.color(.scheme("tx1")))
+        if run.fill == Fill.none { json["c"] = "#00000000" }
+        if case .gradient(let gradient)? = run.fill { json["gradient"] = paint(.gradient(gradient), placeholder: nil, style: style) }
+        if run.capitalization == "small" { json["smallCaps"] = true }
         if case .line(let width, let color) = run.outline, width > 0 {
             json["outline"] = ["w": EMU.points(width), "c": css(style.color(color))]
         }
