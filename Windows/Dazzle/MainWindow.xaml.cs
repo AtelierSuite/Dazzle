@@ -237,6 +237,7 @@ public sealed partial class MainWindow : Window
         foreach (var (columns, rows) in TableSizes) tables.Items.Add(Item(Loc.T("Table.Size", columns, rows), () => InsertTable(columns, rows)));
         Menu.Items.Add(Bar("Menu.Insert",
             Command("Menu.Insert.Choose", "insertPicture", VirtualKey.V, CtrlShift), Line(),
+            Command("Insert.Audio", "insertAudio"),
             Command("Menu.Insert.TextBox", "insertTextBox"), shapesItem, tables, chartsItem));
 
         layoutsItem.Text = Loc.T("Menu.Slide.NewWithLayout");
@@ -628,6 +629,7 @@ public sealed partial class MainWindow : Window
             case "rotate": await engine.Call("rotate", new JsonObject { ["clockwise"] = parts[1] == "right" }); break;
             case "flip": await engine.Call("flip", new JsonObject { ["horizontally"] = parts[1] == "h" }); break;
             case "format": await Format(parts); break;
+            case "insertAudio": await InsertPicture(true); break;
             case "insertPicture": await InsertPicture(); break;
             case "masterView":
                 await Report(await engine.Call("masterView"));
@@ -731,16 +733,21 @@ public sealed partial class MainWindow : Window
         media.Refresh();
     }
 
-    async Task InsertPicture()
+    async Task InsertPicture(bool audio = false)
     {
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        foreach (var type in new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic" }) picker.FileTypeFilter.Add(type);
+        foreach (var type in audio ? new[] { ".mp3", ".wav", ".m4a" } : new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic" }) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
         try
         {
-            await InsertPictureFile(file.Path, null);
+            if (audio)
+            {
+                var ext = Path.GetExtension(file.Path).TrimStart('.').ToLowerInvariant();
+                await engine.Call("insertAudio", new JsonObject { ["ext"] = ext }, await File.ReadAllBytesAsync(file.Path));
+            }
+            else await InsertPictureFile(file.Path, null);
         }
         catch (Exception error)
         {
