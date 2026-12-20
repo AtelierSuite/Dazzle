@@ -31,6 +31,32 @@ public enum PresentationTemplate {
     /// The master, for an added layout's first relationship.
     public static let masterPath = "ppt/slideMasters/slideMaster1.xml"
 
+    public enum Design: String, CaseIterable, Sendable {
+        case classic = "Dazzle", midnight = "Midnight", paper = "Paper"
+
+        public func make(standard: Bool) throws -> Presentation {
+            var parts = PresentationTemplate.parts()
+            if self != .classic {
+                let dark = self == .midnight
+                let text = dark ? "F5F8FF" : "382A20"
+                let background = dark ? "111D38" : "FCF4E5"
+                let palette = dark ? ["7DCAFF", "F6BF64", "56D4A8", "FF8395", "BCABFF", "65DCE7"]
+                    : ["A34D2C", "AF7B16", "526F52", "B33643", "795B89", "287578"]
+                var xml = PresentationTemplate.theme
+                    .replacingOccurrences(of: "Dazzle", with: rawValue)
+                    .replacingOccurrences(of: "Arial", with: dark ? "Avenir Next" : "Georgia")
+                    .replacingOccurrences(of: #"sysClr val="windowText" lastClr="000000""#, with: "srgbClr val=\"\(text)\"")
+                    .replacingOccurrences(of: #"sysClr val="window" lastClr="FFFFFF""#, with: "srgbClr val=\"\(background)\"")
+                for (source, target) in zip(["007AFF", "FF9500", "34C759", "FF3B30", "AF52DE", "30B0C7"], palette) {
+                    xml = xml.replacingOccurrences(of: source, with: target)
+                }
+                parts["ppt/theme/theme1.xml"] = Data((PackagePath.declaration + xml).utf8)
+            }
+            let deck = try PPTXReader.presentation(fromParts: parts)
+            return standard ? try SlideSizeConverter.convert(deck, to: .standard, scaling: .ensureFit) : deck
+        }
+    }
+
     public static func parts() -> [String: Data] {
         parts(size: .widescreen, slides: [
             SlidePart(xml: firstSlide, relationships: [

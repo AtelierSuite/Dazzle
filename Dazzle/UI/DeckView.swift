@@ -13,6 +13,7 @@ struct DeckView: View {
     /// The presentation an edit Keynote can't keep was just taken back to.
     @State private var undoneTo: Presentation?
     /// Tells this window's slideshow apart from another window's.
+    @State private var standardSize = false
     @State private var editorID = UUID()
     /// Flipped to put the quick Paste button back in the bar; see `quickPasteToolbar`.
     @State private var quickPasteGeneration = 0
@@ -146,6 +147,31 @@ struct DeckView: View {
             Button("Common.OK", role: .cancel) { state.errorMessage = nil }
         } message: {
             Text(state.errorMessage ?? "")
+        }
+        .sheet(isPresented: $document.needsDesign) {
+            NavigationStack {
+                List {
+                    Picker("SlideSize.Standard", selection: $standardSize) {
+                        Text("SlideSize.Widescreen").tag(false)
+                        Text("SlideSize.Standard").tag(true)
+                    }.pickerStyle(.segmented)
+                    ForEach(PresentationTemplate.Design.allCases, id: \.self) { design in
+                        Button {
+                            do {
+                                document.presentation = try design.make(standard: standardSize)
+                                document.needsDesign = false
+                            } catch { state.errorMessage = error.localizedDescription }
+                        } label: {
+                            Text(verbatim: design.rawValue)
+                                .font(.custom(design == .paper ? "Georgia" : design == .midnight ? "Avenir Next" : "Arial", size: 26))
+                                .frame(maxWidth: .infinity, minHeight: 78)
+                                .foregroundStyle(design == .midnight ? Color.white : .black)
+                                .background(design == .midnight ? Color(red: 0.067, green: 0.114, blue: 0.22) :
+                                    design == .paper ? Color(red: 0.99, green: 0.96, blue: 0.9) : .white, in: .rect(cornerRadius: 10))
+                        }.listRowBackground(Color.clear)
+                    }
+                }.navigationTitle("Panel.Theme.Title")
+            }
         }
         .onAppear {
             state.reconcile(with: document.presentation)

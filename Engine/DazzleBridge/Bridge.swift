@@ -65,7 +65,8 @@ final class Bridge {
             }
             return nil
         case "new":
-            session = WebSession(presentation: .blank, fileName: r["name"] as? String ?? "Untitled.pptx", format: .pptx)
+            let design = (r["design"] as? String).flatMap(PresentationTemplate.Design.init(rawValue:)) ?? .classic
+            session = WebSession(presentation: try design.make(standard: r["standard"] as? Bool == true), fileName: r["name"] as? String ?? "Untitled.pptx", format: .pptx)
             return info()
         case "open":
             guard let payload else { throw Failure(message: "No file was given.") }

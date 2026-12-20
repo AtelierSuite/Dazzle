@@ -198,6 +198,21 @@ struct PackagePathTests {
 
 @Suite("New presentations")
 struct TemplateTests {
+    @Test("Each design retains its palette, fonts and layouts at both slide sizes")
+    func designs() throws {
+        for design in PresentationTemplate.Design.allCases {
+            for standard in [false, true] {
+                let original = try design.make(standard: standard)
+                let deck = try PPTXReader.presentation(from: PPTXWriter.data(from: original))
+                let style = SlideStyleContext(presentation: deck, slide: deck.slides[0])
+                #expect(deck.slideSize == (standard ? SlideSizeConverter.Preset.standard.size : .widescreen))
+                #expect(deck.resources.orderedLayouts.count == 5)
+                #expect(style.color(.scheme("bg1")).hexValue == (design == .classic ? 0xFFFFFF : design == .paper ? 0xFCF4E5 : 0x111D38))
+                #expect(style.theme.minorFont == (design == .classic ? "Arial" : design == .paper ? "Georgia" : "Avenir Next"))
+            }
+        }
+    }
+
     @Test("Strict relationships and namespaces retain the theme and layout through an edit")
     func strictPresentation() throws {
         var parts = PresentationTemplate.parts()

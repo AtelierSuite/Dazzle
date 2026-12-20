@@ -75,6 +75,27 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        if let document = presentationDocument, document.needsDesign, let window {
+            document.needsDesign = false
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Panel.Theme.Title")
+            let design = NSPopUpButton()
+            design.addItems(withTitles: PresentationTemplate.Design.allCases.map(\.rawValue))
+            let size = NSPopUpButton()
+            size.addItems(withTitles: [String(localized: "SlideSize.Widescreen"), String(localized: "SlideSize.Standard")])
+            let controls = NSStackView(views: [design, size])
+            controls.orientation = .vertical
+            controls.frame.size = controls.fittingSize
+            alert.accessoryView = controls
+            alert.addButton(withTitle: String(localized: "Common.Done"))
+            alert.beginSheetModal(for: window) { [weak self] _ in
+                guard let self, let choice = design.titleOfSelectedItem.flatMap(PresentationTemplate.Design.init(rawValue:)) else { return }
+                do {
+                    let presentation = try choice.make(standard: size.indexOfSelectedItem == 1)
+                    deck.edit { $0 = presentation }
+                } catch { deck.state.errorMessage = error.localizedDescription }
+            }
+        }
         guard let url = presentationDocument?.fileURL else { return }
         identify(url)
         PresentationLibrary.makeCurrent(url, showing: currentSlide)

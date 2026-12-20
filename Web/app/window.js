@@ -2305,9 +2305,30 @@ export class PresentationWindow {
     await this.flushEdits();
     await this.flushAutosave();
     const name = t("Web.Document.Untitled");
-    this.document = null;
-    await this.engine.call("new", { name });
-    this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+    const backdrop = this.sheet(`
+      <form class="ds-sheet" role="dialog" aria-labelledby="design-title">
+        <div class="ds-sheet__body">
+          <h2 id="design-title" class="ds-sheet__title">${escapeHTML(t("Panel.Theme.Title"))}</h2>
+          <select name="design" aria-labelledby="design-title">
+            <option>Dazzle</option><option>Midnight</option><option>Paper</option>
+          </select>
+          <select name="size" aria-label="${escapeHTML(t("SlideSize.Standard"))}">
+            <option value="wide">${escapeHTML(t("SlideSize.Widescreen"))}</option>
+            <option value="standard">${escapeHTML(t("SlideSize.Standard"))}</option>
+          </select>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button type="button" class="ds-button" data-cancel>${escapeHTML(t("Web.Common.Cancel"))}</button>
+          <button type="submit" class="ds-button ds-button--primary">${escapeHTML(t("Menu.File.New"))}</button>
+        </div>
+      </form>`);
+    backdrop.querySelector("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = new FormData(event.currentTarget);
+      dismissSheet(backdrop);
+      await this.engine.call("new", { name, design: values.get("design"), standard: values.get("size") === "standard" });
+      this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+    });
   }
 
   /** Open…, or Open Keynote Package…, which asks for the package's folder. */

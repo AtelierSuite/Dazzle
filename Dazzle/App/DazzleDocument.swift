@@ -14,9 +14,11 @@ struct DazzleDocument: FileDocument {
     ]
 
     var presentation: Presentation
+    var needsDesign = false
 
     init() {
         presentation = .blank
+        needsDesign = true
     }
 
     init(presentation: Presentation) {

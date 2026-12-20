@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 final class PresentationDocument: NSDocument {
     /// Filled in once the file is read, or with the built-in template for a
     /// new document.
+    var needsDesign = true
     private var opened: Presentation?
     private var _deck: Deck?
 
@@ -39,6 +40,7 @@ final class PresentationDocument: NSDocument {
     // MARK: - Reading
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
+        needsDesign = false
         let type = UTType(typeName) ?? .openXMLPresentation
         let presentation: Presentation
         if Self.isKeynote(type) {
