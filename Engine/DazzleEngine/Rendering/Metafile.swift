@@ -10,6 +10,7 @@ public struct Metafile {
         var fill: UInt32?
         var stroke: UInt32?
         var width: CGFloat
+        var opacity: CGFloat = 1
     }
 
     private enum Tool {
@@ -44,6 +45,7 @@ public struct Metafile {
             if placeable { bounds = CGRect(x: s16(6), y: s16(8), width: s16(10) - s16(6), height: s16(12) - s16(8)) }
             offset += 18
         }
+        var plusBrushes: [Int: UInt32] = [:]
         var next = 0
         var records = 0
         let header = emf ? 8 : 6
@@ -76,18 +78,45 @@ public struct Metafile {
             case (true, 42), (true, 43), (false, 0x0418), (false, 0x041b):
                 guard n >= unit * 4 else { continue }
                 shape(point(0), point(2), ellipse: kind == 42 || kind == 0x0418)
-            case (true, 3), (true, 4), (true, 86), (true, 87), (false, 0x0324), (false, 0x0325):
+            case (true, 7), (true, 8), (true, 90), (true, 91), (false, 0x0538):
+                let skip = emf ? 24 : 2
+                guard n >= skip else { continue }
+                let runs = emf ? s32(p + 16) : u16(p)
+                guard runs > 0, runs <= (n - skip) / unit, runs <= remaining / 2 else { continue }
+                let small = !emf || kind >= 90
+                let step = small ? 4 : 8
+                var cursor = p + skip + unit * runs
+                for run in 0..<runs {
+                    let i = p + skip + run * unit
+                    let total = emf ? s32(i) : u16(i)
+                    guard total >= 2, total <= remaining, total <= (offset - cursor) / step else { break }
+                    let points = (0..<total).map { j -> CGPoint in
+                        let a = cursor + j * step
+                        return small ? CGPoint(x: s16(a), y: s16(a + 2)) : CGPoint(x: s32(a), y: s32(a + 4))
+                    }
+                    add(points, closed: kind != 7 && kind != 90)
+                    cursor += total * step
+                }
+            case (true, 2...6), (true, 85...89), (false, 0x0324), (false, 0x0325):
                 let skip = emf ? 20 : 2
                 guard n >= skip else { continue }
                 let total = emf ? s32(p + 16) : u16(p)
-                let small = !emf || kind >= 86
+                let small = !emf || kind >= 85
                 let step = small ? 4 : 8
-                guard total >= 2, total <= remaining, total <= (n - skip) / step else { continue }
-                let points = (0..<total).map { index -> CGPoint in
+                let relativeToCurrent = [5, 6, 88, 89].contains(kind)
+                guard total >= (relativeToCurrent ? 1 : 2), total <= remaining, total <= (n - skip) / step else { continue }
+                var points = (0..<total).map { index -> CGPoint in
                     let i = p + skip + index * step
                     return small ? CGPoint(x: s16(i), y: s16(i + 2)) : CGPoint(x: s32(i), y: s32(i + 4))
                 }
-                add(points, closed: [3, 86, 0x0324].contains(kind))
+                if relativeToCurrent { points.insert(current, at: 0) }
+                if [2, 5, 85, 88].contains(kind) {
+                    guard points.count % 3 == 1, points.count / 3 <= (remaining - 1) / 16 else { continue }
+                    add(Self.cubicCurve(points), closed: false)
+                } else {
+                    add(points, closed: [3, 86, 0x0324].contains(kind))
+                }
+                if relativeToCurrent, let end = points.last { current = end }
             case (true, 38), (false, 0x02fa), (true, 39), (false, 0x02fc):
                 let isPen = kind == 38 || kind == 0x02fa
                 let start = p + (emf ? 4 : 0)
@@ -101,12 +130,16 @@ public struct Metafile {
             case (true, 37), (false, 0x012d):
                 guard n >= unit else { continue }
                 let id = emf ? s32(p) : u16(p)
-                if id < 0 {
+                if id < 0 || (!emf && id & 0x8000 != 0) {
                     switch id & 255 {
                     case 0: brush = 0xffffff
+                    case 1: brush = 0xc0c0c0
+                    case 2: brush = 0x808080
+                    case 3: brush = 0x404040
                     case 4: brush = 0
                     case 5: brush = nil
-                    case 7: pen = 0
+                    case 6: pen = 0xffffff; width = 1
+                    case 7: pen = 0; width = 1
                     case 8: pen = nil
                     default: break
                     }
@@ -128,23 +161,41 @@ public struct Metafile {
                     let type = u16(i), flags = u16(i + 2), size = s32(i + 4)
                     guard size >= 12, size <= offset - i else { break }
                     defer { i += size }
-                    guard flags & 0x8000 != 0, [0x400a, 0x400e].contains(type), size >= 20 else { continue }
+                    if type == 0x4008 {
+                        let id = flags & 0xff
+                        plusBrushes[id] = nil
+                        if flags >> 8 == 1, size >= 24, word(i + 16) == 0 {
+                            plusBrushes[id] = word(i + 20)
+                        }
+                        continue
+                    }
+                    guard [0x400a, 0x400c, 0x400e].contains(type), size >= 20 else { continue }
+                    let value = word(i + 12)
+                    guard let argb = flags & 0x8000 != 0 ? value : plusBrushes[s32(i + 12)] else { continue }
                     let small = flags & 0x4000 != 0
                     let stride = small ? 2 : 4
-                    let total = type == 0x400a ? s32(i + 16) : 1
-                    let start = i + (type == 0x400a ? 20 : 16)
-                    guard total > 0, total <= (i + size - start) / (4 * stride) else { continue }
-                    let oldBrush = brush, oldPen = pen
-                    brush = word(i + 12) & 0xffffff
-                    pen = nil
-                    for index in 0..<total where remaining > 0 {
-                        func value(_ k: Int) -> CGFloat {
-                            let j = start + (index * 4 + k) * stride
-                            return small ? CGFloat(s16(j)) : CGFloat(Float(bitPattern: word(j)))
-                        }
-                        let a = CGPoint(x: value(0), y: value(1))
-                        shape(a, CGPoint(x: a.x + value(2), y: a.y + value(3)), ellipse: type == 0x400e)
+                    let polygon = type == 0x400c
+                    let total = type == 0x400e ? 1 : s32(i + 16)
+                    let start = i + (type == 0x400e ? 16 : 20)
+                    guard total > 0, total <= remaining, total <= (i + size - start) / ((polygon ? 2 : 4) * stride) else { continue }
+                    func coordinate(_ k: Int) -> CGFloat {
+                        let j = start + k * stride
+                        return small ? CGFloat(s16(j)) : CGFloat(Float(bitPattern: word(j)))
                     }
+                    let oldBrush = brush, oldPen = pen, first = marks.count
+                    brush = argb & 0xffffff
+                    pen = nil
+                    if polygon {
+                        if total >= 3, flags & 0x0800 == 0 {
+                            add((0..<total).map { CGPoint(x: coordinate(2 * $0), y: coordinate(2 * $0 + 1)) }, closed: true)
+                        }
+                    } else {
+                        for index in 0..<total where remaining > 0 {
+                            let a = CGPoint(x: coordinate(index * 4), y: coordinate(index * 4 + 1))
+                            shape(a, CGPoint(x: a.x + coordinate(index * 4 + 2), y: a.y + coordinate(index * 4 + 3)), ellipse: type == 0x400e)
+                        }
+                    }
+                    for index in first..<marks.count { marks[index].opacity = CGFloat(argb >> 24) / 255 }
                     brush = oldBrush
                     pen = oldPen
                 }
@@ -152,6 +203,23 @@ public struct Metafile {
             }
         }
         guard !marks.isEmpty, bounds.size.width > 0, bounds.size.height > 0 else { return nil }
+    }
+
+    private static func cubicCurve(_ points: [CGPoint]) -> [CGPoint] {
+        var result = [points[0]]
+        for i in stride(from: 0, to: points.count - 1, by: 3) {
+            for step in 1...16 {
+                let t = CGFloat(step) / 16
+                let u = 1 - t
+                func component(_ key: KeyPath<CGPoint, CGFloat>) -> CGFloat {
+                    let start = u * u * u * points[i][keyPath: key] + 3 * u * u * t * points[i + 1][keyPath: key]
+                    let end = 3 * u * t * t * points[i + 2][keyPath: key] + t * t * t * points[i + 3][keyPath: key]
+                    return start + end
+                }
+                result.append(CGPoint(x: component(\.x), y: component(\.y)))
+            }
+        }
+        return result
     }
 
     private mutating func shape(_ a: CGPoint, _ b: CGPoint, ellipse: Bool) {
@@ -180,7 +248,7 @@ public struct Metafile {
         for mark in marks {
             let tag = mark.closed ? "polygon" : "polyline"
             let points = mark.points.map { "\($0.x),\($0.y)" }.joined(separator: " ")
-            xml += "<\(tag) points=\"\(points)\" stroke=\"\(color(mark.stroke))\" stroke-width=\"\(mark.width)\" fill=\"\(color(mark.fill))\"/>"
+            xml += "<\(tag) points=\"\(points)\" opacity=\"\(mark.opacity)\" stroke=\"\(color(mark.stroke))\" stroke-width=\"\(mark.width)\" fill=\"\(color(mark.fill))\"/>"
         }
         return Data((xml + "</svg>").utf8)
     }
@@ -198,6 +266,7 @@ public struct Metafile {
         }
         for mark in marks {
             guard mark.stroke != nil || mark.fill != nil else { continue }
+            cg.setAlpha(mark.opacity)
             cg.addLines(between: mark.points)
             if mark.closed { cg.closePath() }
             if let fill = mark.fill { cg.setFillColor(color(fill)) }
