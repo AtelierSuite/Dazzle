@@ -19,6 +19,7 @@ struct DeckView: View {
     @State private var undoneTo: Presentation?
     /// Tells this window's slideshow apart from another window's.
     @State private var recordedTimings: [Slide.ID: Double] = [:]
+    @State private var choosingDesign = false
     @State private var standardSize = false
     @State private var editorID = UUID()
     /// Flipped to put the quick Paste button back in the bar; see `quickPasteToolbar`.
@@ -171,7 +172,7 @@ struct DeckView: View {
         } message: {
             Text(state.errorMessage ?? "")
         }
-        .sheet(isPresented: $document.needsDesign) {
+        .sheet(isPresented: $choosingDesign) {
             NavigationStack {
                 List {
                     Picker("SlideSize.Standard", selection: $standardSize) {
@@ -182,7 +183,7 @@ struct DeckView: View {
                         Button {
                             do {
                                 document.presentation = try design.make(standard: standardSize)
-                                document.needsDesign = false
+                                choosingDesign = false
                             } catch { state.errorMessage = error.localizedDescription }
                         } label: {
                             Text(verbatim: design.rawValue)
@@ -198,6 +199,10 @@ struct DeckView: View {
         }
         .focusedSceneValue(\.deckCommands, commands)
         .onAppear {
+            if document.needsDesign {
+                document.needsDesign = false
+                choosingDesign = true
+            }
             commands = DeckCommandContext(state: state, presentation: presentation, play: play, rehearse: rehearse, step: step)
             state.reconcile(with: document.presentation)
             fontSubstitutions = document.presentation.fontSubstitutions

@@ -16,6 +16,8 @@ struct DazzleDocument: FileDocument {
     var presentation: Presentation
     var protectedData: Data?
     var needsDesign = false
+    // The document browser writes and reopens a new file before presenting its editor.
+    private static let creationComment = Data(UUID().uuidString.utf8)
 
     init() {
         presentation = .blank
@@ -39,6 +41,7 @@ struct DazzleDocument: FileDocument {
             presentation = .blank
         } else {
             presentation = try PPTXReader.presentation(from: data)
+            needsDesign = data.suffix(Self.creationComment.count) == Self.creationComment
         }
     }
 
@@ -50,7 +53,12 @@ struct DazzleDocument: FileDocument {
         }
         // Saved as by the name comments are signed with, if one was given.
         let author = UserDefaults.standard.string(forKey: "commentAuthorName")
-        return FileWrapper(regularFileWithContents: try PPTXWriter.data(from: presentation.stampedForSaving(by: author)))
+        var data = try PPTXWriter.data(from: presentation.stampedForSaving(by: author))
+        if needsDesign, data.suffix(2) == Data([0, 0]) {
+            data.replaceSubrange((data.count - 2)..., with: [UInt8(Self.creationComment.count), 0])
+            data.append(Self.creationComment)
+        }
+        return FileWrapper(regularFileWithContents: data)
     }
 
     private static func isKeynote(_ type: UTType) -> Bool {
