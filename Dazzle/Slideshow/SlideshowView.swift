@@ -72,13 +72,14 @@ private struct AudienceControls: View {
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 30).onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    guard session.tool == .off, abs(value.translation.width) > abs(value.translation.height) else { return }
                     if value.translation.width < 0 { session.next() } else { session.previous() }
                 }
             )
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
                     defer { revealControls() }
+                    guard session.tool == .off else { return }
                     if let presentation = session.presentation,
                        let point = SlideGeometry.slidePoint(value.location, in: size, slideSize: presentation.slideSize.points) {
                         // A video or sound plays or pauses.
@@ -104,7 +105,7 @@ private struct AudienceControls: View {
                 }
             )
             .overlay(alignment: .top) {
-                if showsControls { controls.transition(.opacity) }
+                if showsControls || session.tool != .off { controls.transition(.opacity) }
             }
             .animation(.easeInOut(duration: 0.25), value: showsControls)
             .onAppear(perform: revealControls)
@@ -120,6 +121,7 @@ private struct AudienceControls: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityIdentifier("endSlideshow")
             Spacer()
+            MarkTools(session: session)
             Text(String(format: String(localized: "Slideshow.Position"), session.position + 1, session.slideCount))
                 .font(.subheadline.monospacedDigit().weight(.medium))
                 .padding(.horizontal, 14)
@@ -193,6 +195,7 @@ struct PresenterView: View {
 
     private var header: some View {
         HStack {
+            MarkTools(session: session)
             Label("Presenter.Connected", systemImage: "display")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -222,8 +225,9 @@ struct PresenterView: View {
                 .overlay {
                     MediaOverlay(slide: slide, slideSize: presentation.slideSize.points, playback: session.media, showsControls: true)
                 }
+                .overlay { SlideMarks(session: session, interactive: true) }
                 .onTapGesture { location in
-                    guard let point = SlideGeometry.slidePoint(location, in: currentSize, slideSize: presentation.slideSize.points) else {
+                    guard session.tool == .off, let point = SlideGeometry.slidePoint(location, in: currentSize, slideSize: presentation.slideSize.points) else {
                         return
                     }
                     if let media = session.mediaShape(at: point) {
@@ -407,3 +411,58 @@ enum SlideGeometry {
     }
 }
 
+
+private struct MarkTools: View {
+    let session: PresentationSession
+
+    var body: some View {
+        Menu {
+            Button("Play.Pointer", systemImage: "laser.burst") { session.tool = .laser }
+            Button("ActionBar.Draw", systemImage: "pencil.tip") { session.tool = .pen }
+            Button("Play.Clear", systemImage: "eraser") { session.clearMarks() }
+            Button("Common.Done", systemImage: "checkmark") { session.tool = .off }
+        } label: {
+            Image(systemName: session.tool == .laser ? "laser.burst" : "pencil.tip")
+                .foregroundStyle(session.tool == .off ? Color.white : .red)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }.accessibilityLabel("ActionBar.Draw")
+    }
+}
+
+struct SlideMarks: View {
+    let session: PresentationSession
+    let interactive: Bool
+    @State private var marking = false
+
+    var body: some View {
+        let strokes = session.strokes
+        let pointer = session.pointer
+        GeometryReader { proxy in
+            Canvas { context, size in
+                func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
+                for stroke in strokes {
+                    var path = Path()
+                    path.addLines(stroke.map(point))
+                    context.stroke(path, with: .color(.red), style: StrokeStyle(lineWidth: size.width / 240, lineCap: .round, lineJoin: .round))
+                }
+                if let pointer {
+                    let p = point(pointer)
+                    let radius = size.width / 110
+                    context.fill(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2)), with: .color(.red))
+                }
+            }
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let p = CGPoint(x: value.location.x / max(proxy.size.width, 1), y: value.location.y / max(proxy.size.height, 1))
+                session.mark(p, starting: !marking)
+                marking = true
+            }.onEnded { _ in
+                session.pointer = nil
+                marking = false
+            })
+        }
+        .clipped()
+        .allowsHitTesting(interactive && session.tool != .off)
+    }
+}

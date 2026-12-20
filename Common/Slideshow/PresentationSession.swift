@@ -28,6 +28,26 @@ final class PresentationSession {
     private var returnPoints: [(order: [Int], position: Int)] = []
     private(set) var isPresenting = false
     private(set) var startedAt: Date?
+    enum Tool { case off, laser, pen }
+    var tool = Tool.off { didSet { pointer = nil } }
+    var pointer: CGPoint?
+    private(set) var strokes: [[CGPoint]] = []
+
+    func mark(_ point: CGPoint, starting: Bool) {
+        switch tool {
+        case .off: break
+        case .laser: pointer = point
+        case .pen:
+            if starting || strokes.isEmpty { strokes.append([point]) }
+            strokes[strokes.count - 1].append(point)
+        }
+    }
+
+    func clearMarks() {
+        pointer = nil
+        strokes.removeAll()
+    }
+
     private(set) var isRehearsing = false
     private(set) var timings: [Slide.ID: Double] = [:]
     private var recording: (id: Slide.ID, start: TimeInterval)?
@@ -121,6 +141,8 @@ final class PresentationSession {
 
     func end() {
         guard isPresenting else { return }
+        clearMarks()
+        tool = .off
         record(until: nil)
         isRehearsing = false
         lastShownSlideID = currentSlide?.id
@@ -370,6 +392,7 @@ final class PresentationSession {
     /// Starts the slide now showing: the animations that run as it appears
     /// begin, the rest wait for taps.
     private func beginSlide(fullyBuilt: Bool = false) {
+        clearMarks()
         record(until: currentSlide?.id)
         let timeline = currentSlide?.animationTimeline
         // Without animations, every slide shows as it ends up.

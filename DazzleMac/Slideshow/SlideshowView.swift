@@ -62,6 +62,7 @@ final class SlideshowView: NSView {
     // MARK: - Keeping current
 
     private func refresh() {
+        _ = (session.strokes, session.pointer)
         _ = (session.position, session.builds, session.isBlanked, session.currentSlide, session.transition?.id)
         if session.isAnimating {
             if displayLink == nil {
@@ -159,6 +160,23 @@ final class SlideshowView: NSView {
             SlideRenderer(presentation: presentation, slide: slide, options: options).draw(in: context, size: rect.size)
             context.restoreGState()
         }
+        context.saveGState()
+        context.clip(to: rect)
+        context.setStrokeColor(NSColor.systemRed.cgColor)
+        context.setFillColor(NSColor.systemRed.cgColor)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setLineWidth(rect.width / 240)
+        func point(_ p: CGPoint) -> CGPoint { CGPoint(x: rect.minX + p.x * rect.width, y: rect.minY + p.y * rect.height) }
+        for stroke in session.strokes {
+            context.addLines(between: stroke.map(point))
+            context.strokePath()
+        }
+        if let pointer = session.pointer {
+            let radius = rect.width / 110
+            context.fillEllipse(in: CGRect(origin: point(pointer), size: .zero).insetBy(dx: -radius, dy: -radius))
+        }
+        context.restoreGState()
         if role == .presenter { drawMediaButtons(on: slide, in: rect) }
     }
 
@@ -226,7 +244,18 @@ final class SlideshowView: NSView {
         session.end()
     }
 
+    private func mark(_ event: NSEvent, starting: Bool) {
+        let rect = slideRect
+        let location = convert(event.locationInWindow, from: nil)
+        guard rect.contains(location), !session.isBlanked else { session.pointer = nil; return }
+        session.mark(CGPoint(x: (location.x - rect.minX) / rect.width, y: (location.y - rect.minY) / rect.height), starting: starting)
+    }
+
+    override func mouseDown(with event: NSEvent) { mark(event, starting: true) }
+    override func mouseDragged(with event: NSEvent) { mark(event, starting: false) }
+
     override func mouseUp(with event: NSEvent) {
+        if session.tool != .off { session.pointer = nil; return }
         let location = convert(event.locationInWindow, from: nil)
         let rect = slideRect
         if rect.contains(location), rect.width > 0 {

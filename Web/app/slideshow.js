@@ -123,6 +123,7 @@ export class Slideshow extends EventTarget {
     this.returnPoints = [];
     // How the presentation asks to be played: a kiosk show moves on only by its timings and links.
     this.settings = { ...(this.engine.info?.show ?? {}) };
+    this.tool = null;
     this.timings = rehearse ? {} : null;
     this.recording = null;
     if (rehearse) Object.assign(this.settings, { kiosk: false, timings: false });
@@ -629,6 +630,7 @@ export class Slideshow extends EventTarget {
   key(event) {
     if (!this.active) return;
     if (event.target.closest?.(".presenter__notes textarea")) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     // Q on its own ends the show; with a modifier it is the browser's.
     if ((event.key === "q" || event.key === "Q") && (event.metaKey || event.ctrlKey || event.altKey)) return;
     this.handleKey(event.key, event.shiftKey);
@@ -644,6 +646,9 @@ export class Slideshow extends EventTarget {
     const ends = key === "Escape" || key === "q" || key === "Q";
     if (!ends && !this.isManual) return;
     switch (key) {
+      case "l": case "L": return this.toggleTool("laser");
+      case "d": case "D": return this.toggleTool("pen");
+      case "e": case "E": return this.toggleTool("clear");
       case "ArrowRight": case "ArrowDown": case "PageDown": case " ": case "Enter": case "n": case "N":
         if (shift && key === " ") this.previous();
         else this.next();
@@ -701,6 +706,7 @@ export class Slideshow extends EventTarget {
 
   /** A click on the slide: a link or movie on it, or else the next step if the slide moves on by clicking. */
   async clicked({ link, media }) {
+    if (this.tool) return;
     if (media) {
       this.playMedia(media);
       return;
@@ -868,6 +874,14 @@ export class Slideshow extends EventTarget {
         }
       });
     }
+    for (const [tool, label] of [["laser", "Play.Pointer"], ["pen", "ActionBar.Draw"], ["clear", "Play.Clear"]]) {
+      const button = document.createElement("button");
+      button.className = "ds-button ds-button--bordered ds-button--xs";
+      button.dataset.tool = tool;
+      button.textContent = t(label);
+      button.onclick = () => this.toggleTool(tool);
+      view.querySelector(".presenter__controls").append(button);
+    }
     view.querySelector(".presenter__label").textContent = t("Presenter.Next");
     view.querySelector(".presenter__label--notes").textContent = t("Presenter.Notes");
     this.root.append(view);
@@ -895,6 +909,19 @@ export class Slideshow extends EventTarget {
     this.updateClock();
   }
 
+  toggleTool(tool) {
+    if (tool === "clear") {
+      this.marks?.draw({ type: "clear" });
+      this.post({ type: "mark", mark: { type: "clear" } });
+      return;
+    }
+    this.tool = this.tool === tool ? null : tool;
+    this.marks?.setTool(this.tool);
+    for (const button of this.view?.querySelectorAll("[data-tool]") ?? []) {
+      button.setAttribute("aria-pressed", String(button.dataset.tool === this.tool));
+    }
+  }
+
   drawLocal(scene, frame, transition = null) {
     if (!this.stage) return;
     this.transitions?.finish();
@@ -902,6 +929,8 @@ export class Slideshow extends EventTarget {
     const slide = this.drawer.draw(scene, { interactive: true });
     this.stage.replaceChildren(slide);
     this.current = slide;
+    this.marks = markLayer(slide, (mark) => this.post({ type: "mark", mark }));
+    this.marks.setTool(this.tool);
     this.fit(this.stage, slide);
     this.drawer.fit(slide);
     applyFrame(slide, frame);
@@ -1082,4 +1111,55 @@ export async function toggleMedia(slide, id, media, action = "toggle") {
     if (kind === "video") player.style.opacity = "0";
   }
   player.play().catch(() => {});
+}
+
+export function markLayer(slide, send) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1920;
+  canvas.height = Math.max(1, Math.round(1920 * slide.offsetHeight / Math.max(slide.offsetWidth, 1)));
+  canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;z-index:1000;touch-action:none;pointer-events:none";
+  slide.append(canvas);
+  const ctx = canvas.getContext("2d");
+  const ink = document.createElement("canvas");
+  ink.width = canvas.width;
+  ink.height = canvas.height;
+  const pen = ink.getContext("2d");
+  pen.strokeStyle = ctx.fillStyle = "#ff3030";
+  pen.lineWidth = 8;
+  pen.lineCap = "round";
+  let tool;
+  let last;
+  function draw({ type, x, y, start }) {
+    const point = [x * canvas.width, y * canvas.height];
+    if (type === "clear") pen.clearRect(0, 0, ink.width, ink.height);
+    if (type === "pen") {
+      pen.beginPath();
+      pen.moveTo(...(start || !last ? point : last));
+      pen.lineTo(...point);
+      pen.stroke();
+      last = point;
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(ink, 0, 0);
+    if (type === "laser") {
+      ctx.beginPath();
+      ctx.arc(...point, 16, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  }
+  function mark(event) {
+    if (!tool || !canvas.hasPointerCapture(event.pointerId)) return;
+    const box = canvas.getBoundingClientRect();
+    const message = { type: tool, start: event.type === "pointerdown", x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height };
+    draw(message);
+    send(message);
+  }
+  canvas.onpointerdown = (event) => { canvas.setPointerCapture(event.pointerId); mark(event); };
+  canvas.onpointermove = mark;
+  canvas.onlostpointercapture = () => { draw({ type: "end" }); send?.({ type: "end" }); };
+  return { draw, setTool(value) {
+    tool = value;
+    canvas.style.pointerEvents = tool ? "auto" : "none";
+    canvas.style.cursor = tool ? "crosshair" : "";
+  } };
 }

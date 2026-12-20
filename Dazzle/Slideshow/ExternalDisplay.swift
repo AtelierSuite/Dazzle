@@ -46,6 +46,7 @@ struct AudienceView: View {
                                 showsControls: showsMediaControls
                             )
                         }
+                        .overlay { SlideMarks(session: session, interactive: showsMediaControls) }
                         .id(slide.id)
                         // Blanking fades; slides change with their own transitions.
                         .transition(.opacity)

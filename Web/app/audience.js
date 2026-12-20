@@ -5,7 +5,7 @@
 import "../design/base.js";
 import { loadStrings, t } from "./i18n.js";
 import { SlideDrawer, MediaStore, applyFrame } from "./slide.js";
-import { toggleMedia, showLinkTips, playingMedia } from "./slideshow.js";
+import { markLayer, toggleMedia, showLinkTips, playingMedia } from "./slideshow.js";
 import { TransitionPlayer } from "./transition.js";
 
 const stage = document.querySelector(".audience__stage");
@@ -15,6 +15,7 @@ const announcer = document.querySelector(".audience__announcer");
 const media = new MediaStore(null);
 const drawer = new SlideDrawer(media);
 let current = null;
+let marks;
 const transitions = new TransitionPlayer(stage, (slide) => {
   current = slide;
   fit();
@@ -57,6 +58,7 @@ window.addEventListener("message", async (event) => {
   if (event.origin !== location.origin || event.source !== owner) return;
   const message = event.data ?? {};
   switch (message.type) {
+    case "mark": marks?.draw(message.mark); break;
     case "show": {
       for (const [path, blob] of Object.entries(message.media ?? {})) media.adopt(path, blob);
       transitions.finish();
@@ -64,6 +66,7 @@ window.addEventListener("message", async (event) => {
       const slide = drawer.draw(message.scene, { interactive: true });
       stage.replaceChildren(slide);
       current = slide;
+      marks = markLayer(slide);
       fit();
       drawer.fit(slide);
       applyFrame(slide, message.frame);

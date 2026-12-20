@@ -140,6 +140,9 @@ enum SlideshowKeys {
         default:
             switch event.charactersIgnoringModifiers?.lowercased() {
             case " ", "n": session.next()
+            case "l": session.tool = session.tool == .laser ? .off : .laser
+            case "d": session.tool = session.tool == .pen ? .off : .pen
+            case "e": session.clearMarks()
             case "p": session.previous()
             case "b", ".", "w": session.toggleBlank()
             case "\u{1b}", "q": session.end()

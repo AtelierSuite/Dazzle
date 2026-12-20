@@ -6,6 +6,24 @@ import Testing
 @Suite("Slideshow settings")
 @MainActor
 struct SlideshowSettingsTests {
+    @Test("Presentation marks disappear on advance and never modify the deck")
+    func presentationMarks() throws {
+        let (presentation, _) = try deck(slides: 2)
+        let session = PresentationSession.shared
+        session.start(presentation, title: "Test", fromSlide: 0, owner: UUID())
+        defer { session.end() }
+        session.tool = .pen
+        session.mark(.zero, starting: true)
+        session.tool = .laser
+        session.mark(CGPoint(x: 0.5, y: 0.5), starting: true)
+        #expect(session.strokes.count == 1)
+        #expect(session.pointer != nil)
+        session.next()
+        #expect(session.strokes.isEmpty)
+        #expect(session.pointer == nil)
+        #expect(session.presentation == presentation)
+    }
+
     @Test("Rehearsal only applies recorded times when kept")
     func rehearsal() throws {
         var (presentation, state) = try deck(slides: 3)
