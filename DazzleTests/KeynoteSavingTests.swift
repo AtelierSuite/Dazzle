@@ -212,7 +212,11 @@ struct KeynoteEditWritingTests {
         var removed = presentation
         removed.slides.remove(at: 1)
         removed.isStructureModified = true
-        #expect(!KeynoteEditor.canSave(removed))
+        #expect(try reread(removed).slides.count == 1)
+        let old = removed.slides[0].shapes.count
+        let indexToDelete = try index(removed.slides[0], Self.isTurned)
+        removed.slides[0].shapes.remove(at: indexToDelete)
+        #expect(try reread(removed).slides[0].shapes.count == old - 1)
 
         var filled = presentation
         let shape = try index(filled.slides[0], Self.isTurned)

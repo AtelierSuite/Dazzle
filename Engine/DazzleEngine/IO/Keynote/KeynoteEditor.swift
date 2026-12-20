@@ -41,8 +41,8 @@ public struct KeynoteEditor {
         guard outside == original else { throw KeynoteSaveError.unsupportedChange }
 
         let originals = Dictionary(original.slides.map { ($0.id, $0) }) { first, _ in first }
-        guard presentation.slides.count == original.slides.count,
-              Set(presentation.slides.map(\.id)) == Set(originals.keys) else { throw KeynoteSaveError.unsupportedChange }
+        guard !presentation.slides.isEmpty, Set(presentation.slides.map(\.id)).count == presentation.slides.count,
+              Set(presentation.slides.map(\.id)).isSubset(of: Set(originals.keys)) else { throw KeynoteSaveError.unsupportedChange }
 
         for slide in presentation.slides {
             guard let before = originals[slide.id] else { throw KeynoteSaveError.unsupportedChange }
@@ -67,7 +67,26 @@ public struct KeynoteEditor {
         rest.areNotesModified = before.areNotesModified
         guard rest == before else { throw KeynoteSaveError.unsupportedChange }
 
-        try apply(slide.shapes, before: before.shapes, origin: origin)
+        let remaining = Set(slide.shapes.map(\.shapeID))
+        let kept = before.shapes.filter { remaining.contains($0.shapeID) }
+        let removed = before.shapes.filter { !remaining.contains($0.shapeID) }
+        if !removed.isEmpty {
+            let ids = Set(removed.compactMap { origin.drawables[$0.shapeID] })
+            guard ids.count == removed.count else { throw KeynoteSaveError.unsupportedChange }
+            try edit(origin.slide) { fields in
+                var found = Set<UInt64>()
+                for key in [7, 42] where fields.has(key) {
+                    let retained = try fields.all(key).filter { bytes in
+                        guard let id = try ProtoMessage(bytes).uint(1) else { throw KeynoteSaveError.unsupportedChange }
+                        if ids.contains(id) { found.insert(id); return false }
+                        return true
+                    }
+                    fields.setRepeatedBytes(key, retained)
+                }
+                guard found == ids else { throw KeynoteSaveError.unsupportedChange }
+            }
+        }
+        try apply(slide.shapes, before: kept, origin: origin)
         if slide.notes != before.notes {
             guard let storage = origin.notesStorage else { throw KeynoteSaveError.unsupportedChange }
             try editNotes(storage, from: before.notes, to: slide.notes)
@@ -82,6 +101,7 @@ public struct KeynoteEditor {
     private mutating func reorder(_ nodes: [UInt64]) throws {
         guard let document = archive.objects.values.first(where: { $0.type == KeynoteType.document }),
               let show = document.message.reference(2) else { throw KeynoteSaveError.unsupportedChange }
+        let allNodes = Set(source.slides.values.map(\.node))
         try edit(show) { show in
             guard var tree = show.nested(3) else { throw KeynoteSaveError.unsupportedChange }
             var references: [UInt64: [UInt8]] = [:]
@@ -89,7 +109,7 @@ public struct KeynoteEditor {
                 guard let identifier = try? ProtoMessage(value).uint(1) else { throw KeynoteSaveError.unsupportedChange }
                 references[identifier] = value
             }
-            guard references.count == nodes.count, Set(references.keys) == Set(nodes) else {
+            guard Set(references.keys) == allNodes, Set(nodes).isSubset(of: allNodes) else {
                 throw KeynoteSaveError.unsupportedChange
             }
             tree.setRepeatedBytes(2, nodes.compactMap { references[$0] })
