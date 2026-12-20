@@ -217,6 +217,7 @@ final class SlideCanvasView: NSView {
         drawOpenGroup(in: context)
         drawSelection(of: displayed, in: context)
         drawCommentPins(on: displayed, in: context)
+        drawInk(context)
         if let marquee {
             context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor)
             context.fill(marquee)
@@ -569,6 +570,7 @@ final class SlideCanvasView: NSView {
     }
 
     override func resetCursorRects() {
+        if pen != nil { addCursorRect(bounds, cursor: .crosshair); return }
         guard state.selectedShapeIDs.count == 1, let shape = deck.selectedShape, shape.isEditable, shape.rotation == 0,
               shape.kind != .connector, state.croppingShapeID != shape.id, state.editingTextShapeID == nil else { return }
         let frame = shape.frame.points
@@ -605,11 +607,69 @@ final class SlideCanvasView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    private var pen: (color: NSColor, width: CGFloat)?
+    private var ink = CGMutablePath()
+
+    func choosePen() {
+        guard let window else { return }
+        let dialog = NSAlert()
+        dialog.messageText = String(localized: "ActionBar.Draw")
+        dialog.addButton(withTitle: String(localized: "ActionBar.Draw"))
+        dialog.addButton(withTitle: String(localized: "Common.Cancel"))
+        let color = NSColorWell()
+        color.color = pen?.color ?? .systemBlue
+        let width = NSSlider(value: Double(pen?.width ?? 4), minValue: 1, maxValue: 24, target: nil, action: nil)
+        let controls = NSStackView(views: [color, NSTextField(labelWithString: String(localized: "Draw.Width")), width])
+        width.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        color.widthAnchor.constraint(equalToConstant: 42).isActive = true
+        controls.frame.size = controls.fittingSize
+        dialog.accessoryView = controls
+        dialog.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            self.pen = response == .alertFirstButtonReturn ? (color.color, width.doubleValue) : nil
+            window.invalidateCursorRects(for: self)
+        }
+    }
+
+    private func drawInk(_ context: CGContext) {
+        guard let pen else { return }
+        context.saveGState()
+        context.setLineWidth(pen.width)
+        context.setLineJoin(.round)
+        context.setLineCap(.round)
+        context.setStrokeColor(pen.color.cgColor)
+        context.addPath(ink)
+        context.strokePath()
+        context.restoreGState()
+    }
+
+    private func drawStroke(_ event: NSEvent) {
+        guard let pen else { return }
+        defer { self.pen = nil; ink = CGMutablePath(); needsDisplay = true; window?.invalidateCursorRects(for: self) }
+        let start = slidePoint(event)
+        ink.move(to: start)
+        ink.addLine(to: start)
+        _ = track(from: event) { point, _ in self.ink.addLine(to: point) }
+        let frame = ink.boundingBoxOfPath.insetBy(dx: -pen.width, dy: -pen.width).intersection(CGRect(origin: .zero, size: slideSize))
+        guard !frame.isEmpty else { return }
+        let scale = min(2, 4096 / max(frame.width, frame.height))
+        guard let context = CGContext(data: nil, width: Int(ceil(frame.width * scale)), height: Int(ceil(frame.height * scale)),
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -frame.minX, y: -frame.maxY)
+        drawInk(context)
+        guard let image = context.makeImage(), let data = PreparedMedia.png(of: image) else { return }
+        let media = PreparedMedia(png: data, size: frame.size)
+        deck.edit { state.insertPicture(media, frame: frame, name: String(localized: "Drawing.ShapeName"), in: &$0) }
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let slide = deck.selectedSlide else { return }
         window?.makeFirstResponder(self)
         let point = slidePoint(event)
 
+        if pen != nil, slide.canEditShapes { drawStroke(event); return }
         if let comment = pinnedComments(on: slide).last(where: { pinRect(of: $0).contains(point) }) {
             trackCommentPin(comment, from: event)
             return

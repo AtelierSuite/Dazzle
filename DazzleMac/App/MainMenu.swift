@@ -95,6 +95,7 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Menu.Insert.Choose"), #selector(Commands.insertMedia(_:)), "v", [.command, .shift]))
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Menu.Insert.TextBox"), #selector(Commands.insertTextBox(_:))))
+        menu.addItem(item(String(localized: "ActionBar.Draw"), #selector(Commands.drawOnSlide(_:))))
         let shapes = NSMenu(title: String(localized: "Menu.Insert.Shape"))
         for choice in ShapeChoice.all {
             let entry = item(choice.label, #selector(Commands.insertShape(_:)))

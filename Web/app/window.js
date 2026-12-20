@@ -470,6 +470,7 @@ export class PresentationWindow {
       insertTextBox: { label: t("Menu.Insert.TextBox"), enabled: has, run: () => this.insert("insertTextBox") },
       insertTable: { label: t("Menu.Insert.Table"), enabled: has, run: () => this.insertTable() },
       insertPicture: { label: t("Menu.Insert.Choose"), shortcut: shortcut("I", { shift: true }), enabled: has, run: () => this.insertPicture() },
+      draw: { label: t("ActionBar.Draw"), enabled: has, run: () => this.drawOnSlide() },
       insertAudio: { label: t("Insert.Audio"), enabled: has, run: async () => {
         const file = await files.pickFile({ audio: true });
         if (file) await this.insert("insertAudio", { ext: file.name.split(".").pop().toLowerCase() }, file.bytes);
@@ -580,7 +581,7 @@ export class PresentationWindow {
           ...self.items("insertTable"),
           { label: t("Menu.Insert.Chart"), disabled: !has, submenu: self.chartItems() },
           { separator: true },
-          ...self.items("insertPicture", "insertMovie", "insertAudio"),
+          ...self.items("insertPicture", "insertMovie", "insertAudio", "draw"),
         ];
       } },
       { label: t("Menu.Slide"), get items() {
@@ -952,6 +953,67 @@ export class PresentationWindow {
       return;
     }
     await this.insert("insertPicture", { ext: picture.ext, w: picture.w, h: picture.h, ...(frame ? { frame } : {}), ...(at ? { at } : {}) }, picture.bytes);
+  }
+
+  async drawOnSlide() {
+    await this.canvas.endEditing();
+    const size = this.engine.info.size;
+    const sheet = this.sheet(`
+      <form class="ds-sheet" style="width:min(90vw,960px);max-width:95vw" role="dialog" aria-label="${escapeHTML(t("ActionBar.Draw"))}">
+        <div class="ds-sheet__body">
+          <canvas style="width:100%;max-height:65vh;background:white;touch-action:none;cursor:crosshair"></canvas>
+          <input type="color" value="#1469cc" aria-label="${escapeHTML(t("Mac.Inspector.Colour"))}">
+          <label>${escapeHTML(t("Draw.Width"))}<input type="range" min="1" max="24" value="4"></label>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button type="button" class="ds-button" data-cancel>${escapeHTML(t("Web.Common.Cancel"))}</button>
+          <button type="submit" disabled class="ds-button ds-button--primary">${escapeHTML(t("Common.Done"))}</button>
+        </div>
+      </form>`);
+    const canvas = sheet.querySelector("canvas");
+    const scale = Math.min(2, 4096 / Math.max(size.w, size.h));
+    canvas.width = Math.ceil(size.w * scale);
+    canvas.height = Math.ceil(size.h * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.lineCap = ctx.lineJoin = "round";
+    let left = size.w, top = size.h, right = 0, bottom = 0;
+    function draw(event) {
+      if (!canvas.hasPointerCapture(event.pointerId)) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / rect.width * size.w;
+      const y = (event.clientY - rect.top) / rect.height * size.h;
+      const pad = ctx.lineWidth;
+      left = Math.max(0, Math.min(left, x - pad));
+      top = Math.max(0, Math.min(top, y - pad));
+      right = Math.min(size.w, Math.max(right, x + pad));
+      bottom = Math.min(size.h, Math.max(bottom, y + pad));
+      if (event.type === "pointerdown") ctx.moveTo(x, y);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      sheet.querySelector("[type=submit]").disabled = false;
+    }
+    canvas.onpointerdown = (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      ctx.strokeStyle = sheet.querySelector("[type=color]").value;
+      ctx.lineWidth = Number(sheet.querySelector("[type=range]").value);
+      ctx.beginPath();
+      draw(event);
+    };
+    canvas.onpointermove = draw;
+    sheet.querySelector("form").onsubmit = async (event) => {
+      event.preventDefault();
+      const crop = document.createElement("canvas");
+      crop.width = Math.ceil((right - left) * scale);
+      crop.height = Math.ceil((bottom - top) * scale);
+      crop.getContext("2d").drawImage(canvas, -left * scale, -top * scale);
+      const blob = await new Promise((resolve) => crop.toBlob(resolve));
+      dismissSheet(sheet);
+      if (blob) await this.insertPictureBytes(new Uint8Array(await blob.arrayBuffer()), "Drawing.png",
+        { x: left, y: top, w: right - left, h: bottom - top });
+    };
   }
 
   async insertMovie() {

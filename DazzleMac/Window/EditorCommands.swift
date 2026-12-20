@@ -202,6 +202,8 @@ extension DocumentWindowController: NSMenuItemValidation {
         edit { state.insertChart(kind, in: &$0) }
     }
 
+    @objc func drawOnSlide(_ sender: Any?) { canvas.canvas.choosePen() }
+
     @objc func insertMedia(_ sender: Any?) {
         MediaImporter.choose(into: deck, for: window)
     }
@@ -433,7 +435,7 @@ extension DocumentWindowController: NSMenuItemValidation {
         case #selector(nextSlide(_:)):
             return deck.selectedIndex < presentation.slides.count - 1
         case #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),
-             #selector(insertChart(_:)), #selector(insertMedia(_:)):
+             #selector(insertChart(_:)), #selector(drawOnSlide(_:)), #selector(insertMedia(_:)):
             return deck.canEditShapes
         case #selector(formatBold(_:)):
             menuItem.state = text.isBold == true ? .on : .off
