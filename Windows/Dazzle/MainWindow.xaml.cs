@@ -631,7 +631,7 @@ public sealed partial class MainWindow : Window
             case "format": await Format(parts); break;
             case "equation":
                 var look = await engine.Call("look", quiet: true);
-                var equation = await Ask(Loc.T("Insert.Equation"), look.Result.Str("equation") ?? "", Loc.T("Common.OK"));
+                var equation = await EditEquation(look.Result.Str("equation") ?? "");
                 if (!string.IsNullOrWhiteSpace(equation)) await engine.Call("equation", new JsonObject { ["text"] = equation });
                 break;
             case "insertAudio": await InsertPicture(true); break;
