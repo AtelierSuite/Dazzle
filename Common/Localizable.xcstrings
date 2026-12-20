@@ -424,6 +424,76 @@
         }
       }
     },
+    "Keynote.Copy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open PowerPoint Copy"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PowerPointのコピーを開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PowerPoint 복사본 열기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 PowerPoint 副本"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開 PowerPoint 副本"
+          }
+        }
+      }
+    },
+    "Keynote.Copy.Message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keynote can’t save this edit. Continue in a PowerPoint copy with your change? The original will stay unchanged."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この編集はKeynote形式では保存できません。変更を含むPowerPointのコピーで続けますか？オリジナルは変更されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keynote에서 이 편집을 저장할 수 없습니다. 변경 사항을 포함한 PowerPoint 복사본에서 계속하시겠습니까? 원본은 변경되지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keynote 无法保存此编辑。要在包含更改的 PowerPoint 副本中继续吗？原件将保持不变。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keynote 無法儲存此編輯。要在包含更改的 PowerPoint 副本中繼續嗎？原件將保持不變。"
+          }
+        }
+      }
+    },
     "Accessibility.Kind.Group" : {
       "extractionState" : "manual",
       "localizations" : {

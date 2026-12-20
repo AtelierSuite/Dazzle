@@ -11,6 +11,7 @@ import Observation
 @MainActor
 @Observable
 final class Deck {
+    var conversion: Presentation?
     var presentation: Presentation
     let state = EditorState()
     let history = DeckHistory()
@@ -32,7 +33,9 @@ final class Deck {
         // A Keynote document is saved into itself, so an edit Keynote can't
         // keep is refused at once rather than left to fail every save after it.
         if new.keynoteSource != nil, !KeynoteEditor.canSave(new) {
-            state.errorMessage = String(localized: "Error.KeynoteChangeUndone")
+            new.keynoteSource = nil
+            conversion = new
+            state.errorMessage = String(localized: "Keynote.Copy.Message")
             state.reconcile(with: old)
             return
         }

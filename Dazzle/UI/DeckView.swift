@@ -1,5 +1,6 @@
 import DazzleEngine
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The document's root view: the slides down the side or along the bottom,
 /// the slide being edited, the floating action bar, and the toolbar.
@@ -11,6 +12,9 @@ struct DeckView: View {
     @State private var bottomToolbarInset: CGFloat = 0
     @State private var history = DeckHistory()
     /// The presentation an edit Keynote can't keep was just taken back to.
+    @State private var exportingCopy = false
+    @State private var copyDocument: DazzleDocument?
+    @State private var conversion: Presentation?
     @State private var undoneTo: Presentation?
     /// Tells this window's slideshow apart from another window's.
     @State private var recordedTimings: [Slide.ID: Double] = [:]
@@ -135,6 +139,18 @@ struct DeckView: View {
                 .presentationDragIndicator(.visible)
                 .presentationContentInteraction(.scrolls)
         }
+        .alert("Keynote.Copy", isPresented: Binding(get: { conversion != nil }, set: { if !$0 { conversion = nil } }), presenting: conversion) { copy in
+            Button("Keynote.Copy") {
+                copyDocument = DazzleDocument(presentation: copy)
+                exportingCopy = true
+            }
+            Button("Common.Cancel", role: .cancel) {}
+        } message: { _ in Text("Keynote.Copy.Message") }
+        .fileExporter(isPresented: $exportingCopy, document: copyDocument, contentType: .openXMLPresentation,
+                      defaultFilename: fileURL?.deletingPathExtension().lastPathComponent ?? "Presentation") { result in
+            if case .failure(let error) = result { state.errorMessage = error.localizedDescription }
+            copyDocument = nil
+        }
         .alert("Play.KeepTimings", isPresented: Binding(get: { !recordedTimings.isEmpty }, set: { if !$0 { recordedTimings.removeAll() } })) {
             Button("Play.Keep") { state.applyTimings(recordedTimings, in: &document.presentation) }
             Button("Common.Cancel", role: .cancel) {}
@@ -197,7 +213,10 @@ struct DeckView: View {
                 // every save after it.
                 undoneTo = old
                 document.presentation = old
-                state.errorMessage = String(localized: "Error.KeynoteChangeUndone")
+                var copy = new
+                copy.keynoteSource = nil
+                conversion = copy
+                state.reconcile(with: old)
                 return
             } else {
                 history.record(from: old, to: new)

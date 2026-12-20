@@ -143,8 +143,25 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Alert.Error.Title")
         alert.informativeText = message
-        alert.addButton(withTitle: String(localized: "Common.OK"))
-        alert.beginSheetModal(for: window) { [weak self] _ in
+        let copy = deck.conversion
+        if copy != nil {
+            alert.addButton(withTitle: String(localized: "Keynote.Copy"))
+            alert.addButton(withTitle: String(localized: "Common.Cancel"))
+        } else {
+            alert.addButton(withTitle: String(localized: "Common.OK"))
+        }
+        alert.beginSheetModal(for: window) { [weak self] result in
+            self?.deck.conversion = nil
+            if let copy, result == .alertFirstButtonReturn {
+                let document = PresentationDocument()
+                document.needsDesign = false
+                document.deck.presentation = copy
+                document.deck.state.reconcile(with: copy)
+                NSDocumentController.shared.addDocument(document)
+                document.makeWindowControllers()
+                document.showWindows()
+                document.updateChangeCount(.changeDone)
+            }
             self?.isShowingError = false
             self?.deck.state.errorMessage = nil
         }
