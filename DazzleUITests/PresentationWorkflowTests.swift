@@ -14,12 +14,21 @@ final class PresentationWorkflowTests: XCTestCase {
         app.launch()
         let create = app.buttons["New Presentation"].firstMatch
         XCTAssertTrue(create.waitForExistence(timeout: 15))
-        if !create.isHittable { app.collectionViews.firstMatch.swipeDown() }
-        Thread.sleep(forTimeInterval: 1)
-        let visible = app.buttons.matching(identifier: "New Presentation").allElementsBoundByIndex.first { $0.isHittable }
-        try XCTUnwrap(visible).tap()
         let paper = app.buttons["Paper"].firstMatch
-        XCTAssertTrue(paper.waitForExistence(timeout: 15))
+        for _ in 0..<3 {
+            let buttons = app.buttons.matching(identifier: "New Presentation").allElementsBoundByIndex
+            if let visible = buttons.first(where: { $0.isHittable }) {
+                visible.tap()
+                if paper.waitForExistence(timeout: 7) || element("slideCanvas").exists { break }
+            } else if app.collectionViews.firstMatch.exists {
+                app.collectionViews.firstMatch.swipeDown()
+                Thread.sleep(forTimeInterval: 1)
+            }
+        }
+        guard paper.waitForExistence(timeout: 10) else {
+            print(app.debugDescription.split(separator: "\n").filter { $0.contains("Button,") }.prefix(15))
+            return XCTFail("Missing new presentation chooser")
+        }
         paper.tap()
         XCTAssertTrue(element("slideCanvas").waitForExistence(timeout: 15))
         let first = element("slideThumbnail.1")
