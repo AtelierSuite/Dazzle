@@ -9,6 +9,7 @@ struct DeckView: View {
     var fileURL: URL?
 
     @State private var state = EditorState()
+    @State private var commands: DeckCommandContext?
     @State private var bottomToolbarInset: CGFloat = 0
     @State private var history = DeckHistory()
     /// The presentation an edit Keynote can't keep was just taken back to.
@@ -195,14 +196,18 @@ struct DeckView: View {
                 }.navigationTitle("Panel.Theme.Title")
             }
         }
-        .focusedSceneValue(\.deckCommands, DeckCommandContext(state: state, presentation: presentation, play: play, rehearse: rehearse, step: step))
+        .focusedSceneValue(\.deckCommands, commands)
         .onAppear {
+            commands = DeckCommandContext(state: state, presentation: presentation, play: play, rehearse: rehearse, step: step)
             state.reconcile(with: document.presentation)
             fontSubstitutions = document.presentation.fontSubstitutions
             attachHistory()
             offerToRemote()
         }
-        .onDisappear { session.withdraw(editorID) }
+        .onDisappear {
+            commands = nil
+            session.withdraw(editorID)
+        }
         .onChange(of: undoManager) { _, _ in attachHistory() }
         .onChange(of: document.presentation) { old, new in
             if let undoneTo, undoneTo == new {
