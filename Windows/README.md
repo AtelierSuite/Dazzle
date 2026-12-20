@@ -48,3 +48,7 @@ Dazzle.exe deck.pptx --shots=C:\out                          # every slide, as P
 Dazzle.exe deck.pptx --shots=C:\out --look=1                 # with an animated look on every shape (see MainWindow.Debug.cs)
 Dazzle.exe deck.pptx --shots=C:\out --play=0 --step=1500     # the slideshow, through its first two steps
 ```
+
+## Acknowledgments
+
+Dazzle uses [CryptoSwift](https://github.com/krzyzanowskim/CryptoSwift) for password-protected imports. See the [license](../Web/CryptoSwift-LICENSE.txt).

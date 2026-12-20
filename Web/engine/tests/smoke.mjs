@@ -2265,6 +2265,14 @@ test("chooses a slide's transition, changes it and saves it", () => {
   assert.equal(call("inspect").result.slide.transition, null);
 });
 
+const protectedDeck = new Uint8Array(await readFile(new URL("../DazzleTests/Fixtures/Protected.pptx", web)));
+test("opens the protected engine fixture as a separate presentation", () => {
+  assert.equal(call("protection", {}, protectedDeck).result.password, true);
+  const opened = call("open", { name: "Copy.pptx", password: "Sample2026" }, protectedDeck);
+  assert.equal(opened.state.slides.length, 1);
+  assert.match(JSON.stringify(call("scene").result), /Sample/);
+});
+
 for (const path of process.argv.slice(2)) {
   try {
     const bytes = new Uint8Array(await readFile(path));

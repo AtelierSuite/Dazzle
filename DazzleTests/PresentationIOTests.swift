@@ -6,6 +6,24 @@ import Foundation
 import SwiftUI
 import Testing
 
+private final class ProtectedFixtureBundle {}
+
+@Suite("Protected presentations")
+struct ProtectedImportTests {
+    @Test func openCopy() throws {
+        let url = try #require(Bundle(for: ProtectedFixtureBundle.self).url(forResource: "Protected", withExtension: "pptx"))
+        let bytes = try Data(contentsOf: url)
+        #expect(ProtectedPresentation.requiresPassword(bytes))
+        let package = try ProtectedPresentation.open(bytes, password: "Sample2026")
+        let presentation = try PPTXReader.presentation(from: package)
+        #expect(presentation.slides.first?.shapes.contains { $0.text?.plainText == "Sample" } == true)
+        #expect(throws: ProtectedPresentation.Failure.self) {
+            try ProtectedPresentation.open(bytes, password: "invalid")
+        }
+        #expect(throws: ZipError.self) { try CompoundDocument(Data(bytes.prefix(512))) }
+    }
+}
+
 @Suite("ZIP container")
 struct ZipArchiveTests {
     @Test("Entries survive a write/read round trip")

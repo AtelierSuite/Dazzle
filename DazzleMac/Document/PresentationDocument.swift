@@ -47,6 +47,29 @@ final class PresentationDocument: NSDocument {
             presentation = try KeynoteImporter.presentation(from: fileWrapper)
         } else {
             guard let data = fileWrapper.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            if ProtectedPresentation.requiresPassword(data) {
+                try MainActor.assumeIsolated {
+                    let alert = NSAlert()
+                    alert.messageText = String(localized: "Open.PasswordCopy")
+                    let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+                    field.placeholderString = String(localized: "Open.PasswordField")
+                    alert.accessoryView = field
+                    alert.window.initialFirstResponder = field
+                    alert.addButton(withTitle: String(localized: "Common.OK"))
+                    alert.addButton(withTitle: String(localized: "Common.Cancel"))
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        let bytes = try ProtectedPresentation.open(data, password: field.stringValue)
+                        let copy = PresentationDocument()
+                        copy.needsDesign = false
+                        copy.opened = try PPTXReader.presentation(from: bytes)
+                        NSDocumentController.shared.addDocument(copy)
+                        copy.makeWindowControllers()
+                        copy.showWindows()
+                        copy.updateChangeCount(.changeDone)
+                    }
+                }
+                throw CocoaError(.userCancelled)
+            }
             presentation = try PPTXReader.presentation(from: data)
         }
         MainActor.assumeIsolated {

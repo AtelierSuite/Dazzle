@@ -721,11 +721,31 @@ public sealed partial class MainWindow : Window
             await Report(new EngineResult { Error = error.Message });
             return;
         }
+        var args = new JsonObject { ["name"] = Path.GetFileName(path) };
+        bool copy = false;
+        if (bytes.Length >= 8 && bytes[0] == 0xd0 && bytes[1] == 0xcf)
+        {
+            var protection = await engine.Call("protection", null, bytes, quiet: true);
+            if (protection.Ok && protection.Result.Flag("password"))
+            {
+                var box = new PasswordBox { PlaceholderText = Loc.T("Open.PasswordField") };
+                var prompt = new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot, Title = Loc.T("Open.PasswordCopy"), Content = box,
+                    PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+                args["password"] = box.Password;
+                args["name"] = Path.GetFileNameWithoutExtension(path) + " (2).pptx";
+                copy = true;
+            }
+        }
         media.Clear();
-        var result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path) }, bytes);
+        var result = await engine.Call("open", args, bytes);
         if (result.Ok)
         {
-            documentPath = path;
+            documentPath = copy ? null : path;
             NoteRecent(path);
             await LoadFonts();
         }

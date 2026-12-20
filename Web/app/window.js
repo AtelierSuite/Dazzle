@@ -835,6 +835,34 @@ export class PresentationWindow {
     await this.engine.call("select", { slide: id, shapes: [] });
   }
 
+  requestPassword() {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      const form = document.createElement("form");
+      form.method = "dialog";
+      const field = document.createElement("input");
+      field.type = "password";
+      field.placeholder = t("Open.PasswordField");
+      field.autocomplete = "off";
+      const title = document.createElement("p");
+      title.textContent = t("Open.PasswordCopy");
+      const ok = document.createElement("button");
+      ok.textContent = t("Common.OK");
+      ok.value = "ok";
+      const cancel = document.createElement("button");
+      cancel.textContent = t("Common.Cancel");
+      form.append(title, field, ok, cancel);
+      dialog.append(form);
+      dialog.onclose = () => {
+        resolve(dialog.returnValue === "ok" ? field.value : null);
+        field.value = "";
+        dialog.remove();
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+
   async editEquation() {
     const dialog = document.createElement("dialog");
     const field = document.createElement("input");
@@ -2493,8 +2521,15 @@ export class PresentationWindow {
     await this.flushEdits();
     await this.flushAutosave();
     try {
+      let password;
+      if (file.bytes[0] === 0xd0 && file.bytes[1] === 0xcf && (await this.engine.call("protection", {}, file.bytes.slice())).password) {
+        password = await this.requestPassword();
+        if (password == null) return;
+        file = { name: file.name.replace(/\.[^.]+$/, "") + " (2).pptx", bytes: file.bytes };
+        draftOf = null;
+      }
       this.document = null;
-      await this.engine.call("open", { name: file.name }, file.bytes);
+      await this.engine.call("open", { name: file.name, password }, file.bytes);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
       if (!this.document) this.showStart();

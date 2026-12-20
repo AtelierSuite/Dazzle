@@ -9,7 +9,11 @@ struct DazzleApp: App {
     var body: some Scene {
         DazzleLaunchScene()
         DocumentGroup(newDocument: DazzleDocument()) { configuration in
-            DeckView(document: configuration.$document, fileURL: configuration.fileURL)
+            if let data = configuration.document.protectedData {
+                ProtectedCopyView(data: data, name: configuration.fileURL?.deletingPathExtension().lastPathComponent ?? "Presentation")
+            } else {
+                DeckView(document: configuration.$document, fileURL: configuration.fileURL)
+            }
         }
         .commands { DeckCommands() }
     }

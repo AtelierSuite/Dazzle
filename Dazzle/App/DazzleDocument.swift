@@ -14,6 +14,7 @@ struct DazzleDocument: FileDocument {
     ]
 
     var presentation: Presentation
+    var protectedData: Data?
     var needsDesign = false
 
     init() {
@@ -33,10 +34,16 @@ struct DazzleDocument: FileDocument {
         guard let data = configuration.file.regularFileContents else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        presentation = try PPTXReader.presentation(from: data)
+        if ProtectedPresentation.requiresPassword(data) {
+            protectedData = data
+            presentation = .blank
+        } else {
+            presentation = try PPTXReader.presentation(from: data)
+        }
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        if let protectedData { return FileWrapper(regularFileWithContents: protectedData) }
         // A Keynote file is written back as Keynote, never as PowerPoint.
         if Self.isKeynote(configuration.contentType) {
             return try KeynoteWriter.fileWrapper(for: presentation)

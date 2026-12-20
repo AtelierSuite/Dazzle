@@ -74,3 +74,7 @@ With more than one display (`screen.isExtended`), Play opens the slideshow as Ke
 - **One display, or no popups.** The slideshow plays full screen in this window, and Play › Play in This Window always does. If the browser blocks the popup, the show plays here and says how to allow it.
 
 In Safari and Firefox, which have neither the Window Management API nor fullscreen popups, the audience window opens as an ordinary popup to drag to the projector, and a click on it fills that screen.
+
+## Acknowledgments
+
+Dazzle uses [CryptoSwift](https://github.com/krzyzanowskim/CryptoSwift) for password-protected imports. See the [license](../Web/CryptoSwift-LICENSE.txt).

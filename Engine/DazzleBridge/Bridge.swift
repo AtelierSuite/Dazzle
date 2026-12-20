@@ -68,9 +68,12 @@ final class Bridge {
             let design = (r["design"] as? String).flatMap(PresentationTemplate.Design.init(rawValue:)) ?? .classic
             session = WebSession(presentation: try design.make(standard: r["standard"] as? Bool == true), fileName: r["name"] as? String ?? "Untitled.pptx", format: .pptx)
             return info()
+        case "protection":
+            return ["password": payload.map(ProtectedPresentation.requiresPassword) ?? false]
         case "open":
             guard let payload else { throw Failure(message: "No file was given.") }
-            session = try WebSession(data: payload, fileName: r["name"] as? String ?? "Untitled.pptx")
+            let data = try (r["password"] as? String).map { try ProtectedPresentation.open(payload, password: $0) } ?? payload
+            session = try WebSession(data: data, fileName: r["name"] as? String ?? "Untitled.pptx")
             return info()
         case "save":
             let format = (r["format"] as? String).flatMap(WebSession.Format.init(rawValue:)) ?? session.saveFormats[0]
