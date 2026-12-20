@@ -94,6 +94,19 @@ struct TextPanel: View {
                 }
                 .pickerStyle(.segmented)
 
+                if !state.isEditingCell {
+                    Picker("Format.Alignment", selection: Binding(
+                        get: { state.effectiveAnchor(in: presentation) },
+                        set: { state.setAnchor($0, in: &presentation) }
+                    )) {
+                        Label("Align.Top", systemImage: "align.vertical.top").tag(BodyProperties.Anchor.top)
+                        Label("Align.Middle", systemImage: "align.vertical.center").tag(BodyProperties.Anchor.center)
+                        Label("Align.Bottom", systemImage: "align.vertical.bottom").tag(BodyProperties.Anchor.bottom)
+                    }
+                    .labelStyle(.iconOnly)
+                    .pickerStyle(.segmented)
+                }
+
                 Picker("Format.List", selection: Binding(
                     get: { state.listStyle(in: presentation) },
                     set: { state.setListStyle($0, in: &presentation) }

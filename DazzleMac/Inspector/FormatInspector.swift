@@ -244,6 +244,19 @@ extension InspectorViewController {
             edit { state.setAlignment(alignments[index], in: &$0) }
         }))
 
+        if !state.isEditingCell {
+            let anchors: [BodyProperties.Anchor] = [.top, .center, .bottom]
+            form.row(nil, form.choice([
+                ("align.vertical.top", String(localized: "Align.Top")), ("align.vertical.center", String(localized: "Align.Middle")),
+                ("align.vertical.bottom", String(localized: "Align.Bottom")),
+            ], get: { [unowned self] in
+                anchors.firstIndex(of: state.effectiveAnchor(in: deck.presentation))
+            }, set: { [unowned self] index in
+                guard anchors.indices.contains(index) else { return }
+                edit { state.setAnchor(anchors[index], in: &$0) }
+            }))
+        }
+
         let lists: [EditorState.ListStyleChoice] = [.none, .bullets, .numbers]
         let list = form.popup(
             [String(localized: "Format.List.None"), String(localized: "Format.List.Bullets"), String(localized: "Format.List.Numbers")],

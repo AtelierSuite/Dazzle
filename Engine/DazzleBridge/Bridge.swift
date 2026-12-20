@@ -1104,12 +1104,7 @@ final class Bridge {
                 if let multiple = value as? Double { state.setLineSpacing(multiple, in: &presentation) }
             case "anchor":
                 guard let anchor = (value as? String).flatMap(BodyProperties.Anchor.init(rawValue:)) else { continue }
-                state.updateSelectedShapes(edits: [.text], in: &presentation) { shape in
-                    guard shape.text != nil || shape.canHoldText else { return }
-                    var body = shape.text ?? TextBody(paragraphs: [Paragraph(runs: [])])
-                    body.properties.anchor = anchor
-                    shape.text = body
-                }
+                state.setAnchor(anchor, in: &presentation)
             default:
                 continue
             }

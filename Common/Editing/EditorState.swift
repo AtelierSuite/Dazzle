@@ -1542,6 +1542,21 @@ final class EditorState {
         return paragraph.merged(over: style.paragraphBase(for: shape, sources: style.sources(for: shape), level: paragraph.level ?? 0))
     }
 
+    func effectiveAnchor(in presentation: Presentation) -> BodyProperties.Anchor {
+        guard let slide = selectedSlide(in: presentation), let shape = selectedShape(in: presentation) else { return .top }
+        let style = SlideStyleContext(presentation: presentation, slide: slide)
+        return style.bodyProperties(for: shape, sources: style.sources(for: shape)).anchor ?? .top
+    }
+
+    func setAnchor(_ anchor: BodyProperties.Anchor, in presentation: inout Presentation) {
+        updateSelectedShapes(edits: [.text], in: &presentation) { shape in
+            guard shape.text != nil || shape.canHoldText else { return }
+            var body = shape.text ?? TextBody(paragraphs: [Paragraph(runs: [])])
+            body.properties.anchor = anchor
+            shape.text = body
+        }
+    }
+
     func effectiveAlignment(in presentation: Presentation) -> ParagraphAlignment {
         effectiveParagraphProperties(in: presentation).effectiveAlignment
     }
