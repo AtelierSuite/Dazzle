@@ -71,17 +71,17 @@ extension DocumentWindowController: NSMenuItemValidation {
 
     @objc func duplicateSlide(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        edit { state.duplicateSlide(id, in: &$0) }
+        edit { state.duplicateSlides(at: id, in: &$0) }
     }
 
     @objc func deleteSlide(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        edit { state.deleteSlide(id, in: &$0) }
+        edit { state.deleteSlides(at: id, in: &$0) }
     }
 
     @objc func toggleSlideHidden(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        edit { state.toggleHidden(id, in: &$0) }
+        edit { state.toggleSlidesHidden(at: id, in: &$0) }
     }
 
     @objc func moveSlideEarlier(_ sender: Any?) {

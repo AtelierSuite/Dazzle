@@ -40,7 +40,57 @@ enum EditorPanel: String, Identifiable, Hashable {
 @MainActor
 @Observable
 final class EditorState {
-    var selectedSlideID: Slide.ID?
+    var selectedSlideID: Slide.ID? {
+        didSet { if oldValue != selectedSlideID { additionalSlides.removeAll() } }
+    }
+    private(set) var additionalSlides: Set<Slide.ID> = []
+
+    func selectSlides(_ ids: Set<Slide.ID>, primary: Slide.ID) {
+        selectSlide(primary)
+        selectedShapeID = nil
+        additionalSlides = ids.subtracting([primary])
+    }
+
+    func slideIDs(for id: Slide.ID, in presentation: Presentation) -> [Slide.ID] {
+        guard !presentation.isInMasterView, !additionalSlides.isEmpty,
+              id == selectedSlideID || additionalSlides.contains(id) else { return [id] }
+        return presentation.slides.compactMap { $0.id == selectedSlideID || additionalSlides.contains($0.id) ? $0.id : nil }
+    }
+
+    func duplicateSlides(at id: Slide.ID, in presentation: inout Presentation) {
+        for item in slideIDs(for: id, in: presentation).reversed() { duplicateSlide(item, in: &presentation) }
+    }
+
+    func deleteSlides(at id: Slide.ID, in presentation: inout Presentation) {
+        let ids = slideIDs(for: id, in: presentation)
+        guard ids.count < presentation.slides.count else { return }
+        for item in ids { deleteSlide(item, in: &presentation) }
+        additionalSlides.removeAll()
+    }
+
+    func toggleSlidesHidden(at id: Slide.ID, in presentation: inout Presentation) {
+        guard let index = presentation.index(of: id) else { return }
+        let hidden = presentation.slides[index].isHidden
+        for item in slideIDs(for: id, in: presentation) {
+            if let i = presentation.index(of: item), presentation.slides[i].isHidden == hidden { toggleHidden(item, in: &presentation) }
+        }
+    }
+
+    func moveSelection(at id: Slide.ID, before gap: Int, in presentation: inout Presentation) {
+        let ids = slideIDs(for: id, in: presentation)
+        let moving = Set(ids)
+        let preceding = presentation.slides.prefix(gap).filter { !moving.contains($0.id) }.count
+        let rest = presentation.slides.filter { !moving.contains($0.id) }
+        guard !presentation.isInMasterView, !rest.isEmpty else { return }
+        let slides = presentation.slides.filter { moving.contains($0.id) }
+        presentation.slides = rest
+        presentation.slides.insert(contentsOf: slides, at: preceding)
+        let neighbour = rest[min(preceding, rest.count - 1)].id
+        for item in ids { presentation.placeSlide(item, inSectionOf: neighbour) }
+        presentation.isStructureModified = true
+        presentation.settleSections()
+    }
+
     /// The shapes selected on the current slide, in the order they were
     /// picked. The last is the one panels act on when only one can be.
     var selectedShapeIDs: [SlideShape.ID] = []
@@ -229,6 +279,7 @@ final class EditorState {
     }
 
     func selectSlide(_ id: Slide.ID?) {
+        additionalSlides.removeAll()
         guard id != selectedSlideID else { return }
         selectedSlideID = id
         selectedShapeID = nil
@@ -239,6 +290,7 @@ final class EditorState {
     /// Keeps the selection pointing at something that exists, after an
     /// undo or a slide's removal.
     func reconcile(with presentation: Presentation) {
+        if !additionalSlides.isEmpty { additionalSlides.formIntersection(presentation.slides.map(\.id)) }
         if presentation.index(of: selectedSlideID) == nil {
             selectedSlideID = presentation.slides.first?.id
         }

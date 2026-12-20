@@ -16,6 +16,19 @@ struct SlideSectionTests {
         return (presentation, state)
     }
 
+    @Test("Discontiguous selections move in slide order and remain selected for batch edits")
+    func batchEditing() {
+        var (presentation, state) = deck(5)
+        let ids = presentation.slides.map(\.id)
+        state.selectSlides([ids[1], ids[3]], primary: ids[3])
+        state.moveSelection(at: ids[1], before: 5, in: &presentation)
+        #expect(presentation.slides.map(\.id) == [ids[0], ids[2], ids[4], ids[1], ids[3]])
+        state.toggleSlidesHidden(at: ids[1], in: &presentation)
+        #expect(presentation.slides.filter(\.isHidden).map(\.id) == [ids[1], ids[3]])
+        state.deleteSlides(at: ids[3], in: &presentation)
+        #expect(presentation.slides.map(\.id) == [ids[0], ids[2], ids[4]])
+    }
+
     private func reread(_ presentation: Presentation) throws -> Presentation {
         try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
     }

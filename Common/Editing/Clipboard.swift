@@ -132,7 +132,7 @@ extension EditorState {
     func copySelection(in presentation: Presentation) {
         guard let slide = selectedSlide(in: presentation) else { return }
         let shapes = selectedShapes(in: presentation)
-        guard !shapes.isEmpty else { return copySlides([slide.id], in: presentation) }
+        guard !shapes.isEmpty else { return copySlides(slideIDs(for: slide.id, in: presentation), in: presentation) }
         let text = shapes.compactMap { $0.text?.plainText.nilIfEmpty }.joined(separator: "\n")
         DeckClipboard.shared.copy(
             .shapes(shapes, slide: slide, presentation: presentation),
@@ -163,9 +163,8 @@ extension EditorState {
 
     func cutSlide(_ id: Slide.ID, in presentation: inout Presentation) {
         guard !presentation.isInMasterView else { return }
-        guard presentation.slides.count > 1 else { return copySlides([id], in: presentation) }
-        copySlides([id], in: presentation)
-        deleteSlide(id, in: &presentation)
+        copySlides(slideIDs(for: id, in: presentation), in: presentation)
+        deleteSlides(at: id, in: &presentation)
     }
 
     // MARK: - Pasting

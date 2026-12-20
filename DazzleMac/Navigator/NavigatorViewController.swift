@@ -53,6 +53,7 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
         tableView.dataSource = self
         tableView.delegate = self
         tableView.registerForDraggedTypes([Self.rowType, Self.sectionType])
+        tableView.allowsMultipleSelection = true
         tableView.setDraggingSourceOperationMask(.move, forLocal: true)
         tableView.draggingDestinationFeedbackStyle = .gap
         let menu = NSMenu()
@@ -86,6 +87,7 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
 
     private func refresh() {
         let presentation = deck.presentation
+        tableView.allowsMultipleSelection = !presentation.isInMasterView
         // A slide picked from elsewhere shows, even in a folded section.
         if let id = deck.state.selectedSlideID, id != lastSelectedID, let section = presentation.section(of: id) {
             collapsedSectionIDs.remove(section.id)
@@ -111,10 +113,14 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
                     .show(presentation.slides[index], number: number(ofSlide: index, in: presentation), in: presentation)
             }
         }
-        if let index = presentation.index(of: deck.state.selectedSlideID), let row = rows.firstIndex(of: .slide(index)),
-           tableView.selectedRow != row {
+        let selected = IndexSet(rows.indices.filter { row in
+            guard let index = slideIndex(atRow: row) else { return false }
+            let id = presentation.slides[index].id
+            return id == deck.state.selectedSlideID || deck.state.additionalSlides.contains(id)
+        })
+        if let row = selected.first, tableView.selectedRowIndexes != selected {
             isMatchingSelection = true
-            tableView.selectRowIndexes([row], byExtendingSelection: false)
+            tableView.selectRowIndexes(selected, byExtendingSelection: false)
             tableView.scrollRowToVisible(row)
             isMatchingSelection = false
         }
@@ -204,21 +210,18 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
             let index = presentation.sectionIndex(of: section.id) ?? 0
             let target = dropOperation == .on ? section : presentation.sections[safe: index - 1]
             if let target {
-                deck.edit { state.moveSlides([id], toSection: target.id, in: &$0) }
+                deck.edit { state.moveSlides(state.slideIDs(for: id, in: $0), toSection: target.id, in: &$0) }
             } else {
                 deck.edit { presentation in
-                    state.moveSlide(id, to: 0, in: &presentation)
-                    presentation.placeSlide(id, inSectionOf: presentation.slides[min(1, presentation.slides.count - 1)].id)
+                    state.moveSelection(at: id, before: 0, in: &presentation)
                 }
             }
         } else {
             // Before the slide at the row, or after the last.
             let next = rows[row...].lazy.compactMap { row -> Int? in if case .slide(let index) = row { index } else { nil } }.first
             let destinationIndex = next ?? presentation.slides.count
-            let destination = destinationIndex > from ? destinationIndex - 1 : destinationIndex
-            deck.edit { state.moveSlide(id, to: destination, in: &$0) }
+            deck.edit { state.moveSelection(at: id, before: destinationIndex, in: &$0) }
         }
-        state.selectSlide(id)
         return true
     }
 
@@ -261,7 +264,8 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isMatchingSelection, let index = slideIndex(atRow: tableView.selectedRow) else { return }
-        deck.state.selectSlide(deck.presentation.slides[index].id)
+        let ids = tableView.selectedRowIndexes.compactMap { slideIndex(atRow: $0).map { deck.presentation.slides[$0].id } }
+        deck.state.selectSlides(Set(ids), primary: deck.presentation.slides[index].id)
     }
 
     // MARK: - Context menu
@@ -291,7 +295,7 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
         guard let slideIndex = slideIndex(atRow: row) else { return }
         // The menu acts on the slide it was opened on.
         let slide = deck.presentation.slides[slideIndex]
-        deck.state.selectSlide(slide.id)
+        if !deck.state.additionalSlides.contains(slide.id), deck.state.selectedSlideID != slide.id { deck.state.selectSlide(slide.id) }
         // A master offers a new layout; a layout, what can be done to it.
         if deck.presentation.isInMasterView {
             add("MasterView.NewLayout", #selector(DocumentWindowController.newSlide(_:)))
@@ -396,7 +400,7 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
     @objc func moveSlideToSection(_ sender: NSMenuItem) {
         guard let pair = sender.representedObject as? [String], pair.count == 2, let slide = UUID(uuidString: pair[0]) else { return }
         let state = deck.state
-        deck.edit { state.moveSlides([slide], toSection: pair[1], in: &$0) }
+        deck.edit { state.moveSlides(state.slideIDs(for: slide, in: $0), toSection: pair[1], in: &$0) }
     }
 
     // MARK: - Editing slides
@@ -405,7 +409,7 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
 
     @objc func copy(_ sender: Any?) {
         guard let selectedID else { return }
-        deck.state.copySlides([selectedID], in: deck.presentation)
+        deck.state.copySlides(deck.state.slideIDs(for: selectedID, in: deck.presentation), in: deck.presentation)
     }
 
     @objc func cut(_ sender: Any?) {
@@ -424,7 +428,7 @@ final class NavigatorViewController: NSViewController, NSTableViewDataSource, NS
     @objc func delete(_ sender: Any?) {
         guard let selectedID else { return }
         let state = deck.state
-        deck.edit { state.deleteSlide(selectedID, in: &$0) }
+        deck.edit { state.deleteSlides(at: selectedID, in: &$0) }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
