@@ -1,0 +1,49 @@
+import XCTest
+
+@MainActor
+final class PresentationWorkflowTests: XCTestCase {
+    private let app = XCUIApplication()
+
+    private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    func testNewPresentationAndPlayback() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let create = app.buttons["New Presentation"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 15))
+        if !create.isHittable { app.collectionViews.firstMatch.swipeDown() }
+        Thread.sleep(forTimeInterval: 1)
+        let visible = app.buttons.matching(identifier: "New Presentation").allElementsBoundByIndex.first { $0.isHittable }
+        try XCTUnwrap(visible).tap()
+        let paper = app.buttons["Paper"].firstMatch
+        XCTAssertTrue(paper.waitForExistence(timeout: 15))
+        paper.tap()
+        XCTAssertTrue(element("slideCanvas").waitForExistence(timeout: 15))
+        let first = element("slideThumbnail.1")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.press(forDuration: 1)
+        let duplicate = app.buttons["Duplicate Slide"].firstMatch
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 5))
+        duplicate.tap()
+        XCTAssertTrue(element("slideThumbnail.2").waitForExistence(timeout: 5))
+        let bar = app.navigationBars.firstMatch
+        let name = bar.identifier
+        XCTAssertFalse(name.isEmpty)
+        element("play").tap()
+        XCTAssertTrue(element("endSlideshow").waitForExistence(timeout: 10))
+        element("endSlideshow").tap()
+        XCTAssertTrue(element("slideCanvas").waitForExistence(timeout: 10))
+        bar.buttons.firstMatch.tap()
+        XCTAssertTrue(element("slideCanvas").waitForNonExistence(timeout: 10))
+        let file = app.collectionViews.cells.containing(.staticText, identifier: name).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 20))
+        if !file.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        file.tap()
+        XCTAssertTrue(element("slideThumbnail.2").waitForExistence(timeout: 15))
+        XCTAssertFalse(paper.exists)
+        bar.buttons.firstMatch.tap()
+    }
+}
