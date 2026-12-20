@@ -65,6 +65,10 @@ public enum KeynoteWriter {
                 entries[index].data = data
             }
         }
+        for media in archive.addedMedia {
+            guard !entries.contains(where: { $0.path == media.path }) else { throw KeynoteSaveError.unsupportedChange }
+            entries.append(media)
+        }
         return source.isPackage ? package(entries) : FileWrapper(regularFileWithContents: try ZipArchive.archive(entries: entries, compresses: false))
     }
 

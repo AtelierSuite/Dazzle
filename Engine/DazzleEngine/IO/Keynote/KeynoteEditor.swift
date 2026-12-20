@@ -5,6 +5,7 @@ import Foundation
 
 public struct KeynoteEditor {
     private let source: KeynoteSource
+    private var importedMedia: [String: Data] = [:]
     public private(set) var archive: KeynoteArchive
 
     /// The archive with every edit made in it, or an error naming what
@@ -30,21 +31,93 @@ public struct KeynoteEditor {
         outside.slides = original.slides
         outside.keynoteSource = original.keynoteSource
         outside.isStructureModified = original.isStructureModified
+        importedMedia = presentation.addedParts.filter { original.addedParts[$0.key] == nil }
+        for path in importedMedia.keys {
+            outside.addedParts[path] = nil
+            outside.addedContentTypes[path] = nil
+        }
         guard outside == original else { throw KeynoteSaveError.unsupportedChange }
 
         let originals = Dictionary(original.slides.map { ($0.id, $0) }) { first, _ in first }
-        guard !presentation.slides.isEmpty, Set(presentation.slides.map(\.id)).count == presentation.slides.count,
-              Set(presentation.slides.map(\.id)).isSubset(of: Set(originals.keys)) else { throw KeynoteSaveError.unsupportedChange }
-
+        guard !presentation.slides.isEmpty, Set(presentation.slides.map(\.id)).count == presentation.slides.count else {
+            throw KeynoteSaveError.unsupportedChange
+        }
+        var order: [UInt64] = []
         for slide in presentation.slides {
-            guard let before = originals[slide.id] else { throw KeynoteSaveError.unsupportedChange }
-            guard slide != before else { continue }
-            guard let origin = source.slides[slide.id] else { throw KeynoteSaveError.unsupportedChange }
-            try apply(slide, before: before, origin: origin)
+            if let before = originals[slide.id], let origin = source.slides[slide.id] {
+                order.append(origin.node)
+                if slide != before { try apply(slide, before: before, origin: origin) }
+            } else {
+                guard let part = slide.sourcePart, let before = original.slides.first(where: { $0.sourcePart == part }),
+                      let origin = source.slides[before.id], slide.notes == before.notes, slide.transition == before.transition,
+                      slide.background == before.background, slide.shapes.count == before.shapes.count else {
+                    throw KeynoteSaveError.unsupportedChange
+                }
+                var copies: [UInt64: UInt64] = [:]
+                let node = try duplicate(origin.node, mapping: &copies)
+                try edit(node) { $0.setBool(4, slide.isHidden) }
+                for (new, old) in zip(slide.shapes, before.shapes) {
+                    guard new.shapeID == old.shapeID, new.geometry == old.geometry, new.source == old.source else {
+                        throw KeynoteSaveError.unsupportedChange
+                    }
+                    if new.text != old.text {
+                        guard let storage = origin.textStorages[old.shapeID].flatMap({ copies[$0] }),
+                              let previous = old.text, let current = new.text else { throw KeynoteSaveError.unsupportedChange }
+                        try editText(storage, from: previous, to: current)
+                    }
+                    if let child = origin.drawables[old.shapeID].flatMap({ copies[$0] }) {
+                        if new.frame != old.frame || new.rotation != old.rotation { try transform(child, from: old, to: new) }
+                        try appearance(child, from: old, to: new)
+                    }
+                }
+                order.append(node)
+            }
         }
-        if presentation.slides.map(\.id) != original.slides.map(\.id) {
-            try reorder(presentation.slides.compactMap { source.slides[$0.id]?.node })
+        if presentation.slides.map(\.id) != original.slides.map(\.id) { try reorder(order) }
+    }
+
+    private mutating func duplicate(_ id: UInt64, mapping: inout [UInt64: UInt64], depth: Int = 0) throws -> UInt64 {
+        if let copy = mapping[id] { return copy }
+        guard depth < 40, let object = source.archive[id], var fields = source.archive.fields(id),
+              let location = source.archive.locations[id], let record = source.archive.files[location.file]?[location.index],
+              record.messages.count == 1, let info = record.header.all(2).first else { throw KeynoteSaveError.unsupportedChange }
+        let header = try ProtoMessage(info)
+        let keys: [Int]
+        switch object.type {
+        case KeynoteType.slideNode: keys = [2]
+        case KeynoteType.slide: keys = [42, 7, 5, 6, 27, 43]
+        case KeynoteType.group: keys = [2]
+        case KeynoteType.shapeInfo: keys = [4, 3, 2]
+        case KeynoteType.note, 153, 8: keys = [1]
+        default: keys = []
         }
+        var refs = Set(header.uints(5))
+        for key in keys {
+            let values = fields.all(key)
+            guard !values.isEmpty else { continue }
+            var replacements: [[UInt8]] = []
+            for value in values {
+                guard let child = try ProtoMessage(value).uint(1), let obj = source.archive[child],
+                      object.type != KeynoteType.shapeInfo || obj.type == KeynoteType.storage else {
+                    replacements.append(value)
+                    continue
+                }
+                let copy = try duplicate(child, mapping: &mapping, depth: depth + 1)
+                refs.remove(child)
+                refs.insert(copy)
+                replacements.append(Self.reference(copy))
+            }
+            fields.setRepeatedBytes(key, replacements)
+        }
+        if object.type == KeynoteType.placeholder, let storage = object.message.message(1)?.reference(4) {
+            let copy = try duplicate(storage, mapping: &mapping, depth: depth + 1)
+            fields.update(1) { $0.setBytes(4, Self.reference(copy)) }
+            refs.remove(storage)
+            refs.insert(copy)
+        }
+        let result = try archive.append(object.type, fields: fields, near: id, references: refs.sorted(), dataReferences: header.uints(6))
+        mapping[id] = result
+        return result
     }
 
     // MARK: - Slides
@@ -60,6 +133,18 @@ public struct KeynoteEditor {
         rest.areNotesModified = before.areNotesModified
         guard rest == before else { throw KeynoteSaveError.unsupportedChange }
 
+        let originalIDs = Set(before.shapes.map(\.shapeID))
+        let existing = slide.shapes.filter { originalIDs.contains($0.shapeID) }
+        let added = slide.shapes.filter { !originalIDs.contains($0.shapeID) }
+        guard existing + added == slide.shapes else { throw KeynoteSaveError.unsupportedChange }
+        for shape in added {
+            let child = try insert(shape, slide: slide, original: before, origin: origin)
+            try archive.reference(child, from: origin.slide)
+            try edit(origin.slide) { fields in
+                let keys = fields.has(42) ? [7, 42] : [7]
+                for key in keys { fields.setRepeatedBytes(key, fields.all(key) + [Self.reference(child)]) }
+            }
+        }
         let remaining = Set(slide.shapes.map(\.shapeID))
         let kept = before.shapes.filter { remaining.contains($0.shapeID) }
         let removed = before.shapes.filter { !remaining.contains($0.shapeID) }
@@ -79,7 +164,7 @@ public struct KeynoteEditor {
                 guard found == ids else { throw KeynoteSaveError.unsupportedChange }
             }
         }
-        try apply(slide.shapes, before: kept, origin: origin)
+        try apply(existing, before: kept, origin: origin)
         if slide.notes != before.notes {
             guard let storage = origin.notesStorage else { throw KeynoteSaveError.unsupportedChange }
             try editNotes(storage, from: before.notes, to: slide.notes)
@@ -95,6 +180,7 @@ public struct KeynoteEditor {
         guard let document = archive.objects.values.first(where: { $0.type == KeynoteType.document }),
               let show = document.message.reference(2) else { throw KeynoteSaveError.unsupportedChange }
         let allNodes = Set(source.slides.values.map(\.node))
+        for node in nodes where !allNodes.contains(node) { try archive.reference(node, from: show) }
         try edit(show) { show in
             guard var tree = show.nested(3) else { throw KeynoteSaveError.unsupportedChange }
             var references: [UInt64: [UInt8]] = [:]
@@ -102,10 +188,10 @@ public struct KeynoteEditor {
                 guard let identifier = try? ProtoMessage(value).uint(1) else { throw KeynoteSaveError.unsupportedChange }
                 references[identifier] = value
             }
-            guard Set(references.keys) == allNodes, Set(nodes).isSubset(of: allNodes) else {
+            guard Set(references.keys) == allNodes else {
                 throw KeynoteSaveError.unsupportedChange
             }
-            tree.setRepeatedBytes(2, nodes.compactMap { references[$0] })
+            tree.setRepeatedBytes(2, nodes.map { references[$0] ?? Self.reference($0) })
             show.setBytes(3, tree.bytes)
         }
     }
@@ -243,6 +329,72 @@ public struct KeynoteEditor {
 }
 
 private extension KeynoteEditor {
+    mutating func insert(_ shape: SlideShape, slide: Slide, original: Slide, origin: KeynoteSlideOrigin) throws -> UInt64 {
+        if let source = shape.source, let old = original.shapes.first(where: { $0.source == source }),
+           let drawable = origin.drawables[old.shapeID] {
+            guard shape.text == old.text, shape.kind == old.kind, shape.geometry == old.geometry else {
+                throw KeynoteSaveError.unsupportedChange
+            }
+            var copies: [UInt64: UInt64] = [:]
+            let copy = try duplicate(drawable, mapping: &copies)
+            try transform(copy, from: old, to: shape)
+            try appearance(copy, from: old, to: shape)
+            return copy
+        }
+
+        let frame = shape.frame.points
+        var geometry = ProtoFields()
+        geometry.update(1) { $0.setFloat(1, Float(frame.minX)); $0.setFloat(2, Float(frame.minY)) }
+        geometry.update(2) { $0.setFloat(1, Float(frame.width)); $0.setFloat(2, Float(frame.height)) }
+        geometry.setVarint(3, 3)
+        geometry.setFloat(4, Float(-shape.rotation))
+        var drawable = ProtoFields()
+        drawable.setBytes(1, geometry.bytes)
+        var fields = ProtoFields()
+        if case .picture(let picture) = shape.kind, picture.media == nil, let path = picture.imagePath,
+           let bytes = importedMedia[path], let ext = path.split(separator: ".").last {
+            let data = try archive.insertImage(bytes, extension: ext.lowercased())
+            fields.setBytes(1, drawable.bytes)
+            fields.setBytes(11, Self.reference(data))
+            return try archive.append(KeynoteType.image, fields: fields, near: origin.slide, dataReferences: [data])
+        }
+        guard case .shape = shape.kind, case .preset(let preset, _) = shape.geometry,
+              ["rect", "roundRect"].contains(preset), shape.text?.hasEquation != true else { throw KeynoteSaveError.unsupportedChange }
+        var base = ProtoFields()
+        base.setBytes(1, drawable.bytes)
+        if preset == "roundRect" {
+            base.update(3) { $0.update(4) { $0.setVarint(1, 0); $0.setFloat(2, Float(min(frame.width, frame.height) / 6)) } }
+        }
+        fields.setBytes(1, base.bytes)
+        fields.setBool(6, shape.isTextBox)
+        var references: [UInt64] = []
+        if let text = shape.text {
+            var storage = ProtoFields()
+            storage.setBytes(3, Array(text.plainText.utf8))
+            let id = try archive.append(KeynoteType.storage, fields: storage, near: origin.slide)
+            fields.setBytes(4, Self.reference(id))
+            references.append(id)
+            var plain = text
+            for i in plain.paragraphs.indices {
+                plain.paragraphs[i].properties = ParagraphProperties()
+                for j in plain.paragraphs[i].runs.indices { plain.paragraphs[i].runs[j].properties = RunProperties() }
+            }
+            if !text.plainText.isEmpty { try restyle(id, fields: storage, from: plain, to: text) }
+        }
+        let id = try archive.append(KeynoteType.shapeInfo, fields: fields, near: origin.slide, references: references)
+        var blank = shape
+        blank.fill = nil
+        blank.line = nil
+        blank.shadow = nil
+        var styled = shape
+        if styled.fill == nil, !styled.isTextBox {
+            let context = SlideStyleContext(presentation: source.original, slide: original)
+            styled.fill = .solid(.rgb(context.color(.scheme("accent1")).hexValue))
+        }
+        try appearance(id, from: blank, to: styled)
+        return id
+    }
+
     static func reference(_ id: UInt64) -> [UInt8] {
         var value = ProtoFields()
         value.setVarint(1, id)
@@ -272,6 +424,7 @@ private extension KeynoteEditor {
     }
 
     mutating func appearance(_ id: UInt64, from old: SlideShape, to new: SlideShape) throws {
+        if old.fill == new.fill && old.line == new.line && old.shadow == new.shadow { return }
         let path: [Int]
         switch archive[id]?.type {
         case KeynoteType.shape: path = []

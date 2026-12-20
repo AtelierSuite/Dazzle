@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(CommonCrypto)
+import CommonCrypto
+#else
+import CryptoSwift
+#endif
 
 /// Every object in a Keynote document, read from its `Index/*.iwa` files,
 /// along with the media under `Data/`.
@@ -35,6 +40,35 @@ public struct KeynoteArchive: Sendable {
     /// versions keep it, which Dazzle reads but doesn't write.
     public private(set) var hasZippedIndex = false
     private var nextIdentifier: UInt64?
+
+    private(set) var addedMedia: [(path: String, data: Data)] = []
+
+    mutating func insertImage(_ bytes: Data, extension ext: String) throws -> UInt64 {
+        guard let metadata = objects.values.first(where: { $0.type == KeynoteType.packageMetadata }),
+              var info = fields(metadata.identifier), ["png", "jpg", "jpeg", "gif"].contains(ext),
+              bytes.count <= 256 * 1024 * 1024 else { throw KeynoteSaveError.unsupportedChange }
+        let last = nextIdentifier ?? max(objects.keys.max() ?? 0, data.keys.max() ?? 0, metadata.message.uint(1) ?? 0)
+        guard last < UInt64.max else { throw KeynoteSaveError.unsupportedChange }
+        let id = last + 1
+        nextIdentifier = id
+        let name = "Image-\(id).\(ext)"
+        #if canImport(CommonCrypto)
+        var digest = [UInt8](repeating: 0, count: 20)
+        _ = bytes.withUnsafeBytes { CC_SHA1($0.baseAddress, CC_LONG(bytes.count), &digest) }
+        #else
+        let digest = Digest.sha1(Array(bytes))
+        #endif
+        var entry = ProtoFields()
+        entry.setVarint(1, id)
+        entry.setBytes(2, digest)
+        entry.setBytes(3, Array(name.utf8))
+        entry.setBytes(4, Array(name.utf8))
+        info.setRepeatedBytes(4, info.all(4) + [entry.bytes])
+        info.setVarint(1, id)
+        try replace(metadata.identifier, with: info)
+        addedMedia.append(("Data/" + name, bytes))
+        return id
+    }
 
     mutating func append(_ type: UInt32, fields: ProtoFields, near owner: UInt64, references: [UInt64] = [],
                          dataReferences: [UInt64] = []) throws -> UInt64 {

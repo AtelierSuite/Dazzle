@@ -1,4 +1,5 @@
 @testable import DazzleEngine
+@testable import Dazzle
 import Foundation
 import ImageIO
 import Testing
@@ -203,6 +204,47 @@ struct KeynoteEditWritingTests {
         #expect(shape.fill == .solid(.rgb(0x123456)))
         #expect(shape.line?.width == 25400)
         #expect(shape.shadow?.direction == 45)
+    }
+
+    @Test("Duplicating a slide gives the copy independent text storage")
+    @MainActor func duplicateSlide() throws {
+        var edited = presentation
+        let state = EditorState()
+        state.duplicateSlide(edited.slides[0].id, in: &edited)
+        let title = try index(edited.slides[1], Self.isTitle)
+        edited.slides[1].shapes[title].text?.paragraphs[0].runs[0].text = "New"
+        let saved = try reread(edited)
+        #expect(saved.slides.count == 3)
+        #expect(saved.slides[0].shapes[title].text?.plainText == "Hello Keynote")
+        #expect(saved.slides[1].shapes[title].text?.plainText.hasPrefix("New") == true)
+    }
+
+    @Test("Keynote keeps an inserted text box, rectangle and copied drawing")
+    @MainActor func newObjects() throws {
+        var edited = presentation
+        let state = EditorState()
+        state.selectSlide(edited.slides[0].id)
+        let turned = try index(edited.slides[0], Self.isTurned)
+        state.selectedShapeID = edited.slides[0].shapes[turned].id
+        state.duplicateSelectedShape(in: &edited)
+        state.insertShape("rect", in: &edited)
+        state.insertTextBox(in: &edited)
+        edited.slides[0].shapes[edited.slides[0].shapes.count - 1].text?.paragraphs[0].runs = [TextRun(text: "Sample")]
+        let saved = try reread(edited)
+        #expect(saved.slides[0].shapes.count == presentation.slides[0].shapes.count + 3)
+        #expect(saved.slides[0].shapes.last?.text?.plainText == "Sample")
+    }
+
+    @Test("An inserted picture is stored in the Keynote package")
+    @MainActor func newPicture() throws {
+        var edited = presentation
+        let state = EditorState()
+        state.selectSlide(edited.slides[0].id)
+        let bytes = try #require(edited.keynoteSource?.archive.data.values.first?.contents)
+        state.insertPicture(PreparedMedia(png: bytes, size: CGSize(width: 32, height: 32)), in: &edited)
+        let saved = try reread(edited)
+        #expect(saved.slides[0].shapes.count == presentation.slides[0].shapes.count + 1)
+        #expect(saved.slides[0].shapes.last?.isPicture == true)
     }
 
     @Test("Speaker notes are written to the notes' storage")
