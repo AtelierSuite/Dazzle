@@ -77,7 +77,8 @@ public struct ShapeAnimation: Identifiable, Equatable, Hashable, Sendable {
             switch category {
             case .entrance, .exit: [.appear, .fade, .fly(.bottom), .wipe(.bottom), .zoom, .float]
             case .emphasis: [.pulse, .spin, .growShrink, .teeter]
-            case .motionPath, .other: []
+            case .motionPath: [.path(.line)]
+            case .other: []
             }
         }
 
@@ -292,6 +293,21 @@ public struct AnimationScale: Equatable, Hashable, Sendable {
 /// in fractions of the slide, from where the shape sits.
 public struct MotionPath: Equatable, Hashable, Sendable {
     /// The path as written, such as `M 0 0 L 0.25 0.1 E`.
+    public static let line = MotionPath(path: "M 0 0 L 0.2 0 E")
+
+    public func onSlide(frame: CGRect, size: CGSize) -> [CGPoint] {
+        guard size.width > 0, size.height > 0 else { return [] }
+        let origin = usesSlideOrigin ? CGPoint.zero : CGPoint(x: frame.midX / size.width, y: frame.midY / size.height)
+        return points.map { CGPoint(x: $0.x + origin.x, y: $0.y + origin.y) }
+    }
+
+    public mutating func setPoints(_ points: [CGPoint]) {
+        guard (2...4096).contains(points.count), points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return }
+        path = points.enumerated().map { index, point in
+            "\(index == 0 ? "M" : "L") \(point.x) \(point.y)"
+        }.joined(separator: " ") + " E"
+    }
+
     public var path: String
     /// Layout paths are offsets from the original object center. Parent
     /// paths give centers measured from the slide's upper-left corner.

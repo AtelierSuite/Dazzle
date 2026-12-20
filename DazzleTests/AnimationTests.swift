@@ -8,6 +8,16 @@ private final class AnimationTestBundle: NSObject {}
 
 @Suite("Animations")
 struct AnimationTests {
+    @Test("Custom motion points retain their coordinate system")
+    func customPath() {
+        var path = MotionPath.line
+        path.setPoints([.zero, CGPoint(x: -0.125, y: 0.25), CGPoint(x: 0.5, y: 0.125)])
+        let points = path.onSlide(frame: CGRect(x: 0, y: 0, width: 50, height: 50), size: CGSize(width: 100, height: 100))
+        #expect(points == [CGPoint(x: 0.25, y: 0.25), CGPoint(x: 0.125, y: 0.5), CGPoint(x: 0.75, y: 0.375)])
+        path.setPoints([.zero])
+        #expect(path.points.count == 3)
+    }
+
     private func reread(_ presentation: Presentation) throws -> Presentation {
         try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
     }

@@ -661,6 +661,12 @@ final class Bridge {
             edit { state, presentation in
                 if let effect = effect(set["effect"]) { state.setEffect(effect, of: id, in: &presentation) }
                 state.updateAnimation(id, in: &presentation) { animation in
+                    if let points = set["points"] as? [[Double]], case .path(var path) = animation.effect,
+                       points.allSatisfy({ $0.count == 2 }), (2...4096).contains(points.count) {
+                        path.usesSlideOrigin = true
+                        path.setPoints(points.map { CGPoint(x: $0[0], y: $0[1]) })
+                        animation.effect = .path(path)
+                    }
                     if let trigger = set["trigger"] as? String {
                         animation.trigger = switch trigger {
                         case "withPrevious": .withPrevious
@@ -1023,6 +1029,7 @@ final class Bridge {
         case "pulse": .pulse
         case "spin": .spin
         case "growShrink": .growShrink
+        case "path": .path(.line)
         case "teeter": .teeter
         default: nil
         }
@@ -1333,6 +1340,7 @@ final class Bridge {
             "transitionDirections": TransitionChoice.directions.map { ["id": $0.rawValue, "label": $0.label] },
             "dateFormats": DateField.allCases.map { ["id": $0.rawValue, "label": $0.string(for: Date(), locale: Locale(identifier: PortableStrings.localeIdentifier))] },
             "animations": [
+                ["category": "path", "label": ShapeAnimation.Category.motionPath.label, "effects": effects(.motionPath)],
                 ["category": "entr", "label": ShapeAnimation.Category.entrance.label, "effects": effects(.entrance)],
                 ["category": "emph", "label": ShapeAnimation.Category.emphasis.label, "effects": effects(.emphasis)],
                 ["category": "exit", "label": ShapeAnimation.Category.exit.label, "effects": effects(.exit)],
@@ -1455,7 +1463,12 @@ final class Bridge {
             case .withPrevious: "withPrevious"
             case .afterPrevious: "afterPrevious"
             }
+            var points: [[Double]] = []
+            if case .path(let path) = animation.effect, let shape {
+                points = path.onSlide(frame: shape.frame.points, size: presentation.slideSize.points).map { [Double($0.x), Double($0.y)] }
+            }
             return [
+                "points": points,
                 "id": animation.id.uuidString, "shape": shape?.id.uuidString as Any, "target": animation.targetLabel(shape: shape),
                 "category": animation.category.presetClass, "categoryLabel": animation.category.label,
                 "effect": Self.effectName(animation.effect), "effectLabel": animation.effect.label(in: animation.category),

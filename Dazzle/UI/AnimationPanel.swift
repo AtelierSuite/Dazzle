@@ -53,7 +53,7 @@ struct AnimationPanel: View {
 
     private var addMenu: some View {
         Menu {
-            ForEach([ShapeAnimation.Category.entrance, .emphasis, .exit], id: \.self) { category in
+            ForEach([ShapeAnimation.Category.entrance, .emphasis, .exit, .motionPath], id: \.self) { category in
                 Section(category.label) {
                     ForEach(ShapeAnimation.Effect.choices(for: category), id: \.self) { effect in
                         Button(effect.label(in: category), systemImage: effect.symbol) {
@@ -157,7 +157,11 @@ private struct AnimationDetail: View {
         let isChoosable = animation.effect.isMadeByDazzle && choices.contains { $0.isKind(of: animation.effect) }
         return Form {
             Section {
-                if isChoosable {
+                if case .path(let path) = animation.effect, let slide {
+                    MotionEditor(presentation: presentation, slide: slide, animation: animation, path: path) { edited in
+                        state.updateAnimation(id, in: &presentation) { $0.effect = .path(edited) }
+                    }
+                } else if isChoosable {
                     Picker("Animation.Effect", selection: Binding(
                         get: { choices.first { $0.isKind(of: animation.effect) } ?? animation.effect },
                         set: { state.setEffect($0.with(animation.effect.direction ?? .bottom), of: id, in: &presentation) }

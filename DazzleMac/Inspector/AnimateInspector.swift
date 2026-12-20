@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import DazzleEngine
 
 /// The Animate tab: the slide's animations in the order a slideshow plays
@@ -16,7 +17,7 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
 
         let add = form.regular(NSPopUpButton(frame: .zero, pullsDown: true))
         add.addItem(withTitle: String(localized: "Animation.Add"))
-        for category in [ShapeAnimation.Category.entrance, .emphasis, .exit] {
+        for category in [ShapeAnimation.Category.entrance, .emphasis, .exit, .motionPath] {
             let header = NSMenuItem(title: category.label, action: nil, keyEquivalent: "")
             header.isEnabled = false
             add.menu?.addItem(header)
@@ -84,7 +85,15 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
         form.section(animation.label)
         let choices = ShapeAnimation.Effect.choices(for: animation.category)
         let isChoosable = animation.effect.isMadeByDazzle && choices.contains { $0.isKind(of: animation.effect) }
-        if isChoosable {
+        if case .path(let path) = animation.effect, let slide {
+            let editor = MotionEditor(presentation: deck.presentation, slide: slide, animation: animation, path: path) { [weak self] edited in
+                guard let self else { return }
+                self.edit { self.state.updateAnimation(id, in: &$0) { $0.effect = .path(edited) } }
+            }
+            let host = NSHostingView(rootView: editor.disabled(!canEdit))
+            host.heightAnchor.constraint(equalToConstant: 160).isActive = true
+            form.add(host, fill: true)
+        } else if isChoosable {
             let effect = form.popup(choices.map { $0.label(in: animation.category) }, get: { [unowned self] in
                 guard let effect = selectedAnimation?.effect else { return nil }
                 return choices.firstIndex { $0.isKind(of: effect) }

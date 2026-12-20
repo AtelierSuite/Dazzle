@@ -96,6 +96,8 @@ export class Inspector extends EventTarget {
       </div>
       <div class="ds-inspector__body">${body}</div>`;
     this.bind();
+    const canvas = this.element.querySelector("[data-motion]");
+    if (canvas) this.bindMotion(canvas, data.animations.find((a) => a.id === this.selectedAnimation));
     this.stale = false;
   }
 
@@ -520,6 +522,9 @@ export class Inspector extends EventTarget {
       let body = selected.editable && effects.length
         ? this.row(t("Animation.Effect"), this.popup("animationEffect", t("Animation.Effect"), effects, selected.effect))
         : this.row(t("Animation.Effect"), `<span class="ds-caption">${escapeHTML(selected.effectLabel)}</span>`) + (selected.editable ? "" : this.note(t("Animation.Custom.Footer")));
+      if (selected.points?.length) {
+        body = '<canvas class="ds-form__wide" data-motion width="640" height="360" style="width:100%;background:#8882;touch-action:none"></canvas>';
+      }
       if (directional) {
         body += this.row(t("Animation.Direction"), this.popup("animationDirection", t("Animation.Direction"), (choices.directions ?? []).map((direction) => [direction.id, direction.label]), selected.direction));
       }
@@ -530,6 +535,46 @@ export class Inspector extends EventTarget {
       html += this.section(selected.target, body);
     }
     return html;
+  }
+
+  bindMotion(canvas, animation) {
+    const ctx = canvas.getContext("2d");
+    const points = animation.points.map((p) => p.slice());
+    const paint = () => {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.beginPath();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#3478f6";
+      for (const [x, y] of points) ctx.lineTo(x * canvas.width, y * canvas.height);
+      ctx.stroke();
+      points.forEach(([x, y], i) => {
+        ctx.beginPath();
+        ctx.fillStyle = i ? "#3478f6" : "#32b765";
+        ctx.arc(Math.max(10, Math.min(canvas.width - 10, x * canvas.width)), Math.max(10, Math.min(canvas.height - 10, y * canvas.height)), 13, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    };
+    paint();
+    let active = -1;
+    const point = (e) => [e.offsetX / canvas.clientWidth, e.offsetY / canvas.clientHeight];
+    canvas.onpointerdown = (e) => {
+      const [x, y] = point(e);
+      active = points.findIndex(([a, b]) => Math.hypot((x - Math.max(0, Math.min(a, 1))) * canvas.clientWidth, (y - Math.max(0, Math.min(b, 1))) * canvas.clientHeight) < 12);
+      if (active < 0) active = points.push([x, y]) - 1;
+      canvas.setPointerCapture(e.pointerId);
+      paint();
+    };
+    canvas.onpointermove = (e) => {
+      if (active < 0) return;
+      points[active] = point(e);
+      paint();
+    };
+    canvas.onpointerup = () => {
+      if (active < 0) return;
+      active = -1;
+      this.engine.call("updateAnimation", { id: animation.id, set: { points } });
+    };
+    canvas.onpointercancel = () => { active = -1; points.splice(0, points.length, ...animation.points); paint(); };
   }
 
   commentsPane(data) {
