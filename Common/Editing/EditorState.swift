@@ -913,7 +913,29 @@ final class EditorState {
         insert(shape, in: &presentation)
     }
 
-    /// Adds a video, as its first frame, fitted into the middle of the slide.
+    @discardableResult
+    func insertAudio(_ data: Data, fileExtension: String, in presentation: inout Presentation) -> Bool {
+        let ext = fileExtension.lowercased()
+        guard let slide = selectedSlide(in: presentation), !data.isEmpty, ["mp3", "m4a", "wav"].contains(ext) else { return false }
+        let path = PackagePath.unused(prefix: "ppt/media/media", suffix: "." + ext, taken: presentation.partNames)
+        presentation.addedParts[path] = data
+        let icon = Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABlBMVEUAAAA2dtKUOU1lAAAAAnRSTlMA/1uRIrUAAAC2SURBVHja"
+            + "7ZdBDoAwCATZ/3/aizGVYoVMYzzARZuUARoLq1lbW91E/SXqXyVoBqgWkuUQbC4R7ntVJrit53se4E7sWmQJugOGVY4gBRkMhKy/"
+            + "oiNJpKAAYIUU5AA+8htADjBHXhPkAEHxAUAPFhdfBNiimBzAEim8A0QA1oChu/lnH+J3XyK9C/Q2pvoB7kg7eyLvynwu8MnEZyOf"
+            + "zlwfcIXCNRJXaVwncqXKtfJmtc7/F9r+aQexZAQWz/1v9QAAAABJRU5ErkJggg=="
+        )!
+        let size = CGSize(width: 48, height: 48)
+        let poster = addMedia(PreparedMedia(png: icon, size: size), to: &presentation)
+        var picture = SlideShape.Picture(imagePath: poster)
+        picture.media = SlideShape.Media(kind: .audio, path: path)
+        var shape = SlideShape(shapeID: slide.nextShapeID, name: "Audio \(slide.nextShapeID - 1)", kind: .picture(picture),
+                               frame: centered(size, in: presentation))
+        shape.link = .other
+        insert(shape, in: &presentation)
+        return true
+    }
+
     func insertVideo(_ video: PreparedVideo, in presentation: inout Presentation) {
         guard let slide = selectedSlide(in: presentation) else { return }
         let mediaPath = PackagePath.unused(prefix: "ppt/media/media", suffix: ".mp4", taken: presentation.partNames)

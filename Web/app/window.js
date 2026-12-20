@@ -470,6 +470,10 @@ export class PresentationWindow {
       insertTextBox: { label: t("Menu.Insert.TextBox"), enabled: has, run: () => this.insert("insertTextBox") },
       insertTable: { label: t("Menu.Insert.Table"), enabled: has, run: () => this.insertTable() },
       insertPicture: { label: t("Menu.Insert.Choose"), shortcut: shortcut("I", { shift: true }), enabled: has, run: () => this.insertPicture() },
+      insertAudio: { label: t("Insert.Audio"), enabled: has, run: async () => {
+        const file = await files.pickFile({ audio: true });
+        if (file) await this.insert("insertAudio", { ext: file.name.split(".").pop().toLowerCase() }, file.bytes);
+      } },
       insertMovie: { label: t("Mac.Toolbar.Media"), enabled: has, run: () => this.insertMovie() },
       bold: { label: t("Format.Bold"), shortcut: shortcut("B"), enabled: textual, checked: look.bold, run: () => this.format({ bold: true }) },
       italic: { label: t("Format.Italic"), shortcut: shortcut("I"), enabled: textual, checked: look.italic, run: () => this.format({ italic: true }) },
@@ -575,7 +579,7 @@ export class PresentationWindow {
           ...self.items("insertTable"),
           { label: t("Menu.Insert.Chart"), disabled: !has, submenu: self.chartItems() },
           { separator: true },
-          ...self.items("insertPicture", "insertMovie"),
+          ...self.items("insertPicture", "insertMovie", "insertAudio"),
         ];
       } },
       { label: t("Menu.Slide"), get items() {

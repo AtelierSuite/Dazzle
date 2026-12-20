@@ -1187,7 +1187,14 @@ extension EditorState {
         let target = selectedSlideID
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType ?? UTType(filenameExtension: url.pathExtension)
         do {
-            if type?.conforms(to: .movie) == true {
+            if type?.conforms(to: .audio) == true {
+                let data = try await Task.detached { try Data(contentsOf: url) }.value
+                guard selectedSlideID == target else { return }
+                if !insertAudio(data, fileExtension: url.pathExtension, in: &document.wrappedValue) {
+                    errorMessage = String(localized: "Error.UnreadableAudio")
+                    return
+                }
+            } else if type?.conforms(to: .movie) == true {
                 let video = try await PreparedVideo.prepare(from: url)
                 guard selectedSlideID == target else { return }
                 insertVideo(video, in: &document.wrappedValue)

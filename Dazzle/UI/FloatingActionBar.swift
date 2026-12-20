@@ -49,7 +49,7 @@ struct FloatingActionBar: View {
             }
         }
         .frame(height: 60)
-        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image, .movie]) { result in
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image, .movie, .mp3, .wav, .mpeg4Audio]) { result in
             do {
                 let url = try result.get()
                 Task {

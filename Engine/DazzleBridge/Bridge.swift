@@ -357,6 +357,13 @@ final class Bridge {
                 frame = Self.placed(CGSize(width: media.size.width * scale, height: media.size.height * scale), at: point, in: bounds)
             }
             edit { state, presentation in state.insertPicture(media, frame: frame, name: r["name"] as? String, in: &presentation) }
+        case "insertAudio":
+            guard let payload, !payload.isEmpty, let ext = r["ext"] as? String, ["mp3", "m4a", "wav"].contains(ext) else {
+                throw Failure(message: String(localized: "Error.UnreadableAudio"))
+            }
+            edit { state, presentation in
+                state.insertAudio(payload, fileExtension: ext, in: &presentation)
+            }
         case "insertVideo":
             guard let payload, let posterLength = r["posterLength"] as? Int, posterLength < payload.count else {
                 throw Failure(message: "No video was given.")

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// dropped on the slide, or pasted.
 @MainActor
 enum MediaImporter {
-    static let contentTypes: [UTType] = [.image, .movie]
+    static let contentTypes: [UTType] = [.image, .movie, .mp3, .wav, .mpeg4Audio]
 
     /// Asks for pictures or videos, and puts them on the slide being edited.
     static func choose(into deck: Deck, for window: NSWindow?) {
@@ -52,7 +52,16 @@ enum MediaImporter {
         for url in urls {
             let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
                 ?? UTType(filenameExtension: url.pathExtension)
-            if type?.conforms(to: .movie) == true || type?.conforms(to: .audiovisualContent) == true {
+            if type?.conforms(to: .audio) == true {
+                Task {
+                    let data = await Task.detached { try? Data(contentsOf: url) }.value
+                    deck.edit {
+                        if !deck.state.insertAudio(data ?? Data(), fileExtension: url.pathExtension, in: &$0) {
+                            deck.state.errorMessage = String(localized: "Error.UnreadableAudio")
+                        }
+                    }
+                }
+            } else if type?.conforms(to: .movie) == true || type?.conforms(to: .audiovisualContent) == true {
                 Task {
                     do {
                         let video = try await PreparedVideo.prepare(from: url)

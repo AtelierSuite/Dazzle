@@ -21,6 +21,24 @@ struct MediaSettingsTests {
         return (try PPTXWriter.data(from: presentation), video)
     }
 
+    @Test("Inserted audio retains its media and poster relationships")
+    func insertedAudio() throws {
+        var presentation = Presentation.blank
+        let state = EditorState()
+        state.selectSlide(presentation.slides[0].id)
+        let bytes = Data("ID3".utf8)
+        #expect(state.insertAudio(bytes, fileExtension: "MP3", in: &presentation))
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
+        let shape = try #require(saved.slides[0].shapes.last)
+        let sound = try #require(media(of: shape))
+        #expect(sound.kind == .audio)
+        let path = try #require(sound.path)
+        #expect(saved.package.parts[path] == bytes)
+        guard case .picture(let picture) = shape.kind else { Issue.record("Missing poster"); return }
+        let image = try #require(picture.imagePath)
+        #expect(saved.package.parts[image]?.starts(with: [137, 80, 78, 71]) == true)
+    }
+
     private func media(of shape: SlideShape?) -> SlideShape.Media? {
         guard case .picture(let picture)? = shape?.kind else { return nil }
         return picture.media
