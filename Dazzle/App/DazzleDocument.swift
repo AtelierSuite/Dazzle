@@ -17,7 +17,10 @@ struct DazzleDocument: FileDocument {
     var protectedData: Data?
     var needsDesign = false
     // The document browser writes and reopens a new file before presenting its editor.
-    private static let creationComment = Data(UUID().uuidString.utf8)
+    private static let newFile = Result {
+        let entries = PresentationTemplate.parts().sorted { $0.key < $1.key }
+        return try ZipArchive.archive(entries: entries.map { ($0.key, $0.value) }, compresses: false)
+    }
 
     init() {
         presentation = .blank
@@ -41,7 +44,7 @@ struct DazzleDocument: FileDocument {
             presentation = .blank
         } else {
             presentation = try PPTXReader.presentation(from: data)
-            needsDesign = data.suffix(Self.creationComment.count) == Self.creationComment
+            needsDesign = data == (try? Self.newFile.get())
         }
     }
 
@@ -53,11 +56,7 @@ struct DazzleDocument: FileDocument {
         }
         // Saved as by the name comments are signed with, if one was given.
         let author = UserDefaults.standard.string(forKey: "commentAuthorName")
-        var data = try PPTXWriter.data(from: presentation.stampedForSaving(by: author))
-        if needsDesign, data.suffix(2) == Data([0, 0]) {
-            data.replaceSubrange((data.count - 2)..., with: [UInt8(Self.creationComment.count), 0])
-            data.append(Self.creationComment)
-        }
+        let data = try needsDesign ? Self.newFile.get() : PPTXWriter.data(from: presentation.stampedForSaving(by: author))
         return FileWrapper(regularFileWithContents: data)
     }
 
