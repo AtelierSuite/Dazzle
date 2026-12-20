@@ -208,6 +208,10 @@ public enum XMLLite {
             _ parser: XMLParser, didStartElement elementName: String,
             namespaceURI: String?, qualifiedName: String?, attributes: [String: String]
         ) {
+            var attributes = attributes
+            for (key, uri) in attributes where key == "xmlns" || key.hasPrefix("xmlns:") {
+                if uri.hasPrefix("http://purl.oclc.org/ooxml/") { attributes[key] = OOXML.transitionalURI(uri) }
+            }
             var stripped: [String: String] = [:]
             stripped.reserveCapacity(attributes.count)
             for (key, value) in attributes { stripped[localName(key)] = value }

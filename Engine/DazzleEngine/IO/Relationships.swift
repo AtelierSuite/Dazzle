@@ -11,6 +11,19 @@ public enum OOXML {
     /// The prefixes Dazzle writes new XML with.
     public static let namespaces = ["a": drawingML, "r": relationshipsNS, "p": presentationML]
 
+    static func transitionalURI(_ uri: String) -> String {
+        let prefix = "http://purl.oclc.org/ooxml/"
+        guard uri.hasPrefix(prefix) else { return uri }
+        let suffix = String(uri.dropFirst(prefix.count))
+        switch suffix {
+        case "presentationml/main": return presentationML
+        case "drawingml/main": return drawingML
+        default:
+            guard suffix.hasPrefix("officeDocument/") || suffix.hasPrefix("drawingml/") else { return uri }
+            return "http://schemas.openxmlformats.org/" + suffix.replacingOccurrences(of: "/", with: "/2006/", range: suffix.range(of: "/"))
+        }
+    }
+
     public enum RelationshipType {
         private static let base = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
         public static let officeDocument = base + "officeDocument"
@@ -60,7 +73,7 @@ public struct Relationship: Equatable, Hashable, Sendable {
         return root.children(named: "Relationship").compactMap { element in
             guard let id = element.attribute("Id"), let type = element.attribute("Type"),
                   let target = element.attribute("Target") else { return nil }
-            return Relationship(id: id, type: type, target: target, isExternal: element.attribute("TargetMode") == "External")
+            return Relationship(id: id, type: OOXML.transitionalURI(type), target: target, isExternal: element.attribute("TargetMode") == "External")
         }
     }
 

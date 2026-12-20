@@ -198,6 +198,28 @@ struct PackagePathTests {
 
 @Suite("New presentations")
 struct TemplateTests {
+    @Test("Strict relationships and namespaces retain the theme and layout through an edit")
+    func strictPresentation() throws {
+        var parts = PresentationTemplate.parts()
+        for (path, bytes) in parts {
+            let xml = String(decoding: bytes, as: UTF8.self)
+                .replacingOccurrences(of: "http://schemas.openxmlformats.org/officeDocument/2006/", with: "http://purl.oclc.org/ooxml/officeDocument/")
+                .replacingOccurrences(of: OOXML.presentationML, with: "http://purl.oclc.org/ooxml/presentationml/main")
+                .replacingOccurrences(of: OOXML.drawingML, with: "http://purl.oclc.org/ooxml/drawingml/main")
+                .replacingOccurrences(of: "007AFF", with: "123456")
+            parts[path] = Data(xml.utf8)
+        }
+        let root = try XMLLite.parse(#require(parts["ppt/presentation.xml"]))
+        #expect(root.namespaceDeclarations["p"] == OOXML.presentationML)
+        var deck = try PPTXReader.presentation(from: ZipArchive.archive(entries: parts.map { ($0.key, $0.value) }))
+        #expect(deck.resources.orderedLayouts.count == 5)
+        deck.slides[0].isHidden = true
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let slide = try #require(saved.slides.first)
+        #expect(slide.isHidden)
+        #expect(SlideStyleContext(presentation: saved, slide: slide).color(.scheme("accent1")).hexValue == 0x123456)
+    }
+
     @Test("The template reads as a one-slide widescreen deck")
     func template() {
         let presentation = Presentation.blank
