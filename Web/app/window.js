@@ -467,6 +467,7 @@ export class PresentationWindow {
       nextSlide: { label: t("Menu.Slide.Next"), shortcut: shortcut("↓", { alt: true }), enabled: has, run: () => this.stepSlide(1) },
       headerFooter: { label: t("Mac.Menu.Slide.HeaderFooter"), enabled: has && !master, run: () => this.showHeaderFooter() },
       theme: { label: t("Mac.Menu.Format.Theme"), enabled: has && !master && this.engine.info?.canEditTheme !== false, run: () => this.showTheme() },
+      equation: { label: t("Insert.Equation"), enabled: has, run: () => this.editEquation() },
       insertTextBox: { label: t("Menu.Insert.TextBox"), enabled: has, run: () => this.insert("insertTextBox") },
       insertTable: { label: t("Menu.Insert.Table"), enabled: has, run: () => this.insertTable() },
       insertPicture: { label: t("Menu.Insert.Choose"), shortcut: shortcut("I", { shift: true }), enabled: has, run: () => this.insertPicture() },
@@ -576,7 +577,7 @@ export class PresentationWindow {
       { label: t("Menu.Insert"), get items() {
         const has = self.hasDocument;
         return [
-          ...self.items("insertTextBox"),
+          ...self.items("insertTextBox", "equation"),
           { label: t("Menu.Insert.Shape"), disabled: !has, submenu: self.shapeItems() },
           ...self.items("insertTable"),
           { label: t("Menu.Insert.Chart"), disabled: !has, submenu: self.chartItems() },
@@ -832,6 +833,36 @@ export class PresentationWindow {
     await this.canvas.endEditing();
     await this.flushNotes();
     await this.engine.call("select", { slide: id, shapes: [] });
+  }
+
+  async editEquation() {
+    const dialog = document.createElement("dialog");
+    const field = document.createElement("input");
+    field.placeholder = "a^2 + b^2 = c^2";
+    field.value = (await this.engine.call("look"))?.equation ?? "";
+    const preview = document.createElement("div");
+    preview.style.cssText = "font-size:24px;min-height:88px;padding:16px";
+    const form = document.createElement("form");
+    form.method = "dialog";
+    const ok = document.createElement("button");
+    ok.textContent = t("Common.OK");
+    ok.value = "ok";
+    const cancel = document.createElement("button");
+    cancel.textContent = t("Common.Cancel");
+    form.append(field, preview, ok, cancel);
+    dialog.append(form);
+    document.body.append(dialog);
+    field.oninput = async () => {
+      const text = field.value;
+      const result = await this.engine.call("equationPreview", { text });
+      if (field.value === text) preview.innerHTML = result.math;
+    };
+    dialog.onclose = () => {
+      dialog.remove();
+      if (dialog.returnValue === "ok" && field.value.trim()) this.insert("equation", { text: field.value });
+    };
+    dialog.showModal();
+    field.oninput();
   }
 
   async insert(command, args = {}, payload) {

@@ -851,6 +851,34 @@ final class EditorState {
         ))
     }
 
+    func selectedEquation(in presentation: Presentation) -> MathEquation? {
+        guard !hasMultipleSelection, let paragraphs = selectedShape(in: presentation)?.text?.paragraphs,
+              paragraphs.count == 1, paragraphs[0].runs.count == 1,
+              case .equation(let equation) = paragraphs[0].runs[0].kind else { return nil }
+        return equation
+    }
+
+    func setEquation(_ input: String, in presentation: inout Presentation) {
+        guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              selectedSlide(in: presentation)?.canEditShapes == true else { return }
+        let current = selectedEquation(in: presentation)
+        if current?.linearText == input { return }
+        if current == nil { insertTextBox(in: &presentation) }
+        endEditingText()
+        let equation = MathEquation(linear: input)
+        updateSlide(in: &presentation) { slide in
+            guard let index = slide.shapes.firstIndex(where: { $0.id == selectedShapeID }),
+                  var body = slide.shapes[index].text else { return }
+            var properties = body.paragraphs.first?.runs.first?.properties ?? RunProperties()
+            if properties.size == nil { properties.size = 2400 }
+            let run = TextRun(kind: .equation(equation), text: equation.linearText, properties: properties)
+            body.paragraphs[0].runs = [run]
+            slide.shapes[index].text = body
+            slide.shapes[index].isLocked = true
+            slide.shapes[index].edits.insert(.text)
+        }
+    }
+
     func insertTextBox(in presentation: inout Presentation) {
         guard let slide = selectedSlide(in: presentation) else { return }
         let width = presentation.slideSize.points.width * 0.4

@@ -342,6 +342,10 @@ final class Bridge {
             edit { state, presentation in state.setTheme(theme, in: &presentation) }
 
         // Inserting
+        case "equationPreview":
+            return ["math": MathEquation(linear: r["text"] as? String ?? "").mathML()]
+        case "equation":
+            edit { state, presentation in state.setEquation(r["text"] as? String ?? "", in: &presentation) }
         case "insertTextBox":
             edit { state, presentation in state.insertTextBox(in: &presentation) }
         case "insertShape":
@@ -1384,6 +1388,7 @@ final class Bridge {
             "baseline": run.baseline ?? 0,
             "align": paragraph.effectiveAlignment.rawValue,
         ]
+        json["equation"] = editor.selectedEquation(in: presentation)?.linearText
         json["list"] = switch editor.listStyle(in: presentation) {
         case .bullets: "bullets"
         case .numbers: "numbers"

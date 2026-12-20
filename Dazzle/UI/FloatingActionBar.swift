@@ -11,6 +11,8 @@ struct FloatingActionBar: View {
     /// Lets the panels this bar opens zoom out of the button that opened them.
     var namespace: Namespace.ID
 
+    @State private var equation = ""
+    @State private var editingEquation = false
     @State private var choosingFile = false
     @State private var photo: PhotosPickerItem?
     /// A video being made ready, which takes a moment.
@@ -49,6 +51,26 @@ struct FloatingActionBar: View {
             }
         }
         .frame(height: 60)
+        .sheet(isPresented: $editingEquation) {
+            NavigationStack {
+                VStack {
+                    TextField("a^2 + b^2 = c^2", text: $equation).textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    EquationPreview(input: equation)
+                }
+                .padding()
+                .navigationTitle("Insert.Equation")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Common.Cancel") { editingEquation = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Common.OK") {
+                            state.setEquation(equation, in: &presentation)
+                            editingEquation = false
+                        }.disabled(equation.isEmpty)
+                    }
+                }
+            }.presentationDetents([.medium])
+        }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image, .movie, .mp3, .wav, .mpeg4Audio]) { result in
             do {
                 let url = try result.get()
@@ -74,6 +96,10 @@ struct FloatingActionBar: View {
                 state.insertTextBox(in: &presentation)
             }
             .accessibilityIdentifier("insertTextBox")
+            action("function", label: "Insert.Equation") {
+                equation = state.selectedEquation(in: presentation)?.linearText ?? ""
+                editingEquation = true
+            }
             shapeMenu
             tableButton
             chartMenu

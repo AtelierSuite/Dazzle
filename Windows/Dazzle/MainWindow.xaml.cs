@@ -237,7 +237,7 @@ public sealed partial class MainWindow : Window
         foreach (var (columns, rows) in TableSizes) tables.Items.Add(Item(Loc.T("Table.Size", columns, rows), () => InsertTable(columns, rows)));
         Menu.Items.Add(Bar("Menu.Insert",
             Command("Menu.Insert.Choose", "insertPicture", VirtualKey.V, CtrlShift), Line(),
-            Command("Insert.Audio", "insertAudio"),
+            Command("Insert.Audio", "insertAudio"), Command("Insert.Equation", "equation"),
             Command("Menu.Insert.TextBox", "insertTextBox"), shapesItem, tables, chartsItem));
 
         layoutsItem.Text = Loc.T("Menu.Slide.NewWithLayout");
@@ -629,6 +629,11 @@ public sealed partial class MainWindow : Window
             case "rotate": await engine.Call("rotate", new JsonObject { ["clockwise"] = parts[1] == "right" }); break;
             case "flip": await engine.Call("flip", new JsonObject { ["horizontally"] = parts[1] == "h" }); break;
             case "format": await Format(parts); break;
+            case "equation":
+                var look = await engine.Call("look", quiet: true);
+                var equation = await Ask(Loc.T("Insert.Equation"), look.Result.Str("equation") ?? "", Loc.T("Common.OK"));
+                if (!string.IsNullOrWhiteSpace(equation)) await engine.Call("equation", new JsonObject { ["text"] = equation });
+                break;
             case "insertAudio": await InsertPicture(true); break;
             case "insertPicture": await InsertPicture(); break;
             case "masterView":

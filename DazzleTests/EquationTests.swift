@@ -392,6 +392,23 @@ struct EquationTests {
         #expect(drawn.count(in: box) { red, _, _, alpha in alpha > 128 && red < 60 } > 10)
     }
 
+    @Test("A composed equation survives a PowerPoint edit")
+    @MainActor func compose() throws {
+        var presentation = Presentation.blank
+        let state = EditorState()
+        state.selectedSlideID = presentation.slides[0].id
+        state.setEquation("sqrt(x^2+y_1)/2", in: &presentation)
+        let id = try #require(state.selectedShapeID)
+        let before = try #require(state.selectedEquation(in: presentation))
+        #expect(before.mathML().contains("mfrac"))
+        #expect(before.mathML().contains("msqrt"))
+        state.setEquation("a^2 + b^2 = c^2", in: &presentation)
+        #expect(state.selectedShapeID == id)
+        let reopened = try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
+        let shape = try #require(reopened.slides[0].shapes.first { $0.text?.hasEquation == true })
+        #expect(shape.text?.plainText == "a^2 + b^2 = c^2")
+    }
+
     @Test("Saving writes the equation and its fallback back as they were read")
     func saves() throws {
         var presentation = Presentation.blank

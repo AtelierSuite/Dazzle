@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import DazzleEngine
 
 /// What the menu bar, the toolbar and the context menus ask of a
@@ -161,6 +162,28 @@ extension DocumentWindowController: NSMenuItemValidation {
     }
 
     // MARK: - Inserting
+
+    @objc func equation(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Insert.Equation")
+        let input = NSTextField(string: state.selectedEquation(in: deck.presentation)?.linearText ?? "")
+        input.placeholderString = "a^2 + b^2 = c^2"
+        input.frame = NSRect(x: 0, y: 100, width: 360, height: 24)
+        let preview = NSHostingView(rootView: EquationPreview(input: input.stringValue))
+        preview.frame = NSRect(x: 0, y: 0, width: 360, height: 92)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 124))
+        view.addSubview(input)
+        view.addSubview(preview)
+        alert.accessoryView = view
+        let token = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: input, queue: .main) { _ in
+            MainActor.assumeIsolated { preview.rootView = EquationPreview(input: input.stringValue) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        alert.addButton(withTitle: String(localized: "Common.OK"))
+        alert.addButton(withTitle: String(localized: "Common.Cancel"))
+        alert.window.initialFirstResponder = input
+        if alert.runModal() == .alertFirstButtonReturn { edit { state.setEquation(input.stringValue, in: &$0) } }
+    }
 
     @objc func insertTextBox(_ sender: Any?) {
         edit { state.insertTextBox(in: &$0) }
@@ -434,7 +457,7 @@ extension DocumentWindowController: NSMenuItemValidation {
             return deck.selectedIndex < presentation.slides.count - 1 && !isInMasterView
         case #selector(nextSlide(_:)):
             return deck.selectedIndex < presentation.slides.count - 1
-        case #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),
+        case #selector(equation(_:)), #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),
              #selector(insertChart(_:)), #selector(drawOnSlide(_:)), #selector(insertMedia(_:)):
             return deck.canEditShapes
         case #selector(formatBold(_:)):
