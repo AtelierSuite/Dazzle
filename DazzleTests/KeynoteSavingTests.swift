@@ -235,6 +235,43 @@ struct KeynoteEditWritingTests {
         #expect(saved.slides[0].shapes.last?.text?.plainText == "Sample")
     }
 
+    @Test("Inserted preset outlines survive as native Keynote paths")
+    @MainActor func presetOutlines() throws {
+        var edited = presentation
+        let state = EditorState()
+        state.selectSlide(edited.slides[0].id)
+        let names = ["ellipse", "triangle", "diamond", "star5", "rightArrow", "wedgeRoundRectCallout"]
+        for name in names { state.insertShape(name, in: &edited) }
+        let saved = try reread(edited)
+        #expect(saved.slides[0].shapes.count == presentation.slides[0].shapes.count + names.count)
+        for shape in saved.slides[0].shapes.suffix(names.count) {
+            guard case .custom(let paths) = shape.geometry else {
+                Issue.record("Expected custom path, got \(shape.geometry)")
+                continue
+            }
+            #expect(!paths.isEmpty)
+        }
+    }
+
+    @Test("Keynote gradient edits preserve colour, position and direction")
+    func gradients() throws {
+        let stops: [Fill.Gradient.Stop] = [.init(position: 0, color: .rgb(0x123456)),
+                                           .init(position: 0.75, color: .rgb(0xabcdef))]
+        for path: Fill.Gradient.Path? in [nil, .circle] {
+            var edited = presentation
+            let i = try index(edited.slides[0], Self.isTurned)
+            edited.slides[0].shapes[i].fill = .gradient(.init(stops: stops, angle: 45, path: path))
+            let saved = try reread(edited)
+            guard case .gradient(let gradient)? = saved.slides[0].shapes[i].fill else {
+                Issue.record("Missing gradient")
+                continue
+            }
+            #expect(gradient.path == path)
+            #expect(gradient.stops == stops)
+            if path == nil { #expect(abs(gradient.angle - 45) < 0.001) }
+        }
+    }
+
     @Test("A new Keynote slide keeps the selected layout")
     @MainActor func newSlide() throws {
         var edited = presentation

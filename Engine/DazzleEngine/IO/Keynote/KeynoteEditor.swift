@@ -396,12 +396,20 @@ private extension KeynoteEditor {
             fields.setBytes(11, Self.reference(data))
             return try archive.append(KeynoteType.image, fields: fields, near: origin.slide, dataReferences: [data])
         }
-        guard case .shape = shape.kind, case .preset(let preset, _) = shape.geometry,
-              ["rect", "roundRect"].contains(preset), shape.text?.hasEquation != true else { throw KeynoteSaveError.unsupportedChange }
+        guard case .shape = shape.kind, case .preset(let preset, let adjustments) = shape.geometry,
+              shape.text?.hasEquation != true else { throw KeynoteSaveError.unsupportedChange }
         var base = ProtoFields()
         base.setBytes(1, drawable.bytes)
         if preset == "roundRect" {
-            base.update(3) { $0.update(4) { $0.setVarint(1, 0); $0.setFloat(2, Float(min(frame.width, frame.height) / 6)) } }
+            let radius = min(frame.width, frame.height) * CGFloat(adjustments["adj"] ?? 16667) / 100_000
+            base.update(3) { $0.update(4) { $0.setVarint(1, 0); $0.setFloat(2, Float(radius)) } }
+        } else if preset != "rect" {
+            guard ["ellipse", "triangle", "diamond", "star5", "rightArrow", "wedgeRoundRectCallout"].contains(preset) else {
+                throw KeynoteSaveError.unsupportedChange
+            }
+            let outline = PresetGeometry.path(preset, adjustments: adjustments, in: CGRect(origin: .zero, size: frame.size))
+            guard !outline.isEmpty else { throw KeynoteSaveError.unsupportedChange }
+            base.update(3) { $0.setBytes(5, Self.bezier(outline, size: frame.size)) }
         }
         fields.setBytes(1, base.bytes)
         fields.setBool(6, shape.isTextBox || shape.placeholder != nil)
@@ -431,6 +439,48 @@ private extension KeynoteEditor {
         }
         try appearance(id, from: blank, to: styled)
         return id
+    }
+
+    private static func bezier(_ outline: CGPath, size: CGSize) -> [UInt8] {
+        var elements: [[UInt8]] = []
+        func add(_ type: UInt64, _ points: CGPoint...) {
+            var element = ProtoFields()
+            element.setVarint(1, type)
+            element.setRepeatedBytes(2, points.map { point in
+                var fields = ProtoFields()
+                fields.setFloat(1, Float(point.x))
+                fields.setFloat(2, Float(point.y))
+                return fields.bytes
+            })
+            elements.append(element.bytes)
+        }
+        #if canImport(CoreGraphics)
+        outline.applyWithBlock { element in
+            let p = element.pointee.points
+            switch element.pointee.type {
+            case .moveToPoint: add(1, p[0])
+            case .addLineToPoint: add(2, p[0])
+            case .addQuadCurveToPoint: add(3, p[0], p[1])
+            case .addCurveToPoint: add(4, p[0], p[1], p[2])
+            case .closeSubpath: add(5)
+            @unknown default: break
+            }
+        }
+        #else
+        for element in outline.elements {
+            switch element {
+            case .move(let p): add(1, p)
+            case .line(let p): add(2, p)
+            case .quadratic(let a, let b): add(3, a, b)
+            case .cubic(let a, let b, let c): add(4, a, b, c)
+            case .close: add(5)
+            }
+        }
+        #endif
+        var result = ProtoFields()
+        result.update(2) { $0.setFloat(1, Float(size.width)); $0.setFloat(2, Float(size.height)) }
+        result.update(3) { $0.setRepeatedBytes(1, elements) }
+        return result.bytes
     }
 
     static func reference(_ id: UInt64) -> [UInt8] {
@@ -477,6 +527,23 @@ private extension KeynoteEditor {
             var fill = ProtoFields()
             switch new.fill {
             case .solid(let value)?: fill.setBytes(1, try Self.color(value))
+            case .gradient(let gradient)?:
+                guard !gradient.stops.isEmpty, gradient.path == nil || gradient.path == .circle,
+                      gradient.tileRect == .zero, gradient.fillToRect == .center, gradient.flip == nil,
+                      !gradient.isScaled, gradient.rotatesWithShape != false else { throw KeynoteSaveError.unsupportedChange }
+                var fields = ProtoFields()
+                fields.setVarint(1, gradient.path == nil ? 0 : 1)
+                fields.setRepeatedBytes(2, try gradient.stops.map { stop in
+                    var item = ProtoFields()
+                    item.setBytes(1, try Self.color(stop.color))
+                    item.setFloat(2, Float(stop.position))
+                    return item.bytes
+                })
+                fields.setFloat(3, 1)
+                if gradient.path == nil {
+                    fields.update(5) { $0.setFloat(2, Float(-gradient.angle * .pi / 180)) }
+                }
+                fill.setBytes(2, fields.bytes)
             case .none?: fill.setBytes(1, try Self.color(.rgb(0, opacity: 0)))
             default: throw KeynoteSaveError.unsupportedChange
             }
