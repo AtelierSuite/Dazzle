@@ -16,7 +16,7 @@ on:
     branches: [main]
     paths: ["Web/**", "Engine/**", "Common/**", ".github/workflows/web.yml"]
   pull_request:
-    paths: ["Web/**", "Engine/**", "Common/**", ".github/workflows/web.yml"]
+    paths: ["Web/**", "Engine/**", "Common/**", "DazzleTests/**", ".github/workflows/web.yml"]
   workflow_dispatch:
 
 concurrency:

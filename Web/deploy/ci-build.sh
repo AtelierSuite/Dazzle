@@ -40,3 +40,5 @@ fi
 
 echo "Testing the engine…"
 node "$WEB/engine/tests/smoke.mjs"
+
+"$WEB/test-wasi.sh"
