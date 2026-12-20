@@ -218,6 +218,34 @@ final class RecordingCanvas: ChartCanvas {
 @Suite("Chart kinds")
 @MainActor
 struct ChartKindTests {
+    @Test("Category names and formatted percentages share a label")
+    func pieLabels() throws {
+        let series = ChartKindFixture.series(0, "Sales", [1, 3], labels: ["A", "B"])
+        let part = ChartKindFixture.part("""
+            <c:pieChart>\(series)<c:dLbls><c:numFmt formatCode="0.0%"/><c:dLblPos val="outEnd"/>
+            <c:showCatName val="1"/><c:showSerName val="1"/><c:showPercent val="1"/></c:dLbls></c:pieChart>
+            """)
+        let chart = try #require(Chart(path: "test", data: part))
+        let deck = Presentation.blank
+        let painter = ChartPainter(chart: chart, style: SlideStyleContext(presentation: deck, slide: deck.slides[0]))
+        let label = painter.label(1, series: try #require(chart.allSeries.first), category: 0, total: 4)
+        #expect(label.contains("Sales, A, 25"))
+        #expect(label.hasSuffix("%"))
+        #expect(chart.labelPosition == "outEnd")
+    }
+
+    @Test("Logarithmic axes place powers of the base at equal distances in reverse order")
+    func reversedAxis() throws {
+        let series = ChartKindFixture.series(0, "Sales", [1, 10, 100])
+        let axes = #"<c:valAx><c:scaling><c:logBase val="10"/><c:orientation val="maxMin"/></c:scaling></c:valAx>"#
+        let chart = try #require(Chart(path: "test", data: ChartKindFixture.part("<c:lineChart>\(series)</c:lineChart>", axes: axes)))
+        let scale = ChartPainter.Scale.nice(low: 1, high: 100).configured(for: chart, values: [1, 10, 100])
+        #expect(scale.ticks == [1, 10, 100])
+        #expect(scale.fraction(1) == 1)
+        #expect(abs(scale.fraction(10) - 0.5) < 0.001)
+        #expect(scale.fraction(100) == 0)
+    }
+
     private func chart(_ data: Data) throws -> Chart {
         try #require(Chart(path: "ppt/charts/chart1.xml", data: data))
     }

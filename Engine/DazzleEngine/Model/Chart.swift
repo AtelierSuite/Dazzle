@@ -225,6 +225,18 @@ public struct Chart: Equatable, Hashable, Sendable {
     public var legendPosition = "r"
     public var showsGridlines = true
     public var showsValueLabels = false
+    public var showsPercent = false
+    public var showsCategory = false
+    public var showsSeries = false
+    public var labelPosition: String?
+    public var labelFormat: String?
+    public var labelSeparator: String?
+    public var valueFormat: String?
+    public var logBase: Double?
+    public var reversedValues = false
+    public var reversedCategories = false
+
+    public var hasDataLabels: Bool { showsValueLabels || showsPercent || showsCategory || showsSeries }
     /// The value axis's limits, where the file fixes them.
     public var minimum: Double?
     public var maximum: Double?
@@ -271,7 +283,12 @@ extension Chart {
         for element in area.children {
             for series in element.children(named: "ser") {
                 let labels = Self.labels(in: series.firstChild(named: "cat"))
-                if !labels.isEmpty, categories.isEmpty { categories = labels }
+                if !labels.isEmpty, categories.isEmpty {
+                    categories = labels
+                    if let cache = series.firstDescendant(atPath: "cat/multiLvlStrRef/multiLvlStrCache") {
+                        categoryLevels = cache.children(named: "lvl").reversed().map { Self.cachedLabels($0) }
+                    }
+                }
                 if let formula = Self.formulas(in: series).first, let sheet = Self.sheetName(in: formula) {
                     sheetName = sheet
                 }
@@ -311,8 +328,23 @@ extension Chart {
         showsGridlines = valueAxis?.firstChild(named: "majorGridlines") != nil
         minimum = valueAxis?.firstChild(named: "scaling")?.firstChild(named: "min")?.attribute("val").flatMap(Double.init)
         maximum = valueAxis?.firstChild(named: "scaling")?.firstChild(named: "max")?.attribute("val").flatMap(Double.init)
-        showsValueLabels = area.children.contains { plot in
-            plot.firstChild(named: "dLbls")?.firstChild(named: "showVal")?.attribute("val") == "1"
+        if let base = valueAxis?.firstDescendant(atPath: "scaling/logBase")?.attribute("val").flatMap(Double.init),
+           (2...1000).contains(base) { logBase = base }
+        valueFormat = valueAxis?.firstChild(named: "numFmt")?.attribute("formatCode")
+        reversedValues = valueAxis?.firstDescendant(atPath: "scaling/orientation")?.attribute("val") == "maxMin"
+        reversedCategories = area.firstDescendant(atPath: "catAx/scaling/orientation")?.attribute("val") == "maxMin"
+        if let labels = area.children.lazy.compactMap({ $0.firstChild(named: "dLbls") ?? $0.firstDescendant(atPath: "ser/dLbls") }).first {
+            func enabled(_ name: String) -> Bool {
+                guard let node = labels.firstChild(named: name) else { return false }
+                return !["0", "false"].contains(node.attribute("val") ?? "1")
+            }
+            showsValueLabels = enabled("showVal")
+            showsCategory = enabled("showCatName")
+            showsSeries = enabled("showSerName")
+            showsPercent = enabled("showPercent")
+            labelPosition = labels.firstChild(named: "dLblPos")?.attribute("val")
+            labelFormat = labels.firstChild(named: "numFmt")?.attribute("formatCode")
+            labelSeparator = labels.firstChild(named: "separator")?.text
         }
         if let view = chart.firstChild(named: "view3D") {
             var view3D = View3D()
@@ -432,9 +464,14 @@ extension Chart {
             ?? element.firstChild(named: "multiLvlStrRef")?.firstChild(named: "multiLvlStrCache")?.firstChild(named: "lvl")
         guard let cache else { return [] }
         let count = cache.firstChild(named: "ptCount")?.attribute("val").flatMap(Int.init) ?? 0
-        var labels = [String](repeating: "", count: count)
+        return cachedLabels(cache, count: count)
+    }
+
+    private static func cachedLabels(_ cache: XMLElement, count: Int = 0) -> [String] {
+        var labels = [String](repeating: "", count: min(max(0, count), 1_048_576))
         for point in cache.children(named: "pt") {
             guard let index = point.attribute("idx").flatMap(Int.init) else { continue }
+            guard (0..<1_048_576).contains(index) else { continue }
             if index >= labels.count { labels += [String](repeating: "", count: index - labels.count + 1) }
             labels[index] = point.firstChild(named: "v")?.text ?? ""
         }
