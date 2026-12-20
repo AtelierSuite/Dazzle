@@ -276,6 +276,20 @@ export class PresentationWindow {
       if (button.dataset.command) button.addEventListener("click", () => this.run(button.dataset.command));
       else button.addEventListener("click", () => openMenu(this.toolbarMenu(button.dataset.menu), button, { opener: button }));
     }
+    toolbar.hidden = readSetting("toolbar", "1") === "0";
+    this.toolbarItems = [...toolbar.querySelectorAll(":scope > button, :scope > .app__text-tools")].map((item) => {
+      const key = "toolbar." + (item.dataset.command ?? item.dataset.menu ?? "text");
+      item.toggleAttribute("data-excluded", readSetting(key, "1") === "0");
+      return {
+        label: item.getAttribute("aria-label"),
+        get checked() { return !item.hasAttribute("data-excluded"); },
+        action: () => {
+          const excluded = item.toggleAttribute("data-excluded");
+          writeSetting(key, excluded ? "0" : "1");
+          this.toolbarOverflow.layout();
+        },
+      };
+    });
     this.toolbarOverflow = attachToolbarOverflow(toolbar, { label: t("Toolbar.More"), before: toolbar.querySelector(".app__play") });
   }
 
@@ -617,8 +631,16 @@ export class PresentationWindow {
       } },
       { label: t("Menu.View"), get items() {
         const current = readSetting("appearance", "");
+        const toolbar = self.root.querySelector("#toolbar");
         return [
           ...self.items("toggleNavigator", "toggleNotes", "toggleInspector", "-", "masterView", "-", "zoomIn", "zoomOut", "zoomToFit", "actualSize", "-"),
+          { label: t("Web.Menu.Toolbar"), checked: !toolbar.hidden, action: () => {
+            toolbar.hidden = !toolbar.hidden;
+            writeSetting("toolbar", toolbar.hidden ? "0" : "1");
+            self.toolbarOverflow.layout();
+          } },
+          { label: t("Web.Menu.CustomizeToolbar"), submenu: self.toolbarItems },
+          { separator: true },
           { label: t("Web.Menu.Appearance"), submenu: [
             { label: t("Web.Appearance.System"), checked: current === "", action: () => self.applyAppearance("") },
             { label: t("Web.Appearance.Light"), checked: current === "light", action: () => self.applyAppearance("light") },
@@ -1031,8 +1053,7 @@ export class PresentationWindow {
     if (closeTablePicker()) return;
     const toolbar = this.root.querySelector("#toolbar");
     const button = toolbar.querySelector('[data-command="insertTable"]');
-    // When the button has moved into the toolbar's » menu, the picker hangs from the toolbar.
-    const anchor = button && !button.hidden && button.getClientRects().length > 0 ? button : toolbar;
+    const anchor = button.getClientRects().length ? button : toolbar.hidden ? this.root.querySelector("#menu-bar") : toolbar;
     openTablePicker(this.root, anchor, { icon, onInsert: (size) => this.insert("insertTable", size) });
   }
 
