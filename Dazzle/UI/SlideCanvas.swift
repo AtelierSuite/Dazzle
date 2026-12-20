@@ -20,6 +20,7 @@ import SwiftUI
 struct SlideCanvas: View {
     @Binding var presentation: Presentation
     @Bindable var state: EditorState
+    let menu: DeckMenuState
     /// Swiping across empty slide moves to the neighbouring slide.
     var onSwipe: (_ forward: Bool) -> Void = { _ in /* No neighbouring slides to move to. */ }
     /// Lift the slide to the top, clear of a panel covering the lower half
@@ -154,6 +155,18 @@ struct SlideCanvas: View {
                         .position(x: fitting.center.x + shown.pan.width, y: fitting.center.y + shown.pan.height)
                         .animation(.snappy(duration: 0.3), value: isRaised)
                 }
+            }
+            .onChange(of: menu.zoom) { _, command in
+                guard let command else { return }
+                menu.zoom = nil
+                let target: CGFloat = switch command {
+                case .zoomIn: viewport.zoom * 1.25
+                case .zoomOut: viewport.zoom / 1.25
+                case .fit: 1
+                case .actual: 1 / fitScale
+                }
+                let zoom = min(max(target, 1), Self.maximumZoom)
+                viewport = Viewport(zoom: zoom, pan: fitting.clamped(viewport.pan, zoom: zoom))
             }
             .coordinateSpace(.named(Self.viewportSpace))
             .simultaneousGesture(magnifyGesture(fitting: fitting), including: state.isDrawing ? .subviews : .all)

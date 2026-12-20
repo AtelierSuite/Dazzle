@@ -80,7 +80,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
+@Observable
+final class DeckMenuState {
+    enum Zoom { case zoomIn, zoomOut, fit, actual }
+    var zoom: Zoom?
+    var navigator = true
+    var equation = ""
+    var editingEquation = false
+    var choosingFile = false
+    var choosingReplacement = false
+    var isPickingTableSize = false
+    var customShows = false
+    var renamingLayout = false
+    var layoutName = ""
+}
+
 struct DeckCommandContext {
+    let menu: DeckMenuState
+    let playCustomShow: (CustomShow.ID) -> Void
     let state: EditorState
     @Binding var presentation: Presentation
     let play: (Int) -> Void
@@ -106,6 +123,17 @@ private struct DeckCommands: Commands {
     var body: some Commands {
         CommandMenu("Menu.Insert") {
             if let deck, deck.state.selectedSlide(in: deck.presentation)?.canEditShapes == true {
+                Button("Menu.Insert.Choose") { deck.menu.choosingFile = true }
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
+                Button("Insert.Equation") {
+                    deck.menu.equation = deck.state.selectedEquation(in: deck.presentation)?.linearText ?? ""
+                    deck.menu.editingEquation = true
+                }
+                Button("ActionBar.Draw") {
+                    deck.state.selectedShapeID = nil
+                    deck.state.presentedPanel = nil
+                    deck.state.isDrawing = true
+                }
                 command("Menu.Insert.TextBox") { $0.insertTextBox(in: &$1) }
                 Menu("Menu.Insert.Shape") {
                     ForEach(ShapeChoice.all, id: \.preset) { choice in
@@ -113,6 +141,8 @@ private struct DeckCommands: Commands {
                     }
                 }
                 Menu("Menu.Insert.Table") {
+                    Button("3 × 4") { deck.state.insertTable(rows: 4, columns: 3, in: &deck.presentation) }
+                    Button("Table.Other") { deck.menu.isPickingTableSize = true }
                     ForEach(2...5, id: \.self) { size in
                         Button("\(size) × \(size)") { deck.state.insertTable(rows: size, columns: size, in: &deck.presentation) }
                     }
@@ -139,8 +169,23 @@ private struct DeckCommands: Commands {
                 command("Menu.Format.Centre", "|") { $0.setAlignment(.center, in: &$1) }
                 command("Menu.Format.AlignRight", "}") { $0.setAlignment(.right, in: &$1) }
                 command("Menu.Format.Justify") { $0.setAlignment(.justified, in: &$1) }
+                command("Format.List.Bullets") { $0.setListStyle($0.listStyle(in: $1) == .bullets ? .none : .bullets, in: &$1) }
+                command("Format.List.Numbers") { $0.setListStyle($0.listStyle(in: $1) == .numbers ? .none : .numbers, in: &$1) }
                 command("Format.Indent", "]") { $0.changeIndent(by: 1, in: &$1) }
                 command("Format.Outdent", "[") { $0.changeIndent(by: -1, in: &$1) }
+            }
+            if let deck, let shape = deck.state.selectedShape(in: deck.presentation),
+               shape.isPicture, shape.isEditable, !deck.state.hasMultipleSelection {
+                if shape.rotation == 0 {
+                    Button("Picture.Crop") {
+                        deck.state.croppingShapeID = deck.state.croppingShapeID == shape.id ? nil : shape.id
+                    }
+                }
+                command("Picture.ResetCrop") { $0.resetCrop(in: &$1) }
+                Button("Picture.Replace") { deck.menu.choosingReplacement = true }
+            }
+            if let deck, deck.state.canEditTheme(in: deck.presentation) {
+                Button("Toolbar.Theme") { deck.state.presentedPanel = .theme }
             }
         }
         CommandMenu("ActionBar.Arrange") {
@@ -149,6 +194,11 @@ private struct DeckCommands: Commands {
                 command("Arrange.Forward", "f", [.command, .shift, .option]) { $0.arrangeSelectedShape(.forward, in: &$1) }
                 command("Arrange.Backward", "b", [.command, .shift, .option]) { $0.arrangeSelectedShape(.backward, in: &$1) }
                 command("Arrange.Back", "b", [.command, .shift]) { $0.arrangeSelectedShape(.back, in: &$1) }
+                if let deck {
+                    Menu("Menu.Arrange.AlignObjects") {
+                        AlignButtons(presentation: deck.$presentation, state: deck.state)
+                    }
+                }
                 command("Arrange.RotateLeft") { $0.rotateSelectedShape(clockwise: false, in: &$1) }
                 command("Arrange.RotateRight") { $0.rotateSelectedShape(clockwise: true, in: &$1) }
                 command("Arrange.FlipHorizontal") { $0.flipSelectedShape(horizontally: true, in: &$1) }
@@ -164,11 +214,57 @@ private struct DeckCommands: Commands {
                         state.addSlide(using: layout, in: &presentation)
                     }
                 }
+                Menu("Menu.Slide.NewWithLayout") {
+                    ForEach(deck.presentation.resources.orderedLayouts, id: \.path) { layout in
+                        Button(layout.name) { deck.state.addSlide(using: layout, in: &deck.presentation) }
+                    }
+                }
+                Button("Toolbar.HeaderFooter") { deck.state.presentedPanel = .headerFooter }
                 command("Slide.Menu.Duplicate") { $0.duplicateSlides(at: slide.id, in: &$1) }
                 command("Slide.Menu.Delete") { $0.deleteSlides(at: slide.id, in: &$1) }
                 command(slide.isHidden ? "Slide.Menu.Show" : "Slide.Menu.Hide") { $0.toggleSlidesHidden(at: slide.id, in: &$1) }
+                let ids = deck.state.slideIDs(for: slide.id, in: deck.presentation)
+                if let first = ids.first.flatMap(deck.presentation.index(of:)),
+                   let last = ids.last.flatMap(deck.presentation.index(of:)) {
+                    command("Slide.Menu.MoveUp") { $0.moveSelection(at: slide.id, before: max(0, first - 1), in: &$1) }
+                        .disabled(first == 0)
+                    command("Slide.Menu.MoveDown") { $0.moveSelection(at: slide.id, before: last + 2, in: &$1) }
+                        .disabled(last + 1 == deck.presentation.slides.count)
+                }
                 Button("Menu.Slide.Previous") { deck.step(false) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
                 Button("Menu.Slide.Next") { deck.step(true) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            }
+            if let deck, deck.presentation.isInMasterView, let slide = deck.state.selectedSlide(in: deck.presentation) {
+                command("MasterView.NewLayout") { $0.addLayout(in: &$1) }
+                if slide.role != .master {
+                    Button("MasterView.Rename") {
+                        deck.menu.layoutName = slide.layoutName ?? ""
+                        deck.menu.renamingLayout = true
+                    }
+                    command("MasterView.Duplicate") { $0.duplicateSlide(slide.id, in: &$1) }
+                    command("MasterView.Delete") { $0.deleteSlide(slide.id, in: &$1) }
+                        .disabled(!deck.state.canDeleteLayout(slide.id, in: deck.presentation))
+                }
+            }
+        }
+        CommandGroup(after: .sidebar) {
+            if let deck {
+                Button("Menu.View.Navigator") { deck.menu.navigator.toggle() }
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+                Button("Menu.View.Inspector") { deck.state.presentedPanel = .format }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Button("Menu.View.Notes") { deck.state.presentedPanel = .notes }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+                command(deck.presentation.isInMasterView ? "MasterView.Close" : "Toolbar.EditMasters", "m", [.command, .option]) {
+                    state, presentation in
+                    state.endEditingText()
+                    if presentation.isInMasterView { state.leaveMasterView(in: &presentation) }
+                    else { state.enterMasterView(in: &presentation) }
+                }.disabled(!deck.presentation.isInMasterView && !deck.presentation.canEditMasters)
+                Button("Menu.View.ZoomIn") { deck.menu.zoom = .zoomIn }.keyboardShortcut(">")
+                Button("Menu.View.ZoomOut") { deck.menu.zoom = .zoomOut }.keyboardShortcut("<")
+                Button("Menu.View.ActualSize") { deck.menu.zoom = .actual }.keyboardShortcut("0")
+                Button("Menu.View.ZoomToFit") { deck.menu.zoom = .fit }.keyboardShortcut("0", modifiers: [.command, .shift])
             }
         }
         CommandMenu("Menu.Play") {
@@ -177,6 +273,14 @@ private struct DeckCommands: Commands {
                     .keyboardShortcut("p", modifiers: [.command, .option])
                 Button("Toolbar.PlayFromStart") { deck.play(0) }
                 Button("Play.Rehearse") { deck.rehearse() }
+                if !deck.presentation.customShows.isEmpty {
+                    Menu("Toolbar.PlayCustomShow") {
+                        ForEach(deck.presentation.customShows) { show in
+                            Button(show.name) { deck.playCustomShow(show.id) }
+                        }
+                    }
+                }
+                Button("Menu.Play.CustomShows") { deck.menu.customShows = true }
                 Button("Menu.Play.PreviewAnimations") { deck.state.previewAnimations(in: deck.presentation) }
             }
         }

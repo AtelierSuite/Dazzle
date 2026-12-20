@@ -9,6 +9,7 @@ struct DeckView: View {
     var fileURL: URL?
 
     @State private var state = EditorState()
+    @State private var menu = DeckMenuState()
     @State private var commands: DeckCommandContext?
     @State private var bottomToolbarInset: CGFloat = 0
     @State private var history = DeckHistory()
@@ -45,14 +46,14 @@ struct DeckView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                if horizontalSizeClass != .compact {
+                if horizontalSizeClass != .compact && menu.navigator {
                     sidebar
                         .frame(width: 216)
                     Divider()
                         .ignoresSafeArea(edges: .bottom)
                 }
                 SlideCanvas(
-                    presentation: presentation, state: state, onSwipe: step,
+                    presentation: presentation, state: state, menu: menu, onSwipe: step,
                     isRaised: state.presentedPanel != nil
                 )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -61,12 +62,12 @@ struct DeckView: View {
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !state.isDrawing {
-                            FloatingActionBar(presentation: presentation, state: state, namespace: panelTransition)
+                            FloatingActionBar(presentation: presentation, state: state, menu: menu, namespace: panelTransition)
                                 .padding(.bottom, 8 + (horizontalSizeClass == .compact ? 0 : bottomToolbarInset))
                         }
                     }
             }
-            if horizontalSizeClass == .compact {
+            if horizontalSizeClass == .compact && menu.navigator {
                 Divider()
                 SlideStrip(presentation: presentation, state: state, play: play) {
                     Group {
@@ -170,9 +171,26 @@ struct DeckView: View {
         } message: {
             Text(state.errorMessage ?? "")
         }
+        .alert("MasterView.Rename", isPresented: $menu.renamingLayout) {
+            TextField("MasterView.Rename", text: $menu.layoutName)
+            Button("Common.Done") {
+                if let id = state.selectedSlideID { state.renameLayout(id, to: menu.layoutName, in: &document.presentation) }
+            }
+            Button("Common.Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $menu.customShows) {
+            NavigationStack {
+                CustomShowsView(presentation: presentation, state: state)
+                    .toolbar { Button("Common.Done") { menu.customShows = false } }
+            }
+            .environment(\.playCustomShow) { id in
+                menu.customShows = false
+                playCustomShow(id)
+            }
+        }
         .focusedSceneValue(\.deckCommands, commands)
         .onAppear {
-            commands = DeckCommandContext(state: state, presentation: presentation, play: play, rehearse: rehearse, step: step)
+            commands = DeckCommandContext(menu: menu, playCustomShow: playCustomShow, state: state, presentation: presentation, play: play, rehearse: rehearse, step: step)
             state.reconcile(with: document.presentation)
             fontSubstitutions = document.presentation.fontSubstitutions
             attachHistory()
