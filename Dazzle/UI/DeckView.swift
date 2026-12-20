@@ -173,6 +173,7 @@ struct DeckView: View {
                 }.navigationTitle("Panel.Theme.Title")
             }
         }
+        .focusedSceneValue(\.deckCommands, DeckCommandContext(state: state, presentation: presentation, play: play, step: step))
         .onAppear {
             state.reconcile(with: document.presentation)
             fontSubstitutions = document.presentation.fontSubstitutions

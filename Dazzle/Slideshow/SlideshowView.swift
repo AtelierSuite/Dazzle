@@ -38,9 +38,14 @@ struct SlideshowView: View {
         case .end:
             session.go(toPosition: session.slideCount - 1)
         default:
-            // "B" blacks the screen, as it does in PowerPoint and Keynote.
-            guard press.characters.lowercased() == "b" || press.characters == "." else { return .ignored }
-            session.toggleBlank()
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            switch press.characters.lowercased() {
+            case "n": session.next()
+            case "p": session.previous()
+            case "q": session.end()
+            case "b", ".", "w": session.toggleBlank()
+            default: return .ignored
+            }
         }
         return .handled
     }
