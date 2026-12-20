@@ -222,15 +222,12 @@ private struct DeckCommands: Commands {
                 Button("Toolbar.HeaderFooter") { deck.state.presentedPanel = .headerFooter }
                 command("Slide.Menu.Duplicate") { $0.duplicateSlides(at: slide.id, in: &$1) }
                 command("Slide.Menu.Delete") { $0.deleteSlides(at: slide.id, in: &$1) }
+                    .disabled(deck.state.slideIDs(for: slide.id, in: deck.presentation).count == deck.presentation.slides.count)
                 command(slide.isHidden ? "Slide.Menu.Show" : "Slide.Menu.Hide") { $0.toggleSlidesHidden(at: slide.id, in: &$1) }
-                let ids = deck.state.slideIDs(for: slide.id, in: deck.presentation)
-                if let first = ids.first.flatMap(deck.presentation.index(of:)),
-                   let last = ids.last.flatMap(deck.presentation.index(of:)) {
-                    command("Slide.Menu.MoveUp") { $0.moveSelection(at: slide.id, before: max(0, first - 1), in: &$1) }
-                        .disabled(first == 0)
-                    command("Slide.Menu.MoveDown") { $0.moveSelection(at: slide.id, before: last + 2, in: &$1) }
-                        .disabled(last + 1 == deck.presentation.slides.count)
-                }
+                command("Slide.Menu.MoveUp") { $0.stepSlides(at: slide.id, forward: false, in: &$1) }
+                    .disabled(!deck.state.canStepSlides(at: slide.id, forward: false, in: deck.presentation))
+                command("Slide.Menu.MoveDown") { $0.stepSlides(at: slide.id, forward: true, in: &$1) }
+                    .disabled(!deck.state.canStepSlides(at: slide.id, forward: true, in: deck.presentation))
                 Button("Menu.Slide.Previous") { deck.step(false) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
                 Button("Menu.Slide.Next") { deck.step(true) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
             }

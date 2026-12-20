@@ -424,13 +424,13 @@ struct SlideNavigator: View {
         Section { sectionMenu(for: slide) }
         Section {
             Button("Slide.Menu.MoveUp", systemImage: axis == .vertical ? "arrow.up" : "arrow.left") {
-                state.moveSlide(slide.id, to: index - 1, in: &presentation)
+                state.stepSlides(at: slide.id, forward: false, in: &presentation)
             }
-            .disabled(index == 0)
+            .disabled(!state.canStepSlides(at: slide.id, forward: false, in: presentation))
             Button("Slide.Menu.MoveDown", systemImage: axis == .vertical ? "arrow.down" : "arrow.right") {
-                state.moveSlide(slide.id, to: index + 1, in: &presentation)
+                state.stepSlides(at: slide.id, forward: true, in: &presentation)
             }
-            .disabled(index == presentation.slides.count - 1)
+            .disabled(!state.canStepSlides(at: slide.id, forward: true, in: presentation))
         }
         Section {
             Button("Slide.Menu.Delete", systemImage: "trash", role: .destructive) {

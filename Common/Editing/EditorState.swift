@@ -76,6 +76,23 @@ final class EditorState {
         }
     }
 
+    func canStepSlides(at id: Slide.ID, forward: Bool, in presentation: Presentation) -> Bool {
+        guard !presentation.isInMasterView, presentation.index(of: id) != nil else { return false }
+        let edge = forward ? presentation.slides.last : presentation.slides.first
+        return !slideIDs(for: id, in: presentation).contains { $0 == edge?.id }
+    }
+
+    func stepSlides(at id: Slide.ID, forward: Bool, in presentation: inout Presentation) {
+        guard canStepSlides(at: id, forward: forward, in: presentation) else { return }
+        var ids = slideIDs(for: id, in: presentation)
+        if forward { ids.reverse() }
+        for item in ids {
+            if let index = presentation.index(of: item) {
+                moveSlide(item, to: index + (forward ? 1 : -1), in: &presentation)
+            }
+        }
+    }
+
     func moveSelection(at id: Slide.ID, before gap: Int, in presentation: inout Presentation) {
         let ids = slideIDs(for: id, in: presentation)
         let moving = Set(ids)

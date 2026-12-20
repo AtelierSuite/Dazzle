@@ -87,14 +87,12 @@ extension DocumentWindowController: NSMenuItemValidation {
 
     @objc func moveSlideEarlier(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        let index = deck.selectedIndex
-        edit { state.moveSlide(id, to: index - 1, in: &$0) }
+        edit { state.stepSlides(at: id, forward: false, in: &$0) }
     }
 
     @objc func moveSlideLater(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        let index = deck.selectedIndex
-        edit { state.moveSlide(id, to: index + 1, in: &$0) }
+        edit { state.stepSlides(at: id, forward: true, in: &$0) }
     }
 
     // MARK: - Master view
@@ -437,7 +435,7 @@ extension DocumentWindowController: NSMenuItemValidation {
         case #selector(deleteSlide(_:)):
             menuItem.title = String(localized: isInMasterView ? "MasterView.Delete" : "Slide.Menu.Delete")
             if isInMasterView { return deck.selectedSlide.map { state.canDeleteLayout($0.id, in: presentation) } ?? false }
-            return presentation.slides.count > 1
+            return deck.selectedSlide.map { state.slideIDs(for: $0.id, in: presentation).count < presentation.slides.count } ?? false
         case #selector(duplicateSlide(_:)):
             menuItem.title = String(localized: isInMasterView ? "MasterView.Duplicate" : "Slide.Menu.Duplicate")
             if isInMasterView { return deck.selectedSlide.map { $0.role != .master } ?? false }
@@ -450,11 +448,11 @@ extension DocumentWindowController: NSMenuItemValidation {
             menuItem.title = String(localized: deck.selectedSlide?.isHidden == true ? "Slide.Menu.Show" : "Slide.Menu.Hide")
             return deck.selectedSlide != nil && !isInMasterView
         case #selector(moveSlideEarlier(_:)):
-            return deck.selectedIndex > 0 && !isInMasterView
+            return deck.selectedSlide.map { state.canStepSlides(at: $0.id, forward: false, in: presentation) } ?? false
         case #selector(previousSlide(_:)):
             return deck.selectedIndex > 0
         case #selector(moveSlideLater(_:)):
-            return deck.selectedIndex < presentation.slides.count - 1 && !isInMasterView
+            return deck.selectedSlide.map { state.canStepSlides(at: $0.id, forward: true, in: presentation) } ?? false
         case #selector(nextSlide(_:)):
             return deck.selectedIndex < presentation.slides.count - 1
         case #selector(equation(_:)), #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),

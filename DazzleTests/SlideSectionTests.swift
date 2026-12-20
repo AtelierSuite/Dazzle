@@ -16,6 +16,22 @@ struct SlideSectionTests {
         return (presentation, state)
     }
 
+    @Test("Moving selected slides one step preserves order and gaps and stops at either end")
+    func steppingSelection() {
+        var (presentation, state) = deck(6)
+        let ids = presentation.slides.map(\.id)
+        state.selectSlides([ids[1], ids[2], ids[4]], primary: ids[2])
+        state.stepSlides(at: ids[1], forward: true, in: &presentation)
+        #expect(presentation.slides.map(\.id) == [ids[0], ids[3], ids[1], ids[2], ids[5], ids[4]])
+        #expect(!state.canStepSlides(at: ids[2], forward: true, in: presentation))
+        state.stepSlides(at: ids[2], forward: true, in: &presentation)
+        state.stepSlides(at: ids[4], forward: false, in: &presentation)
+        #expect(presentation.slides.map(\.id) == ids)
+        state.stepSlides(at: ids[2], forward: false, in: &presentation)
+        #expect(presentation.slides.map(\.id) == [ids[1], ids[2], ids[0], ids[4], ids[3], ids[5]])
+        #expect(!state.canStepSlides(at: ids[4], forward: false, in: presentation))
+    }
+
     @Test("Discontiguous selections move in slide order and remain selected for batch edits")
     func batchEditing() {
         var (presentation, state) = deck(5)
