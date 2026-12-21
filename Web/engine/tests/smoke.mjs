@@ -2687,7 +2687,7 @@ test("keeps a piecewise equation editable through Keynote and Office Math", () =
   assert.match(equation.text.paras[0].runs[0].math, /<mtable>/);
 });
 
-function visibilityProject() {
+function visibilityProject(source = 'Sub Reveal()\r\nWith SlideShowWindows(1).View.Slide.Shapes("Answer")\r\n.Visible = Not .Visible\r\nEnd With\r\nEnd Sub\r\n') {
   const file = Buffer.alloc(22 * 512);
   const word = (offset, value) => file.writeInt32LE(value, offset);
   file.write("d0cf11e0a1b11ae1", "hex");
@@ -2713,10 +2713,84 @@ function visibilityProject() {
     file.set(data, start + 3);
   }
   stream(0, "Root Entry", -2);
-  stream(1, "dir", 2, [26, 0, 7, 0, 0, 0, ...Buffer.from("Module1"), 49, 0, 4, 0, 0, 0, 0, 0, 0, 0]);
-  stream(2, "Module1", 11, Buffer.from('Sub Reveal()\r\nWith SlideShowWindows(1).View.Slide.Shapes("Answer")\r\n.Visible = Not .Visible\r\nEnd With\r\nEnd Sub\r\n'));
+  stream(1, "dir", 2, [25, 0, 7, 0, 0, 0, ...Buffer.from("Module1"), 26, 0, 7, 0, 0, 0, ...Buffer.from("Module1"), 49, 0, 4, 0, 0, 0, 0, 0, 0, 0, 43, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0]);
+  stream(2, "Module1", 11, Buffer.from(source));
   return new Uint8Array(file);
 }
+
+function openQuiz(source, macro) {
+  call("new");
+  const parts = unzip(call("save", { format: "pptx", keep: true }).payload);
+  const project = visibilityProject(source);
+  parts.set("ppt/vbaProject.bin", project);
+  function patch(name, change) {
+    parts.set(name, new TextEncoder().encode(change(new TextDecoder().decode(parts.get(name)))));
+  }
+  patch("ppt/_rels/presentation.xml.rels", xml => xml.replace("</Relationships>",
+    '<Relationship Id="rId100" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>'));
+  patch("[Content_Types].xml", xml => xml.replace("openxmlformats-officedocument.presentationml.presentation.main+xml", "ms-powerpoint.presentation.macroEnabled.main+xml")
+    .replace("</Types>", '<Override PartName="/ppt/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'));
+  patch("ppt/slides/slide1.xml", xml => xml.replace(/<p:cNvPr id="2"[^>]*\/>/, `<p:cNvPr id="2" name="Quiz"><a:hlinkClick action="ppaction://macro?name=${macro}"/></p:cNvPr>`)
+    .replace(/<p:cNvPr id="3"[^>]*\/>/, '<p:cNvPr id="3" name="Answer" hidden="1"/>'));
+  call("open", { name: "Quiz.pptm" }, zip(parts));
+  call("beginShow");
+  return project;
+}
+
+test("plays macros in the slideshow, leaving the presentation alone", () => {
+  openQuiz(`Sub Ask(oShp)\r\nDim reply\r\nreply = InputBox("Name?", "Quiz", "Me")\r\nIf MsgBox("Hi " & reply, vbYesNo) = vbNo Then Exit Sub\r\n
+With SlideShowWindows(1).View.Slide.Shapes("Answer")\r\n.Visible = Not .Visible\r\n.TextFrame.TextRange.Text = reply\r\nEnd With\r\noShp.Left = 12\r\nEnd Sub\r\n`, "Quiz.pptm!Module1.Ask");
+  const slide = call("scene").state.slides[0].id;
+  const target = call("timeline", { slide, playing: true }).result.clickTargets[0];
+  assert.equal(target.macro, "Quiz.pptm!Module1.Ask");
+  const run = (visibility = {}) => call("runMacro", { name: target.macro, slide, shape: target.key, visibility, playing: true }).result;
+  const answer = (args) => call("answerMacro", { ...args, playing: true }).result;
+  const scene = () => call("scene", { slide, playing: true, playback: true }).result;
+
+  assert.equal(run().prompt.default, "Me");
+  const question = answer({ button: 1, text: "Neon" }).prompt;
+  assert.equal(question.text, "Hi Neon");
+  assert.deepEqual(question.buttons, [{ id: 6, title: "Yes" }, { id: 7, title: "No" }]);
+  assert.equal(scene().shapes.length, 1);
+  const shown = answer({ button: 6 });
+  assert.deepEqual([shown.modified, shown.visibility], [true, { 3: true }]);
+  assert.equal(scene().shapes.length, 2);
+  assert.match(JSON.stringify(scene()), /Neon/);
+  assert.equal(scene().shapes[0].x, 12);
+
+  run();
+  answer({ button: 1, text: "Again" });
+  assert.deepEqual(answer({ button: 6 }).visibility, { 3: false });
+  assert.equal(scene().shapes.length, 1);
+
+  const { result, state } = call("scene");
+  assert.equal(result.shapes.length, 1);
+  assert.notEqual(result.shapes[0].x, 12);
+  assert.equal(state.edited, false);
+  call("beginShow");
+  assert.notEqual(scene().shapes[0].x, 12);
+});
+
+test("survives macros that never end, recurse or nest too deeply", () => {
+  const nested = (open, close, count) => open.repeat(count) + "1" + close.repeat(count);
+  for (const [expected, body, more = ""] of [
+    [/stack space/, "Go 1", "Sub Go(n)\r\nGo n + 1\r\nEnd Sub\r\n"],
+    [/stack space/, "Dim n\r\nn = Go(1)", "Function Go(n)\r\nIf True Then\r\nWith ActivePresentation\r\nGo = ((Go((n + 1))) + 1)\r\nEnd With\r\nEnd If\r\nEnd Function\r\n"],
+    [/too much time/, "Do\r\nLoop"],
+    [/too deeply nested/, `Dim n\r\nn = ${nested("(", ")", 1500)}`],
+    [/too deeply nested/, `Dim n\r\nn = ${"-".repeat(3000)}1`],
+    [/Overflow/, "Dim s\r\ns = String(9000000000000000000, 65)"],
+    [/Invalid procedure call/, "ActivePresentation.Slides(1).Shapes(1).Left = 1E+300"],
+  ]) {
+    openQuiz(`Sub Bad()\r\n${body}\r\nEnd Sub\r\n${more}`, "Bad");
+    const slide = call("scene").state.slides[0].id;
+    const { failure, title } = call("runMacro", { name: "Bad", slide, playing: true }).result;
+    assert.ok(title);
+    assert.match(failure, expected);
+  }
+  openQuiz(`Sub Fine()\r\nDim n\r\nn = ${nested("(", ")", 20)}\r\nn = Down(40)\r\nEnd Sub\r\nFunction Down(n)\r\nIf n > 0 Then Down = Down(n - 1)\r\nEnd Function\r\n`, "Fine");
+  assert.equal(call("runMacro", { name: "Fine", slide: call("scene").state.slides[0].id, playing: true }).result.modified, false);
+});
 
 test("keeps visibility buttons out of the editor and preserves their project", () => {
   call("new");

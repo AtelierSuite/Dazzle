@@ -115,6 +115,7 @@ export class Slideshow extends EventTarget {
     const state = this.engine.state;
     const slides = state.slides;
     // Hidden slides are left out, unless every slide is; a custom show plays its own.
+    await this.engine.call("beginShow");
     this.order = await this.engine.call("slideshowOrder", customShow != null ? { customShow } : {});
     if (!this.order.length) this.order = slides.map((slide) => slide.id);
     const startIndex = slides.findIndex((slide) => slide.id === slideID);
@@ -200,6 +201,7 @@ export class Slideshow extends EventTarget {
     if (!this.active) return;
     this.record(null);
     this.active = false;
+    this.macroDialog?.close();
     this.setCamera(false);
     this.transitions?.finish();
     this.animationRun = null;
@@ -242,7 +244,7 @@ export class Slideshow extends EventTarget {
   }
 
   async timeline(id = this.slideID) {
-    if (!this.timelines.has(id)) this.timelines.set(id, await this.engine.call("timeline", { slide: id }));
+    if (!this.timelines.has(id)) this.timelines.set(id, await this.engine.call("timeline", { slide: id, playing: true }));
     return this.timelines.get(id);
   }
 
@@ -431,11 +433,11 @@ export class Slideshow extends EventTarget {
     this.buildStartedAt = built ? -Infinity : performance.now();
     this.stopMedia();
     if (sound) this.playTransitionSound(timeline.sound);
-    const scene = await this.engine.call("scene", { slide: id, playback: this.settings.animations !== false });
+    const scene = await this.engine.call("scene", { slide: id, playing: true, playback: this.settings.animations !== false });
     if (id !== this.slideID) return;
     const transition = withTransition && this.scene && (zoom || timeline.transition > 0)
       ? await this.engine.call("transition", {
-        slide: id, reduceMotion: prefersReducedMotion(), seed: this.position, from: this.sceneID, fromBegun: leftAt, zoom,
+        slide: id, playing: true, reduceMotion: prefersReducedMotion(), seed: this.position, from: this.sceneID, fromBegun: leftAt, zoom,
       })
       : null;
     if (id !== this.slideID) return;
@@ -487,7 +489,7 @@ export class Slideshow extends EventTarget {
   /** The engine's AnimationFrame `elapsed` seconds into the latest step. */
   frame(elapsed) {
     const clicks = Array.from(this.clicks?.values() ?? [], ({ key, count, start }) => ({ key, count, elapsed: (performance.now() - start) / 1000 }));
-    return this.engine.call("frame", { slide: this.slideID, begun: this.builds, elapsed, clicks, visibility: this.visibility, animations: this.settings.animations !== false });
+    return this.engine.call("frame", { slide: this.slideID, playing: true, begun: this.builds, elapsed, clicks, visibility: this.visibility, animations: this.settings.animations !== false });
   }
 
   /** Runs the step now playing, a frame at a time, until it settles. */
@@ -688,7 +690,7 @@ export class Slideshow extends EventTarget {
   // MARK: - Input
 
   key(event) {
-    if (!this.active) return;
+    if (!this.active || this.macroDialog) return;
     if (event.target.closest?.(".presenter__notes textarea")) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     // Q on its own ends the show; with a modifier it is the browser's.
@@ -818,12 +820,8 @@ export class Slideshow extends EventTarget {
           this.visibility[key] = action === "toggle" ? !(this.visibility[key] ?? initial) : action === "show";
         }
         if (target.macro && !(target.visibility?.length)) {
-          const outcome = await this.engine.call("runMacro", { name: target.macro, slide, commit: false });
-          if (outcome?.visibility) Object.assign(this.visibility, outcome.visibility);
-          if (outcome?.navigation) {
-            this.follow(outcome.navigation);
-            return;
-          }
+          await this.runMacro(target.macro, target.key);
+          return;
         }
         this.playStepMedia(target, index);
         this.clicks.set(target.id, { key: target.key, count: index + 1, start, end: duration < 0 ? Infinity : start + duration * 1000 + 50 });
@@ -838,6 +836,100 @@ export class Slideshow extends EventTarget {
     if (!this.isManual) return;
     const timeline = await this.timeline();
     if (this.timings || this.builds < timeline.steps || timeline.onClick) this.next();
+  }
+
+  /** Runs a button's macro, asking what it asks, then shows the slide as the macro left it. */
+  async runMacro(name, shape) {
+    if (this.macroRunning) return;
+    this.macroRunning = true;
+    this.noteActivity();
+    const slide = this.slideID;
+    try {
+      let outcome = await this.engine.call("runMacro", { name, slide, shape, visibility: this.visibility, playing: true });
+      while (outcome?.prompt) {
+        const answer = await this.askForMacro(outcome.prompt);
+        if (!answer || !this.active) return;
+        this.noteActivity();
+        outcome = await this.engine.call("answerMacro", { ...answer, playing: true });
+      }
+      if (!this.active || !outcome) return;
+      if (outcome.failure) {
+        await this.askForMacro({ title: outcome.title, text: outcome.failure, buttons: [{ id: 1, title: this.t("Common.OK") }] });
+        return;
+      }
+      if (outcome.modified) this.timelines.clear();
+      if (slide !== this.slideID) return;
+      Object.assign(this.visibility, outcome.visibility);
+      if (outcome.navigation) {
+        this.follow(outcome.navigation);
+      } else if (outcome.modified) {
+        await this.redrawSlide();
+      }
+    } finally {
+      this.macroRunning = false;
+    }
+  }
+
+  /** Draws the slide again where it is, after a macro changed it. */
+  async redrawSlide() {
+    const id = this.slideID;
+    const scene = await this.engine.call("scene", { slide: id, playing: true, playback: true });
+    if (!this.active || id !== this.slideID) return;
+    this.scene = scene;
+    const elapsed = (performance.now() - this.buildStartedAt) / 1000;
+    const frame = await this.frame(Number.isFinite(elapsed) ? elapsed : 1e6);
+    if (!this.active || id !== this.slideID) return;
+    this.drawLocal(scene, frame, null);
+    this.placeCamera();
+    await this.resend();
+    await this.drawNext();
+    this.updatePresenter();
+    this.animate();
+  }
+
+  /** Resolves with the button chosen and any text typed, or null when the show ends first. */
+  askForMacro({ title, text, buttons, link, default: value }) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "slideshow__macro";
+      const form = document.createElement("form");
+      form.method = "dialog";
+      const message = document.createElement("p");
+      message.textContent = text;
+      if (title) {
+        const heading = document.createElement("h2");
+        heading.textContent = title;
+        form.append(heading);
+        dialog.setAttribute("aria-label", title);
+      }
+      form.append(message);
+      let field = null;
+      if (value != null) {
+        field = document.createElement("input");
+        field.value = value;
+        field.setAttribute("aria-label", text);
+        form.append(field);
+      }
+      for (const { id, title: label } of buttons) {
+        const button = document.createElement("button");
+        button.textContent = label;
+        button.value = String(id);
+        // The browser only opens a window while the click still counts.
+        if (link && id === 1) button.onclick = () => window.open(link, "_blank", "noopener");
+        form.append(button);
+      }
+      dialog.append(form);
+      const cancel = buttons.find(({ id }) => id === 2) ?? buttons.at(-1);
+      dialog.onclose = () => {
+        const button = Number(dialog.returnValue) || cancel.id;
+        dialog.remove();
+        this.macroDialog = null;
+        resolve(this.active ? { button, text: field && button === 1 ? field.value : undefined } : null);
+      };
+      this.macroDialog = dialog;
+      this.view.append(dialog);
+      dialog.showModal();
+    });
   }
 
   follow(link) {
@@ -876,7 +968,8 @@ export class Slideshow extends EventTarget {
     if (!this.scene) return;
     const media = {};
     for (const path of sceneMedia(this.scene)) media[path] = await this.media.blob(path);
-    const frame = await this.frame((performance.now() - this.buildStartedAt) / 1000);
+    const elapsed = (performance.now() - this.buildStartedAt) / 1000;
+    const frame = await this.frame(Number.isFinite(elapsed) ? elapsed : 1e6);
     this.post({ type: "show", scene: this.scene, frame, media, label: this.slideLabel(this.sceneID), number: this.position + 1, count: this.order.length });
     if (this.blanked) this.post({ type: "blank", on: true });
   }
@@ -1071,10 +1164,10 @@ export class Slideshow extends EventTarget {
       this.upcoming = null;
       return;
     }
-    const scene = await this.engine.call("scene", { slide: id });
+    const scene = await this.engine.call("scene", { slide: id, playing: true });
     // The next slide as it first appears: animations that wait for a tap haven't happened yet.
     const timeline = await this.timeline(id);
-    const frame = await this.engine.call("frame", { slide: id, begun: timeline.initial, elapsed: 1e6 });
+    const frame = await this.engine.call("frame", { slide: id, playing: true, begun: timeline.initial, elapsed: 1e6 });
     const slide = this.drawer.draw(scene);
     this.nextStage.replaceChildren(slide);
     this.upcoming = slide;
