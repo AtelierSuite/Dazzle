@@ -104,7 +104,13 @@ public sealed partial class SlideshowWindow : Window
             else if (point.IsRightButtonPressed) _ = Previous();
         };
         AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-        _ = ShowSlide(false, false);
+        _ = Begin();
+    }
+
+    async Task Begin()
+    {
+        await engine.Call("beginShow", quiet: true);
+        await ShowSlide(false, false);
     }
 
 #if DEBUG
@@ -181,7 +187,7 @@ public sealed partial class SlideshowWindow : Window
     async Task<JsonElement> Timeline(string id)
     {
         if (timelines.TryGetValue(id, out var known)) return known;
-        var result = await engine.Call("timeline", new JsonObject { ["slide"] = id }, quiet: true);
+        var result = await engine.Call("timeline", new JsonObject { ["slide"] = id, ["playing"] = true }, quiet: true);
         return timelines[id] = result.Ok ? result.Result : default;
     }
 
@@ -261,7 +267,7 @@ public sealed partial class SlideshowWindow : Window
         var timeline = await Timeline(id);
         if (!scenes.ContainsKey(id))
         {
-            var result = await engine.Call("scene", new JsonObject { ["slide"] = id, ["playback"] = true }, quiet: true);
+            var result = await engine.Call("scene", new JsonObject { ["slide"] = id, ["playing"] = true, ["playback"] = true }, quiet: true);
             if (result.Ok) scenes[id] = result.Result;
         }
         if (mine != turn || closed || !scenes.TryGetValue(id, out var arriving)) return;
@@ -272,7 +278,7 @@ public sealed partial class SlideshowWindow : Window
             var reduce = !ForceMotion && !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
             var result = await engine.Call("transition", new JsonObject
             {
-                ["slide"] = id, ["reduceMotion"] = reduce, ["seed"] = index, ["from"] = shown, ["fromBegun"] = leftAt,
+                ["slide"] = id, ["playing"] = true, ["reduceMotion"] = reduce, ["seed"] = index, ["from"] = shown, ["fromBegun"] = leftAt,
             }, quiet: true);
             if (mine != turn || closed) return;
             if (result.Ok && result.Result.ValueKind == JsonValueKind.Object) next = Read(result.Result, leaving, frame);
@@ -281,7 +287,7 @@ public sealed partial class SlideshowWindow : Window
         clicks.Clear();
         visibility.Clear();
         builds = built ? Count(timeline, "steps") : Count(timeline, "initial");
-        var opening = await engine.Call("frame", new JsonObject { ["slide"] = id, ["begun"] = builds, ["elapsed"] = built ? 1e6 : 0 }, quiet: true);
+        var opening = await engine.Call("frame", new JsonObject { ["slide"] = id, ["playing"] = true, ["begun"] = builds, ["elapsed"] = built ? 1e6 : 0 }, quiet: true);
         if (mine != turn || closed) return;
         EndTransition();
         StopMedia();
@@ -382,6 +388,11 @@ public sealed partial class SlideshowWindow : Window
             if (visibility[key]?.GetValue<bool>() == false) continue;
             var local = Vector2.Transform(new Vector2((float)x, (float)y), inverse);
             if (!target.Box().Contains(new Point(local.X, local.Y))) continue;
+            if (target.Str("macro") is string macro && !target.Items("visibility").Any())
+            {
+                _ = RunMacro(macro, key);
+                return true;
+            }
             var durations = target.Items("durations").ToList();
             if (durations.Count == 0) continue;
             var step = clicks.TryGetValue(key, out var last) ? last.Count % durations.Count : 0;
@@ -398,6 +409,102 @@ public sealed partial class SlideshowWindow : Window
             return true;
         }
         return ButtonAt(slide.Items("shapes"), new Vector2((float)x, (float)y), frame?.Get("shapes")) is JsonElement link && Follow(link);
+    }
+
+    // MARK: - Macros
+
+    bool runningMacro;
+
+    async Task RunMacro(string name, string shape)
+    {
+        if (runningMacro || shown is not string id) return;
+        runningMacro = true;
+        try
+        {
+            var result = await engine.Call("runMacro", new JsonObject
+            {
+                ["name"] = name, ["slide"] = id, ["shape"] = shape, ["visibility"] = visibility.DeepClone(), ["playing"] = true,
+            }, quiet: true);
+            while (!closed && result.Ok && result.Result.ValueKind == JsonValueKind.Object && result.Result.Get("prompt") is JsonElement prompt)
+            {
+                var answer = await AskForMacro(prompt);
+                if (closed) return;
+                answer["playing"] = true;
+                result = await engine.Call("answerMacro", answer, quiet: true);
+            }
+            if (closed || !result.Ok || result.Result.ValueKind != JsonValueKind.Object) return;
+            var outcome = result.Result;
+            if (outcome.Str("failure") is string failure)
+            {
+                if (Content is FrameworkElement root)
+                    await new ContentDialog { XamlRoot = root.XamlRoot, Title = outcome.Str("title"), Content = failure, CloseButtonText = Loc.T("Common.OK") }.ShowAsync();
+                return;
+            }
+            var modified = outcome.Flag("modified");
+            if (modified)
+            {
+                scenes.Clear();
+                timelines.Clear();
+            }
+            if (shown != id) return;
+            if (outcome.Get("visibility") is JsonElement { ValueKind: JsonValueKind.Object } changes)
+                foreach (var change in changes.EnumerateObject()) visibility[change.Name] = change.Value.GetBoolean();
+            if (outcome.Get("navigation") is JsonElement link) Follow(link);
+            else if (modified) await Redraw(id);
+        }
+        finally
+        {
+            runningMacro = false;
+        }
+    }
+
+    async Task Redraw(string id)
+    {
+        var mine = turn;
+        await Timeline(id);
+        var changed = await engine.Call("scene", new JsonObject { ["slide"] = id, ["playing"] = true, ["playback"] = true }, quiet: true);
+        if (mine != turn || closed || !changed.Ok) return;
+        scene = scenes[id] = changed.Result;
+        while (asking) await Task.Delay(15);
+        if (mine != turn || closed) return;
+        await Ask();
+        PlaceMedia();
+    }
+
+    async Task<JsonObject> AskForMacro(JsonElement prompt)
+    {
+        var buttons = prompt.Items("buttons").Select(button => (Id: (int)button.Num("id"), Title: button.Str("title") ?? "")).ToList();
+        var fallback = buttons.Any(button => button.Id == 2) ? 2 : buttons[^1].Id;
+        if (Content is not FrameworkElement root) return new JsonObject { ["button"] = fallback };
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new TextBlock { Text = prompt.Str("text") ?? "", TextWrapping = TextWrapping.Wrap });
+        TextBox? field = null;
+        if (prompt.Str("default") is string text)
+        {
+            field = new TextBox { Text = text };
+            panel.Children.Add(field);
+        }
+        // A dialog's close button is the one Escape presses.
+        var close = buttons.Single(button => button.Id == fallback);
+        var others = buttons.Where(button => button.Id != fallback).ToList();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root.XamlRoot, Title = prompt.Str("title") is { Length: > 0 } title ? title : null, Content = panel,
+            CloseButtonText = close.Title, DefaultButton = others.Count > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
+        };
+        if (others.Count > 0) dialog.PrimaryButtonText = others[0].Title;
+        if (others.Count > 1) dialog.SecondaryButtonText = others[1].Title;
+        var chosen = await dialog.ShowAsync() switch
+        {
+            ContentDialogResult.Primary => others[0].Id,
+            ContentDialogResult.Secondary => others[1].Id,
+            _ => fallback,
+        };
+        if (chosen == 1 && prompt.Str("link") is string link && Uri.TryCreate(link, UriKind.Absolute, out var uri))
+            await Launcher.LaunchUriAsync(uri);
+        var answer = new JsonObject { ["button"] = chosen };
+        if (chosen == 1 && field != null) answer["text"] = field.Text;
+        return answer;
     }
 
     // MARK: - Frames
@@ -427,7 +534,7 @@ public sealed partial class SlideshowWindow : Window
         var requested = Now;
         foreach (var (key, click) in clicks)
             triggers.Add(new JsonObject { ["key"] = key, ["count"] = click.Count, ["elapsed"] = requested - click.Start });
-        var result = await engine.Call("frame", new JsonObject { ["slide"] = id, ["begun"] = builds, ["elapsed"] = elapsed, ["clicks"] = triggers, ["visibility"] = visibility.DeepClone() }, quiet: true);
+        var result = await engine.Call("frame", new JsonObject { ["slide"] = id, ["playing"] = true, ["begun"] = builds, ["elapsed"] = elapsed, ["clicks"] = triggers, ["visibility"] = visibility.DeepClone() }, quiet: true);
         asking = false;
         if (mine != turn || closed) return;
         foreach (var (key, click) in clicks.ToArray())
