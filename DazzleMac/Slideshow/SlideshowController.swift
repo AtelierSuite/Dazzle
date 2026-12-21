@@ -18,6 +18,7 @@ final class SlideshowController {
     private weak var editorWindow: NSWindow?
     private weak var deck: Deck?
     private var observing: Observing?
+    private var macroAlert: NSAlert?
     private var previousOptions: NSApplication.PresentationOptions = []
 
     var isPresenting: Bool { session.isPresenting }
@@ -68,8 +69,57 @@ final class SlideshowController {
         }
         NSCursor.setHiddenUntilMouseMoves(true)
         observing = Observing { [weak self] in
-            guard let self, !self.session.isPresenting else { return }
-            self.tearDown()
+            guard let self else { return }
+            let (prompt, failure) = (self.session.macroPrompt, self.session.macroFailure)
+            if !self.session.isPresenting {
+                self.tearDown()
+            } else if let prompt {
+                self.ask(prompt)
+            } else if let failure {
+                self.report(failure)
+            }
+        }
+    }
+
+    private func ask(_ prompt: MacroPrompt) {
+        guard macroAlert == nil, let window = presenterWindow ?? audienceWindow else { return }
+        let alert = NSAlert()
+        alert.messageText = prompt.title.isEmpty ? prompt.text : prompt.title
+        alert.informativeText = prompt.title.isEmpty ? "" : prompt.text
+        for button in prompt.buttons {
+            let added = alert.addButton(withTitle: button.title)
+            if button == .cancel { added.keyEquivalent = "\u{1b}" }
+        }
+        var field: NSTextField?
+        if let text = prompt.defaultText {
+            let input = NSTextField(string: text)
+            input.frame = CGRect(x: 0, y: 0, width: 260, height: 24)
+            alert.accessoryView = input
+            alert.window.initialFirstResponder = input
+            field = input
+        }
+        show(alert, on: window) { [weak self] index in
+            guard let self, prompt.buttons.indices.contains(index) else { return }
+            let button = prompt.buttons[index]
+            if button == .ok, let link = prompt.link { NSWorkspace.shared.open(link) }
+            session.answerMacro(button: button.rawValue, text: button == .ok ? field?.stringValue : nil)
+        }
+    }
+
+    private func report(_ failure: String) {
+        guard macroAlert == nil, let window = presenterWindow ?? audienceWindow else { return }
+        let alert = NSAlert()
+        alert.messageText = MacroExecutionResult.failureTitle
+        alert.informativeText = failure
+        show(alert, on: window) { [weak self] _ in self?.session.dismissMacroFailure() }
+    }
+
+    private func show(_ alert: NSAlert, on window: NSWindow, then finish: @escaping (Int) -> Void) {
+        macroAlert = alert
+        NSCursor.setHiddenUntilMouseMoves(false)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.macroAlert = nil
+            finish(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)
         }
     }
 
@@ -82,6 +132,8 @@ final class SlideshowController {
         clockTimer = nil
         observing?.cancel()
         observing = nil
+        if let sheet = macroAlert?.window { sheet.sheetParent?.endSheet(sheet) }
+        macroAlert = nil
         audienceWindow?.orderOut(nil)
         presenterWindow?.orderOut(nil)
         audienceWindow = nil
