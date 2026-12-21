@@ -10,7 +10,7 @@ Presentation app that opens, edits, plays and saves PowerPoint presentations, an
 
 The engine is a Swift package (`Engine/Package.swift`) that the Xcode project, `Dazzle.xcodeproj`, compiles in place, and the web build depends on.
 
-## Working with presentations in 2.0
+## Working with presentations in 27.0
 
 - Choose **SmartArt** and enter one item per line. Indent children with two spaces. Choose from 14 layouts. Moving items between levels or switching layouts retains matching nodes’ custom fills, text formatting and the diagram’s color and style parts. Place the cursor on an item and use the arrows to move it with its children, even when several items have the same label. Use the indent controls to change its level.
 - When a Keynote chart has an unknown type and a readable grid, Dazzle shows an editable approximation and flags it on import. Editing values and labels keeps the original chart type and series direction when saving back to Keynote. Charts without readable data retain their place on the slide. Older Keynote charts support same-size edits to series names, labels and values. Editing a chart that shares its grid gives it a separate copy.
