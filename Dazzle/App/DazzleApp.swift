@@ -261,7 +261,7 @@ private struct DeckCommands: Commands {
                 }
             }
         }
-        CommandGroup(after: .sidebar) {
+        CommandGroup(replacing: .sidebar) {
             if let deck {
                 Button("Menu.View.Navigator") { deck.menu.navigator.toggle() }
                     .keyboardShortcut("s", modifiers: [.command, .control])
