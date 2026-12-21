@@ -25,7 +25,7 @@ public enum VBALibrary {
             guard start <= characters.count else { return .string("") }
             let length = try call.optionalInteger(2) ?? characters.count
             guard length >= 0 else { throw VBAError.invalidCall }
-            return .string(String(characters[(start - 1)..<min(characters.count, start - 1 + length)]))
+            return .string(String(characters[(start - 1)...].prefix(length)))
         case "instr", "instrb":
             // InStr([start,] string1, string2[, compare]): the start is optional
             // and comes first, and a comparison mode needs it, so three or
@@ -46,17 +46,14 @@ public enum VBALibrary {
             let needle = Array(try call.string(1))
             var start = try call.optionalInteger(2) ?? -1
             if start == -1 { start = haystack.count }
+            guard start >= 0 else { throw VBAError.invalidCall }
             let textCompare = try call.optionalInteger(3) == 1
             guard !needle.isEmpty else { return .integer(start) }
-            var position = min(start, haystack.count) - needle.count
-            while position >= 0 {
-                let slice = String(haystack[position..<(position + needle.count)])
-                if VBAOperators.compareText(slice, String(needle), textCompare: textCompare) == .orderedSame {
-                    return .integer(position + 1)
-                }
-                position -= 1
+            let searched = Array(haystack.prefix(start).reversed())
+            guard let position = occurrences(of: needle.reversed(), in: searched, limit: 1, textCompare: textCompare).first else {
+                return .integer(0)
             }
-            return .integer(0)
+            return .integer(searched.count - position - needle.count + 1)
         case "replace":
             let text = try call.string(0)
             let find = try call.string(1)
@@ -64,16 +61,22 @@ public enum VBALibrary {
             let start = try call.optionalInteger(3) ?? 1
             let count = try call.optionalInteger(4) ?? -1
             let textCompare = try call.optionalInteger(5) == 1
-            return .string(replace(text, find, replacement, start: start, count: count, textCompare: textCompare))
+            return .string(try replace(text, find, replacement, start: start, count: count, textCompare: textCompare))
         case "split":
             let text = try call.string(0)
             let delimiter = try call.optionalString(1) ?? " "
             let limit = try call.optionalInteger(2) ?? -1
             guard !text.isEmpty else { return .array(VBAArray.empty(of: .string)) }
-            var parts = delimiter.isEmpty ? [text] : text.components(separatedBy: delimiter)
-            if limit > 0, parts.count > limit {
-                parts = Array(parts.prefix(limit - 1)) + [parts.dropFirst(limit - 1).joined(separator: delimiter)]
+            let characters = Array(text)
+            var parts: [String] = []
+            var position = 0
+            if !delimiter.isEmpty, limit != 1 {
+                for found in occurrences(of: Array(delimiter), in: characters, limit: limit > 0 ? limit - 1 : .max) {
+                    parts.append(String(characters[position..<found]))
+                    position = found + delimiter.count
+                }
             }
+            parts.append(String(characters[position...]))
             var array = VBAArray(parts.map { .string($0) })
             array.elementType = .string
             return .array(array)
@@ -94,14 +97,14 @@ public enum VBALibrary {
                                                  textCompare: try call.optionalInteger(2) == 1)
             return .integer(order.rawValue)
         case "strreverse": return .string(String(try call.string(0).reversed()))
-        case "space", "space$": return .string(String(repeating: " ", count: max(0, try call.integer(0))))
+        case "space", "space$": return .string(try repeated(" ", call.integer(0)))
         case "string", "string$":
-            let count = max(0, try call.integer(0))
+            let count = try call.integer(0)
             let source = try call.raw(1)
             let character: String
             if case .string(let text) = source { character = String(text.prefix(1)) }
             else { character = String(UnicodeScalar(UInt8(truncatingIfNeeded: try source.asInteger()))) }
-            return .string(String(repeating: character, count: count))
+            return .string(try repeated(character, count))
         case "chr", "chrw", "chr$", "chrw$":
             let code = try call.integer(0)
             guard let scalar = UnicodeScalar(UInt32(truncatingIfNeeded: code & 0xFFFF)) else { throw VBAError.invalidCall }
@@ -150,7 +153,7 @@ public enum VBALibrary {
         // MARK: Maths
         case "abs":
             let value = try call.scalar(0)
-            if case .integer(let number) = value { return .integer(abs(number)) }
+            if case .integer(let number) = value { return number == .min ? .double(-Double(number)) : .integer(abs(number)) }
             if case .null = value { return .null }
             return .double(abs(try value.asDouble()))
         case "sgn":
@@ -183,7 +186,7 @@ public enum VBALibrary {
         case "cos": return .double(cos(try call.scalar(0).asDouble()))
         case "tan": return .double(tan(try call.scalar(0).asDouble()))
         case "atn": return .double(atan(try call.scalar(0).asDouble()))
-        case "rnd": return .double(Double.random(in: 0..<1))
+        case "rnd": return .double(interpreter.random())
 
         // MARK: Conversion
         case "cbool": return .boolean(try call.scalar(0).asBoolean())
@@ -259,13 +262,13 @@ public enum VBALibrary {
             return .integer(palette[index])
 
         // MARK: Dates
-        case "now": return .date(VBADate.serial(Date()) + localOffset)
-        case "date", "date$": return .date((VBADate.serial(Date()) + localOffset).rounded(.down))
+        case "now": return .date(VBADate.serial(interpreter.now()) + localOffset)
+        case "date", "date$": return .date((VBADate.serial(interpreter.now()) + localOffset).rounded(.down))
         case "time", "time$":
-            let now = VBADate.serial(Date()) + localOffset
+            let now = VBADate.serial(interpreter.now()) + localOffset
             return .date(now - now.rounded(.down))
         case "timer":
-            let now = VBADate.serial(Date()) + localOffset
+            let now = VBADate.serial(interpreter.now()) + localOffset
             return .double(((now - now.rounded(.down)) * 86_400 * 100).rounded() / 100)
         case "year": return .integer(VBADate.components(try call.scalar(0).asDate()).year!)
         case "month": return .integer(VBADate.components(try call.scalar(0).asDate()).month!)
@@ -276,14 +279,15 @@ public enum VBALibrary {
         case "weekday":
             let weekday = VBADate.components(try call.scalar(0).asDate()).weekday!
             let first = try call.optionalInteger(1) ?? 1
+            guard (0...7).contains(first) else { throw VBAError.invalidCall }
             return .integer((weekday - (first == 0 ? 1 : first) + 7) % 7 + 1)
         case "dateserial":
             guard let serial = VBADate.serial(year: try call.integer(0), month: try call.integer(1),
                                               day: try call.integer(2)) else { throw VBAError.invalidCall }
             return .date(serial)
         case "timeserial":
-            let seconds = try call.integer(0) * 3600 + call.integer(1) * 60 + call.integer(2)
-            return .date(Double(seconds) / 86_400)
+            let seconds = try Double(call.integer(0)) * 3600 + Double(call.integer(1)) * 60 + Double(call.integer(2))
+            return .date(seconds / 86_400)
         case "dateadd":
             return .date(try dateAdd(call.string(0), call.scalar(1).asDouble(), call.scalar(2).asDate()))
         case "datediff":
@@ -334,12 +338,12 @@ public enum VBALibrary {
             let prompt = try call.string(0, "Prompt")
             let buttons = try call.optionalInteger(1, "Buttons") ?? 0
             let title = try call.optionalString(2, "Title")
-            return .integer(interpreter.host?.messageBox(prompt: prompt, buttons: buttons, title: title) ?? 1)
+            return .integer(try interpreter.host?.messageBox(prompt: prompt, buttons: buttons, title: title) ?? 1)
         case "inputbox":
             let prompt = try call.string(0, "Prompt")
             let title = try call.optionalString(1, "Title")
             let defaultText = try call.optionalString(2, "Default") ?? ""
-            return .string(interpreter.host?.inputBox(prompt: prompt, title: title, defaultText: defaultText) ?? "")
+            return .string(try interpreter.host?.inputBox(prompt: prompt, title: title, defaultText: defaultText) ?? "")
         case "createobject":
             let className = try call.string(0)
             guard let object = createObject(className) ?? interpreter.host?.createObject(className, in: interpreter)
@@ -358,12 +362,12 @@ public enum VBALibrary {
             guard let url = openableURL(target) else {
                 throw VBAError(number: 445, String(localized: "Macro.Unavailable.Shell", bundle: .engine))
             }
-            guard interpreter.host?.openURL(url) == true else { throw VBAFileSystem.permissionDenied }
+            guard try interpreter.host?.openURL(url) == true else { throw VBAFileSystem.permissionDenied }
             return .double(1)
         case "sendkeys":
             // Keystrokes cannot be typed into another app, so the user is
             // shown them instead, to type or paste where they were meant to go.
-            interpreter.host?.showSendKeys(try call.string(0, "String"))
+            try interpreter.host?.showSendKeys(call.string(0, "String"))
             return .empty
         case "getobject":
             throw VBAError(number: 445, String(localized: "Macro.Unavailable.GetObject", bundle: .engine))
@@ -627,28 +631,60 @@ public enum VBALibrary {
         let characters = Array(haystack)
         guard start <= characters.count + 1 else { return 0 }
         if needle.isEmpty { return start }
-        let options: String.CompareOptions = textCompare ? [.caseInsensitive] : [.literal]
-        let suffix = String(characters[(start - 1)...])
-        guard let range = suffix.range(of: needle, options: options) else { return 0 }
-        return start + suffix.distance(from: suffix.startIndex, to: range.lowerBound)
+        let found = occurrences(of: Array(needle), in: Array(characters[(start - 1)...]), limit: 1, textCompare: textCompare)
+        return found.first.map { $0 + start } ?? 0
+    }
+
+    /// Where `needle` appears without overlapping, by Knuth–Morris–Pratt so that no text takes quadratic time.
+    private static func occurrences(
+        of needle: [Character], in haystack: [Character], limit: Int = .max, textCompare: Bool = false
+    ) -> [Int] {
+        func folded(_ text: [Character]) -> [String] { text.map { textCompare ? $0.lowercased() : String($0) } }
+        guard !needle.isEmpty, needle.count <= haystack.count, limit > 0 else { return [] }
+        let needle = folded(needle), haystack = folded(haystack)
+        var fallback = [0]
+        var matched = 0
+        for index in needle.indices.dropFirst() {
+            while matched > 0, needle[index] != needle[matched] { matched = fallback[matched - 1] }
+            if needle[index] == needle[matched] { matched += 1 }
+            fallback.append(matched)
+        }
+        var found: [Int] = []
+        matched = 0
+        for index in haystack.indices {
+            while matched > 0, haystack[index] != needle[matched] { matched = fallback[matched - 1] }
+            if haystack[index] == needle[matched] { matched += 1 }
+            guard matched == needle.count else { continue }
+            found.append(index - needle.count + 1)
+            if found.count == limit { break }
+            matched = 0
+        }
+        return found
+    }
+
+    static let maximumStringLength = 1_000_000
+
+    private static func repeated(_ text: String, _ count: Int) throws -> String {
+        guard count >= 0 else { throw VBAError.invalidCall }
+        guard count <= maximumStringLength else { throw VBAError.outOfStringSpace }
+        return String(repeating: text, count: count)
     }
 
     private static func replace(_ text: String, _ find: String, _ replacement: String, start: Int, count: Int,
-                                textCompare: Bool) -> String {
+                                textCompare: Bool) throws -> String {
         let characters = Array(text)
         guard start >= 1, start <= characters.count + 1 else { return "" }
         // Replace returns the string from `start` on, not the whole string.
-        var remaining = String(characters[(start - 1)...])
-        guard !find.isEmpty else { return remaining }
-        let options: String.CompareOptions = textCompare ? [.caseInsensitive] : [.literal]
+        let source = Array(characters[(start - 1)...])
+        let needle = Array(find)
         var result = ""
-        var replaced = 0
-        while count < 0 || replaced < count, let range = remaining.range(of: find, options: options) {
-            result += remaining[..<range.lowerBound] + replacement
-            remaining = String(remaining[range.upperBound...])
-            replaced += 1
+        var position = 0
+        for found in occurrences(of: needle, in: source, limit: count < 0 ? .max : count, textCompare: textCompare) {
+            result += String(source[position..<found]) + replacement
+            guard result.utf8.count <= maximumStringLength else { throw VBAError.outOfStringSpace }
+            position = found + needle.count
         }
-        return result + remaining
+        return result + String(source[position...])
     }
 
     /// `Val` reads as much of a number as it can from the start, ignoring spaces.
@@ -680,8 +716,8 @@ public enum VBALibrary {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = grouping
-        formatter.minimumFractionDigits = max(0, digits)
-        formatter.maximumFractionDigits = max(0, digits)
+        formatter.minimumFractionDigits = min(max(0, digits), 99)
+        formatter.maximumFractionDigits = min(max(0, digits), 99)
         return formatter.string(from: NSNumber(value: value)) ?? VBAValue.format(value)
     }
 
@@ -746,7 +782,9 @@ public enum VBALibrary {
 
     private static func dateAdd(_ interval: String, _ amount: Double, _ serial: Double) throws -> Double {
         let date = VBADate.date(serial)
+        guard abs(amount) < 1e12 else { throw VBAError.invalidCall }
         let whole = Int(amount.rounded(.towardZero))
+        if !["h", "n", "s"].contains(interval.lowercased()), abs(whole) > 4_000_000 { throw VBAError.invalidCall }
         let component: Calendar.Component
         var count = whole
         switch interval.lowercased() {
@@ -767,6 +805,7 @@ public enum VBALibrary {
     }
 
     private static func dateDiff(_ interval: String, _ first: Double, _ second: Double) throws -> Int {
+        guard abs(first) < 1e7, abs(second) < 1e7 else { throw VBAError.overflow }
         let a = VBADate.components(first)
         let b = VBADate.components(second)
         switch interval.lowercased() {
@@ -1013,6 +1052,21 @@ public final class VBARegExp: VBAObject {
         }
     }
 
+    /// Some patterns take practically forever to fail, so matching stops when the macro would.
+    private func find(
+        _ regex: NSRegularExpression, in text: String, range: NSRange, all: Bool, _ interpreter: VBAInterpreter
+    ) throws -> [NSTextCheckingResult] {
+        var found: [NSTextCheckingResult] = []
+        var isCancelled = false
+        regex.enumerateMatches(in: text, options: .reportProgress, range: range) { match, _, stop in
+            if let match { found.append(match) }
+            isCancelled = interpreter.isCancelled()
+            if isCancelled || (!all && !found.isEmpty) { stop.pointee = true }
+        }
+        if isCancelled { throw VBAControl.cancelled }
+        return found
+    }
+
     public func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
         switch name.lowercased() {
         case "pattern": return .string(pattern)
@@ -1022,24 +1076,28 @@ public final class VBARegExp: VBAObject {
         case "test":
             let text = try interpreter.letValue(arguments.required(0)).asString()
             let range = NSRange(text.startIndex..., in: text)
-            return .boolean(try expression().firstMatch(in: text, range: range) != nil)
+            return .boolean(try !find(expression(), in: text, range: range, all: false, interpreter).isEmpty)
         case "replace":
             let text = try interpreter.letValue(arguments.required(0)).asString()
             let template = try interpreter.letValue(arguments.required(1)).asString()
             let regex = try expression()
             let range = NSRange(text.startIndex..., in: text)
             // VBScript's `$1` is NSRegularExpression's too.
-            if isGlobal {
-                return .string(regex.stringByReplacingMatches(in: text, range: range, withTemplate: template))
+            let nsText = text as NSString
+            var result = ""
+            var position = 0
+            for match in try find(regex, in: text, range: range, all: isGlobal, interpreter) {
+                result += nsText.substring(with: NSRange(location: position, length: match.range.location - position))
+                result += regex.replacementString(for: match, in: text, offset: 0, template: template)
+                guard result.utf8.count <= VBALibrary.maximumStringLength else { throw VBAError.outOfStringSpace }
+                position = match.range.location + match.range.length
             }
-            guard let match = regex.firstMatch(in: text, range: range) else { return .string(text) }
-            let replacement = regex.replacementString(for: match, in: text, offset: 0, template: template)
-            return .string((text as NSString).replacingCharacters(in: match.range, with: replacement))
+            return .string(result + nsText.substring(from: position))
         case "execute":
             let text = try interpreter.letValue(arguments.required(0)).asString()
             let range = NSRange(text.startIndex..., in: text)
             let regex = try expression()
-            let found = isGlobal ? regex.matches(in: text, range: range) : regex.firstMatch(in: text, range: range).map { [$0] } ?? []
+            let found = try find(regex, in: text, range: range, all: isGlobal, interpreter)
             let nsText = text as NSString
             let matches = found.map { match -> VBAValue in
                 let groups = (1..<max(1, match.numberOfRanges)).map { group -> VBAValue in

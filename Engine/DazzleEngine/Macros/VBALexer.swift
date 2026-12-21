@@ -292,22 +292,28 @@ public enum VBADate {
 
     public static func serial(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0, second: Int = 0) -> Double? {
         // DateSerial rolls months and days over, so normalise through the calendar.
-        guard let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
+        guard (0...9999).contains(year), [month, day].allSatisfy({ (-1_000_000...1_000_000).contains($0) }),
+              let start = calendar.date(from: DateComponents(year: year, month: 1, day: 1)),
               let withMonth = calendar.date(byAdding: .month, value: month - 1, to: start),
               let date = calendar.date(byAdding: .day, value: day - 1, to: withMonth) else { return nil }
         let days = (date.timeIntervalSince(epoch) / 86_400).rounded()
-        return days + Double(hour * 3600 + minute * 60 + second) / 86_400
+        return days + (Double(hour) * 3600 + Double(minute) * 60 + Double(second)) / 86_400
+    }
+
+    /// Years 100 to 9999, the dates VBA has.
+    private static func clamped(_ serial: Double) -> Double {
+        serial.isFinite ? min(max(serial, -657_434), 2_958_466) : 0
     }
 
     public static func components(_ serial: Double) -> DateComponents {
         // Round to the second so 0.1 days does not come out as 2:23:59.
-        let seconds = (serial * 86_400).rounded()
+        let seconds = (clamped(serial) * 86_400).rounded()
         let date = epoch.addingTimeInterval(seconds)
         return calendar.dateComponents([.year, .month, .day, .hour, .minute, .second, .weekday], from: date)
     }
 
     public static func date(_ serial: Double) -> Date {
-        epoch.addingTimeInterval((serial * 86_400).rounded())
+        epoch.addingTimeInterval((clamped(serial) * 86_400).rounded())
     }
 
     public static func serial(_ date: Date) -> Double {

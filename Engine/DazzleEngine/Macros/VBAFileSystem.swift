@@ -260,7 +260,7 @@ public final class VBAFileSystem {
             default: return String(character)
             }
         }.joined()
-        return VBAOperators.like(name.lowercased(), escaped, textCompare: false)
+        return (try? VBAOperators.like(name.lowercased(), escaped, textCompare: false)) ?? false
     }
 
     // MARK: - Open files

@@ -32,13 +32,13 @@ public protocol VBAHost: AnyObject {
     /// `CreateObject` and `New` for classes the host provides.
     func createObject(_ className: String, in interpreter: VBAInterpreter) -> (any VBAObject)?
 
-    func messageBox(prompt: String, buttons: Int, title: String?) -> Int
-    func inputBox(prompt: String, title: String?, defaultText: String) -> String?
+    func messageBox(prompt: String, buttons: Int, title: String?) throws -> Int
+    func inputBox(prompt: String, title: String?, defaultText: String) throws -> String?
     func debugPrint(_ text: String)
     /// Asks the user, then opens a link a macro gave `Shell`; true when opened.
-    func openURL(_ url: URL) -> Bool
+    func openURL(_ url: URL) throws -> Bool
     /// Shows the keys a macro tried to send with `SendKeys`.
-    func showSendKeys(_ keys: String)
+    func showSendKeys(_ keys: String) throws
 }
 
 extension VBAHost {
@@ -134,6 +134,12 @@ public final class VBAInterpreter {
     private var errorObject: VBAErrObject?
     private var callDepth = 0
     private var statementCount = 0
+    private var bytesMade = 0
+    private let stackBase = VBAInterpreter.stackAddress()
+    /// How much stack the macro may use before it is told there is none left.
+    public var stackLimit = 512 << 10
+    public var now: () -> Date = { Date() }
+    public var random: () -> Double = { .random(in: 0..<1) }
     private static let maximumCallDepth = 400
 
     public convenience init(project: VBAProject, host: (any VBAHost)?) throws {
@@ -194,7 +200,7 @@ public final class VBAInterpreter {
             for (member, expression) in enumeration.members {
                 if let expression { next = try evaluate(expression, context).asInteger() }
                 module.constants[member.lowercased()] = .integer(next)
-                next += 1
+                next &+= 1
             }
         }
         guard module.kind != .classModule else {
@@ -259,7 +265,9 @@ public final class VBAInterpreter {
             lower.append(try bound.lower.map { try evaluate($0, frame).asInteger() } ?? frame.module.syntax.optionBase)
             upper.append(try evaluate(bound.upper, frame).asInteger())
         }
+        try VBAArray.checkSize(lowerBounds: lower, upperBounds: upper)
         var array = VBAArray(lowerBounds: lower, upperBounds: upper, elementType: elementType)
+        _ = try counting(.array(array))
         if case .userType(let name) = elementType, let definition = userType(named: name, from: frame.module) {
             for index in array.elements.indices { array.elements[index] = .object(try makeRecord(definition, frame)) }
         }
@@ -304,7 +312,7 @@ public final class VBAInterpreter {
         arguments: [Argument], named: [(String, Argument)], propertyValue: VBAValue? = nil
     ) throws -> VBAValue {
         try ensureInitialized()
-        guard callDepth < Self.maximumCallDepth else { throw VBAError(number: 28, "Out of stack space") }
+        guard callDepth < Self.maximumCallDepth else { throw VBAError.outOfStackSpace }
         callDepth += 1
         defer { callDepth -= 1 }
 
@@ -461,7 +469,34 @@ public final class VBAInterpreter {
 
     private func checkpoint() throws {
         statementCount += 1
-        if statementCount % 512 == 0, isCancelled() { throw VBAControl.cancelled }
+        if statementCount % 32 == 0, isCancelled() { throw VBAControl.cancelled }
+        try checkStack()
+    }
+
+    @inline(never)
+    private static func stackAddress() -> UInt {
+        var marker: UInt8 = 0
+        return withUnsafeMutablePointer(to: &marker) { UInt(bitPattern: $0) }
+    }
+
+    private func checkStack() throws {
+        let address = Self.stackAddress()
+        guard (address > stackBase ? address - stackBase : stackBase - address) < UInt(stackLimit) else {
+            throw VBAError.outOfStackSpace
+        }
+    }
+
+    private func counting(_ value: VBAValue) throws -> VBAValue {
+        switch value {
+        case .string(let text):
+            guard text.utf8.count <= 4 * VBALibrary.maximumStringLength else { throw VBAError.outOfStringSpace }
+            bytesMade += text.utf8.count
+        case .array(let array):
+            bytesMade += array.elements.count * MemoryLayout<VBAValue>.stride
+        default: return value
+        }
+        guard bytesMade < 512 << 20 else { throw VBAControl.cancelled }
+        return value
     }
 
     private func execute(_ statement: VBAStatement, _ frame: Frame) throws {
@@ -875,6 +910,7 @@ public final class VBAInterpreter {
     }
 
     public func evaluate(_ expression: VBAExpression, _ frame: Frame) throws -> VBAValue {
+        try checkStack()
         switch expression {
         case .literal(let literal):
             switch literal {
@@ -902,7 +938,7 @@ public final class VBAInterpreter {
             }
             let left = try letValue(evaluate(lhs, frame))
             let right = try letValue(evaluate(rhs, frame))
-            return try VBAOperators.binary(op, left, right, textCompare: frame.module.syntax.optionCompareText)
+            return try counting(VBAOperators.binary(op, left, right, textCompare: frame.module.syntax.optionCompareText))
         case .new(let className):
             return .object(try instantiate(className))
         case .me:
@@ -1094,7 +1130,7 @@ public final class VBAInterpreter {
             || modules.contains(where: { $0.syntax.externalProcedures.contains(key) }) {
             throw VBAError(number: 445, String(format: String(localized: "Macro.Unavailable.Declare", bundle: .engine), name))
         }
-        if let value = try VBALibrary.call(name, arguments, interpreter: self, frame: frame) { return value }
+        if let value = try VBALibrary.call(name, arguments, interpreter: self, frame: frame) { return try counting(value) }
         if let host, let value = try host.globalMember(name, arguments, in: self) { return value }
         if let value = host?.constant(named: name) ?? VBALibrary.constant(named: name) { return value }
 

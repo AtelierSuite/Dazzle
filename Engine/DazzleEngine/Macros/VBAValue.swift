@@ -84,6 +84,9 @@ public struct VBAError: Error, Hashable, Sendable {
     public static let subscriptOutOfRange = VBAError(number: 9, "Subscript out of range")
     public static let objectRequired = VBAError(number: 424, "Object required")
     public static let objectNotSet = VBAError(number: 91, "Object variable or With block variable not set")
+    public static let outOfMemory = VBAError(number: 7, "Out of memory")
+    public static let outOfStringSpace = VBAError(number: 14, "Out of string space")
+    public static let outOfStackSpace = VBAError(number: 28, "Out of stack space")
     public static let invalidUseOfNull = VBAError(number: 94, "Invalid use of Null")
     public static let invalidCall = VBAError(number: 5, "Invalid procedure call or argument")
     public static let wrongArgumentCount = VBAError(number: 450, "Wrong number of arguments or invalid property assignment")
@@ -97,7 +100,7 @@ public struct VBAError: Error, Hashable, Sendable {
     }
 
     public static func notSupported(_ what: String) -> VBAError {
-        VBAError(number: 445, "\(what) is not supported in Tables")
+        VBAError(number: 445, "\(what) is not supported in Dazzle")
     }
 }
 
@@ -118,6 +121,20 @@ public struct VBAArray {
         self.elementType = elementType
         self.isFixed = isFixed
         elements = Array(repeating: elementType.defaultValue, count: lengths.reduce(1, *))
+    }
+
+    static let maximumElements = 250_000
+
+    static func checkSize(lowerBounds: [Int], upperBounds: [Int]) throws {
+        var total = 1
+        for (lower, upper) in zip(lowerBounds, upperBounds) {
+            let (span, overflow) = upper.subtractingReportingOverflow(lower)
+            guard !overflow, abs(Double(lower)) < 1e15, abs(Double(upper)) < 1e15 else { throw VBAError.outOfMemory }
+            let length = max(0, span + 1)
+            guard length <= maximumElements else { throw VBAError.outOfMemory }
+            total *= length
+            guard total <= maximumElements else { throw VBAError.outOfMemory }
+        }
     }
 
     /// A one-dimensional array of the given values from `lowerBound`.
@@ -146,8 +163,8 @@ public struct VBAArray {
         var offset = 0
         var stride = 1
         for (dimension, index) in indices.enumerated() {
-            let position = index - lowerBounds[dimension]
-            guard position >= 0, position < lengths[dimension] else { throw VBAError.subscriptOutOfRange }
+            let (position, overflow) = index.subtractingReportingOverflow(lowerBounds[dimension])
+            guard !overflow, position >= 0, position < lengths[dimension] else { throw VBAError.subscriptOutOfRange }
             offset += position * stride
             stride *= lengths[dimension]
         }
@@ -339,10 +356,8 @@ public enum VBAValue {
             return value
         }
         let rounded = try asDouble().rounded(.toNearestOrEven)
-        guard rounded.isFinite, rounded >= Double(range.lowerBound), rounded <= Double(range.upperBound) else {
-            throw VBAError.overflow
-        }
-        return Int(rounded)
+        guard let whole = Int(exactly: rounded), range.contains(whole) else { throw VBAError.overflow }
+        return whole
     }
 
     public func asBoolean() throws -> Bool {
@@ -548,12 +563,14 @@ public enum VBAOperators {
             if isNull(lhs) || isNull(rhs) { return .null }
             let divisor = try rhs.asInteger()
             guard divisor != 0 else { throw VBAError.divisionByZero }
-            return .integer(try lhs.asInteger() / divisor)
+            let quotient = try lhs.asInteger().dividedReportingOverflow(by: divisor)
+            guard !quotient.overflow else { throw VBAError.overflow }
+            return .integer(quotient.partialValue)
         case "mod":
             if isNull(lhs) || isNull(rhs) { return .null }
             let divisor = try rhs.asInteger()
             guard divisor != 0 else { throw VBAError.divisionByZero }
-            return .integer(try lhs.asInteger() % divisor)
+            return .integer(try lhs.asInteger().remainderReportingOverflow(dividingBy: divisor).partialValue)
         case "^":
             if isNull(lhs) || isNull(rhs) { return .null }
             let base = try lhs.asDouble()
@@ -573,7 +590,7 @@ public enum VBAOperators {
             }
         case "like":
             if isNull(lhs) || isNull(rhs) { return .null }
-            return .boolean(like(try lhs.asString(), try rhs.asString(), textCompare: textCompare))
+            return .boolean(try like(lhs.asString(), rhs.asString(), textCompare: textCompare))
         case "is":
             return .boolean(try identical(lhs, rhs))
         case "and", "or", "xor", "eqv", "imp":
@@ -600,7 +617,7 @@ public enum VBAOperators {
     public static func negate(_ value: VBAValue) throws -> VBAValue {
         switch value {
         case .null: return .null
-        case .integer(let number): return .integer(-number)
+        case .integer(let number): return number == .min ? .double(-Double(number)) : .integer(-number)
         case .boolean(let flag): return .integer(flag ? 1 : 0)
         case .empty: return .integer(0)
         case .date(let serial): return .date(-serial)
@@ -691,56 +708,73 @@ public enum VBAOperators {
 
     /// `Like` patterns: `?` any one character, `*` any run, `#` a digit,
     /// `[a-z]` and `[!a-z]` a character in or out of a set.
-    public static func like(_ text: String, _ pattern: String, textCompare: Bool) -> Bool {
-        let subject = Array(textCompare ? text.lowercased() : text)
-        let pattern = Array(textCompare ? pattern.lowercased() : pattern)
-        var memo: [Int: Bool] = [:]
-        func match(_ s: Int, _ p: Int) -> Bool {
-            let key = s * (pattern.count + 1) + p
-            if let known = memo[key] { return known }
-            let result: Bool
-            if p == pattern.count {
-                result = s == subject.count
-            } else {
-                switch pattern[p] {
-                case "*":
-                    result = match(s, p + 1) || (s < subject.count && match(s + 1, p))
-                case "?":
-                    result = s < subject.count && match(s + 1, p + 1)
-                case "#":
-                    result = s < subject.count && subject[s].isNumber && match(s + 1, p + 1)
-                case "[":
-                    guard let close = pattern[(p + 1)...].firstIndex(of: "]") else {
-                        result = s < subject.count && subject[s] == "[" && match(s + 1, p + 1)
-                        break
-                    }
-                    var set = Array(pattern[(p + 1)..<close])
-                    let negated = set.first == "!"
-                    if negated { set.removeFirst() }
-                    guard s < subject.count else {
-                        result = false
-                        break
-                    }
-                    let character = subject[s]
-                    var inSet = false
-                    var index = 0
-                    while index < set.count {
-                        if index + 2 < set.count, set[index + 1] == "-" {
-                            if set[index] <= character, character <= set[index + 2] { inSet = true }
-                            index += 3
-                        } else {
-                            if set[index] == character { inSet = true }
-                            index += 1
-                        }
-                    }
-                    result = inSet != negated && match(s + 1, close + 1)
-                default:
-                    result = s < subject.count && subject[s] == pattern[p] && match(s + 1, p + 1)
+    public static func like(_ text: String, _ pattern: String, textCompare: Bool) throws -> Bool {
+        enum Element {
+            case any, digit, run
+            case exactly(Character)
+            case oneOf([ClosedRange<Character>], negated: Bool)
+
+            func matches(_ character: Character) -> Bool {
+                switch self {
+                case .any, .run: true
+                case .digit: character.isNumber
+                case .exactly(let wanted): character == wanted
+                case .oneOf(let ranges, let negated): ranges.contains { $0.contains(character) } != negated
                 }
             }
-            memo[key] = result
-            return result
         }
-        return match(0, 0)
+        let subject = Array(textCompare ? text.lowercased() : text)
+        let source = Array(textCompare ? pattern.lowercased() : pattern)
+        guard source.count <= 1024 else { throw VBAError.invalidCall }
+        var elements: [Element] = []
+        var position = 0
+        while position < source.count {
+            defer { position += 1 }
+            switch source[position] {
+            case "*": elements.append(.run)
+            case "?": elements.append(.any)
+            case "#": elements.append(.digit)
+            case "[":
+                guard let close = source[(position + 1)...].firstIndex(of: "]") else {
+                    elements.append(.exactly("["))
+                    continue
+                }
+                var set = Array(source[(position + 1)..<close])
+                let negated = set.first == "!"
+                if negated { set.removeFirst() }
+                var ranges: [ClosedRange<Character>] = []
+                var index = 0
+                while index < set.count {
+                    if index + 2 < set.count, set[index + 1] == "-" {
+                        if set[index] <= set[index + 2] { ranges.append(set[index]...set[index + 2]) }
+                        index += 3
+                    } else {
+                        ranges.append(set[index]...set[index])
+                        index += 1
+                    }
+                }
+                elements.append(.oneOf(ranges, negated: negated))
+                position = close
+            default: elements.append(.exactly(source[position]))
+            }
+        }
+        var at = 0, element = 0
+        var retry: (at: Int, element: Int)?
+        while at < subject.count {
+            if element < elements.count, case .run = elements[element] {
+                retry = (at, element)
+                element += 1
+            } else if element < elements.count, elements[element].matches(subject[at]) {
+                at += 1
+                element += 1
+            } else if let last = retry {
+                retry = (last.at + 1, last.element)
+                at = last.at + 1
+                element = last.element + 1
+            } else {
+                return false
+            }
+        }
+        return elements[element...].allSatisfy { if case .run = $0 { true } else { false } }
     }
 }

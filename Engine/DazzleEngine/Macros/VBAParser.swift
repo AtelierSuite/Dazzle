@@ -22,6 +22,14 @@ public struct VBAParser: Sendable {
         self.tokens = tokens
     }
 
+    private var nesting = 0
+    private static let maximumNesting = 48
+    private static let maximumChain = 1000
+
+    private func checkDepth(_ depth: Int, limit: Int = maximumNesting) throws {
+        guard depth <= limit else { throw error(VBASyntaxError.text("Macro.Syntax.TooComplex")) }
+    }
+
     // MARK: - Token helpers
 
     private var current: VBAToken { tokens[index].token }
@@ -343,6 +351,9 @@ public struct VBAParser: Sendable {
 
     /// One statement, or the several of a single-line `If`.
     private mutating func parseStatement() throws -> [VBAStatement] {
+        nesting += 1
+        defer { nesting -= 1 }
+        try checkDepth(nesting)
         let startLine = line
         func statement(_ kind: VBAStatement.Kind) -> [VBAStatement] { [VBAStatement(kind: kind, line: startLine)] }
 
@@ -855,12 +866,18 @@ public struct VBAParser: Sendable {
 
     private mutating func parseBinary(level: Int) throws -> VBAExpression {
         if level == Self.binaryLevels.count { return try parseUnary() }
+        nesting += level == 0 || level == 5 ? 1 : 0
+        defer { nesting -= level == 0 || level == 5 ? 1 : 0 }
+        try checkDepth(nesting, limit: 2 * Self.maximumNesting)
+        var chain = 0
         // Logical Not binds more loosely than comparison: `Not a = b` is `Not (a = b)`.
         if level == 5, accept("Not") {
             return .unary("Not", try parseBinary(level: 5))
         }
         var left = try parseBinary(level: level + 1)
         while let op = binaryOperator(in: Self.binaryLevels[level]) {
+            chain += 1
+            try checkDepth(chain, limit: Self.maximumChain)
             advance()
             if op == "Is", accept("Nothing") {
                 left = .binary("Is", left, .literal(.nothing))
@@ -873,6 +890,9 @@ public struct VBAParser: Sendable {
     }
 
     private mutating func parseUnary() throws -> VBAExpression {
+        nesting += 1
+        defer { nesting -= 1 }
+        try checkDepth(nesting, limit: 3 * Self.maximumNesting)
         if acceptSymbol("-") { return .unary("-", try parseUnary()) }
         if acceptSymbol("+") { return try parseUnary() }
         if accept("Not") { return .unary("Not", try parseUnary()) }
@@ -882,7 +902,10 @@ public struct VBAParser: Sendable {
     /// `^` binds tighter than negation: `-2 ^ 2` is -4.
     private mutating func parsePower() throws -> VBAExpression {
         var base = try parsePostfix(statementStart: false)
+        var chain = 0
         while acceptSymbol("^") {
+            chain += 1
+            try checkDepth(chain, limit: Self.maximumChain)
             let exponent: VBAExpression = acceptSymbol("-") ? .unary("-", try parsePostfix(statementStart: false))
                 : try parsePostfix(statementStart: false)
             base = .binary("^", base, exponent)
@@ -895,7 +918,10 @@ public struct VBAParser: Sendable {
     /// list of a call written without `Call`, so it is left alone.
     private mutating func parsePostfix(statementStart: Bool) throws -> VBAExpression {
         var expression = try parsePrimary()
+        var chain = 0
         while true {
+            chain += 1
+            try checkDepth(chain, limit: Self.maximumChain)
             if isSymbol("."), !tokens[index].followsSpace || !statementStart {
                 advance()
                 expression = .member(expression, try memberName())
@@ -940,7 +966,7 @@ public struct VBAParser: Sendable {
             return .literal(.date(serial))
         case .symbol("#"):
             // A file number inside an argument list: `Input(10, #1)`, `EOF(#1)`.
-            advance()
+            repeat { advance() } while isSymbol("#")
             return try parsePrimary()
         case .symbol("("):
             advance()
@@ -969,6 +995,9 @@ public struct VBAParser: Sendable {
                 return .new(className)
             case "typeof":
                 advance()
+                nesting += 1
+                defer { nesting -= 1 }
+                try checkDepth(nesting, limit: 3 * Self.maximumNesting)
                 let subject = try parsePostfix(statementStart: false)
                 try expect("Is")
                 var className = try identifier()
