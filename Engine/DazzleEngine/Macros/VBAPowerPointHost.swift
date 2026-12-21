@@ -1,84 +1,89 @@
 import Foundation
 
-public struct VBAInteraction: Sendable {
-    public var messageBox: @Sendable (String, Int, String?) -> Int
-    public var inputBox: @Sendable (String, String?, String) -> String?
-    public var debugPrint: @Sendable (String) -> Void
-    public var openURL: @Sendable (URL) -> Bool
-    public var showSendKeys: @Sendable (String) -> Void
-
-    public init(
-        messageBox: @escaping @Sendable (String, Int, String?) -> Int = { _, _, _ in 1 },
-        inputBox: @escaping @Sendable (String, String?, String) -> String? = { _, _, defaultText in defaultText },
-        debugPrint: @escaping @Sendable (String) -> Void = { _ in },
-        openURL: @escaping @Sendable (URL) -> Bool = { _ in false },
-        showSendKeys: @escaping @Sendable (String) -> Void = { _ in }
-    ) {
-        self.messageBox = messageBox
-        self.inputBox = inputBox
-        self.debugPrint = debugPrint
-        self.openURL = openURL
-        self.showSendKeys = showSendKeys
-    }
-}
-
-public struct MacroExecutionResult: Sendable {
-    public var presentation: Presentation
-    public var didModifyPresentation: Bool
-    public var navigation: Hyperlink?
-    public var visibilityChanges: [Int: [Int: Bool]]
-    public var messages: [String]
-    public var output: [String]
-    public var sendKeys: [String]
-    public var openURLs: [URL]
-    public var failure: String?
-
-    public init(
-        presentation: Presentation,
-        didModifyPresentation: Bool = false,
-        navigation: Hyperlink? = nil,
-        visibilityChanges: [Int: [Int: Bool]] = [:],
-        messages: [String] = [],
-        output: [String] = [],
-        sendKeys: [String] = [],
-        openURLs: [URL] = [],
-        failure: String? = nil
-    ) {
-        self.presentation = presentation
-        self.didModifyPresentation = didModifyPresentation
-        self.navigation = navigation
-        self.visibilityChanges = visibilityChanges
-        self.messages = messages
-        self.output = output
-        self.sendKeys = sendKeys
-        self.openURLs = openURLs
-        self.failure = failure
-    }
-}
-
 public final class VBAPowerPointHost: VBAHost {
     public var presentation: Presentation
     public let name: String
     public var currentSlideIndex: Int
-    public let interaction: VBAInteraction
     public private(set) var didModifyPresentation = false
     public private(set) var navigation: Hyperlink?
     public private(set) var visibilityChanges: [Int: [Int: Bool]] = [:]
-    public private(set) var messages: [String] = []
+    public private(set) var prompt: MacroPrompt?
     public private(set) var output: [String] = []
-    public private(set) var sendKeys: [String] = []
-    public private(set) var openURLs: [URL] = []
+    private var answers: [MacroAnswer]
 
     public init(
         presentation: Presentation,
         name: String = "Presentation",
         slideIndex: Int = 0,
-        interaction: VBAInteraction = VBAInteraction()
+        answers: [MacroAnswer] = []
     ) {
         self.presentation = presentation
         self.name = name
         self.currentSlideIndex = presentation.slides.isEmpty ? 0 : min(max(slideIndex, 0), presentation.slides.count - 1)
-        self.interaction = interaction
+        self.answers = answers.reversed()
+    }
+
+    var onAnswer: (MacroAnswer) -> Void = { _ in }
+
+    private func ask(_ prompt: MacroPrompt) throws -> MacroAnswer {
+        guard let answer = answers.popLast() else {
+            self.prompt = prompt
+            throw VBAControl.cancelled
+        }
+        onAnswer(answer)
+        return answer
+    }
+
+    func clickedShape(_ shapeID: Int, slideIndex: Int) -> any VBAObject {
+        VBAShapeObject(host: self, slideIndex: slideIndex, shapeID: shapeID)
+    }
+
+    fileprivate func shape(_ shapeID: Int, on slideIndex: Int) -> SlideShape? {
+        guard presentation.slides.indices.contains(slideIndex) else { return nil }
+        let shapes = presentation.slides[slideIndex].shapes
+        return shapes.first { $0.shapeID == shapeID } ?? shapes.lazy.flatMap(\.flattened).first { $0.shapeID == shapeID }
+    }
+
+    fileprivate func updateShape(_ shapeID: Int, on slideIndex: Int, _ change: (inout SlideShape) -> Void) throws {
+        func update(_ shapes: inout [SlideShape]) -> Bool {
+            if let index = shapes.firstIndex(where: { $0.shapeID == shapeID }) {
+                change(&shapes[index])
+                return true
+            }
+            for index in shapes.indices {
+                guard case .group(var group) = shapes[index].kind, update(&group.children) else { continue }
+                shapes[index].kind = .group(group)
+                return true
+            }
+            return false
+        }
+        guard presentation.slides.indices.contains(slideIndex), update(&presentation.slides[slideIndex].shapes) else {
+            throw VBAError.objectRequired
+        }
+        markModified(slideIndex: slideIndex)
+    }
+
+    /// Hides or shows shapes without counting it as a change, returning how they were.
+    func setHidden(_ hidden: [Int: Bool], on slideIndex: Int) -> [Int: Bool] {
+        var before: [Int: Bool] = [:]
+        guard presentation.slides.indices.contains(slideIndex) else { return before }
+        for index in presentation.slides[slideIndex].shapes.indices {
+            let id = presentation.slides[slideIndex].shapes[index].shapeID
+            guard let isHidden = hidden[id] else { continue }
+            before[id] = presentation.slides[slideIndex].shapes[index].isHidden
+            presentation.slides[slideIndex].shapes[index].isHidden = isHidden
+        }
+        return before
+    }
+
+    fileprivate func nextShapeID(on slideIndex: Int) -> Int {
+        (presentation.slides[slideIndex].shapes.lazy.flatMap(\.flattened).map(\.shapeID).max() ?? 1) + 1
+    }
+
+    fileprivate static func length(_ value: VBAValue) throws -> Double {
+        let length = try value.asDouble()
+        guard abs(length) <= 100_000 else { throw VBAError.invalidCall }
+        return length
     }
 
     fileprivate func markModified(slideIndex: Int? = nil) {
@@ -165,29 +170,26 @@ public final class VBAPowerPointHost: VBAHost {
         nil
     }
 
-    public func messageBox(prompt: String, buttons: Int, title: String?) -> Int {
-        messages.append(prompt)
-        return interaction.messageBox(prompt, buttons, title)
+    public func messageBox(prompt: String, buttons: Int, title: String?) throws -> Int {
+        let choices = MacroPrompt.Button.choices(for: buttons)
+        let answer = try ask(.message(text: prompt, title: title, buttons: choices))
+        return answer.button ?? (choices.contains(.cancel) ? .cancel : choices.last ?? .ok).rawValue
     }
 
-    public func inputBox(prompt: String, title: String?, defaultText: String) -> String? {
-        interaction.inputBox(prompt, title, defaultText)
+    public func inputBox(prompt: String, title: String?, defaultText: String) throws -> String? {
+        try ask(.input(text: prompt, title: title, defaultText: defaultText)).text
     }
 
     public func debugPrint(_ text: String) {
         output.append(text)
-        interaction.debugPrint(text)
     }
 
-    public func openURL(_ url: URL) -> Bool {
-        guard interaction.openURL(url) else { return false }
-        openURLs.append(url)
-        return true
+    public func openURL(_ url: URL) throws -> Bool {
+        try ask(.openLink(url)).button == MacroPrompt.Button.ok.rawValue
     }
 
-    public func showSendKeys(_ keys: String) {
-        sendKeys.append(keys)
-        interaction.showSendKeys(keys)
+    public func showSendKeys(_ keys: String) throws {
+        _ = try ask(.keys(keys))
     }
 
     fileprivate static func rgbFromVBA(_ value: Int) -> UInt32 {
@@ -278,7 +280,7 @@ private final class VBAPresentationObject: VBAObject {
             guard let url = VBALibrary.openableURL(address) else {
                 throw VBAError(number: 445, String(localized: "Macro.Unavailable.Shell", bundle: .engine))
             }
-            guard host.openURL(url) else { throw VBAFileSystem.permissionDenied }
+            guard try host.openURL(url) else { throw VBAFileSystem.permissionDenied }
             return .empty
         case "save", "saveas", "savecopyas", "close", "printout":
             throw VBAError(number: 445, "Object doesn't support this action")
@@ -622,11 +624,11 @@ private final class VBAShapesObject: VBAObject {
             return .object(VBAShapeObject(host: host, slideIndex: slideIndex, shapeID: shapes[position - 1].shapeID))
         case "addshape":
             let shapeType = try interpreter.letValue(arguments.required(0, "Type")).asInteger()
-            let left = try interpreter.letValue(arguments.required(1, "Left")).asDouble()
-            let top = try interpreter.letValue(arguments.required(2, "Top")).asDouble()
-            let width = try interpreter.letValue(arguments.required(3, "Width")).asDouble()
-            let height = try interpreter.letValue(arguments.required(4, "Height")).asDouble()
-            let nextID = (shapes.map(\.shapeID).max() ?? 1) + 1
+            let left = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(1, "Left")))
+            let top = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(2, "Top")))
+            let width = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(3, "Width")))
+            let height = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(4, "Height")))
+            let nextID = host.nextShapeID(on: slideIndex)
             let preset: String = switch shapeType {
             case 5: "roundRect"
             case 9: "ellipse"
@@ -644,11 +646,11 @@ private final class VBAShapesObject: VBAObject {
             host.markModified(slideIndex: slideIndex)
             return .object(VBAShapeObject(host: host, slideIndex: slideIndex, shapeID: shape.shapeID))
         case "addtextbox":
-            let left = try interpreter.letValue(arguments.required(1, "Left")).asDouble()
-            let top = try interpreter.letValue(arguments.required(2, "Top")).asDouble()
-            let width = try interpreter.letValue(arguments.required(3, "Width")).asDouble()
-            let height = try interpreter.letValue(arguments.required(4, "Height")).asDouble()
-            let nextID = (shapes.map(\.shapeID).max() ?? 1) + 1
+            let left = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(1, "Left")))
+            let top = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(2, "Top")))
+            let width = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(3, "Width")))
+            let height = try VBAPowerPointHost.length(interpreter.letValue(arguments.required(4, "Height")))
+            let nextID = host.nextShapeID(on: slideIndex)
             var shape = SlideShape(
                 shapeID: nextID,
                 name: "TextBox \(nextID)",
@@ -686,17 +688,21 @@ private final class VBAShapeObject: VBAObject {
         self.shapeID = shapeID
     }
 
-    private func shapeIndex() throws -> Int {
+    private func currentShape() throws -> SlideShape {
+        guard let shape = host.shape(shapeID, on: slideIndex) else { throw VBAError.objectRequired }
+        return shape
+    }
+
+    private func topLevelIndex() throws -> Int {
         guard host.presentation.slides.indices.contains(slideIndex),
-              let idx = host.presentation.slides[slideIndex].shapes.firstIndex(where: { $0.shapeID == shapeID }) else {
-            throw VBAError.objectRequired
+              let index = host.presentation.slides[slideIndex].shapes.firstIndex(where: { $0.shapeID == shapeID }) else {
+            throw VBAError.invalidCall
         }
-        return idx
+        return index
     }
 
     func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
-        let idx = try shapeIndex()
-        let shape = host.presentation.slides[slideIndex].shapes[idx]
+        let shape = try currentShape()
         switch name.lowercased() {
         case "id": return .integer(shape.shapeID)
         case "name": return .string(shape.name)
@@ -714,11 +720,13 @@ private final class VBAShapeObject: VBAObject {
         case "line":
             return .object(VBALineObject(host: host, slideIndex: slideIndex, shapeID: shapeID))
         case "delete":
+            let idx = try topLevelIndex()
             host.presentation.slides[slideIndex].shapes.remove(at: idx)
             host.presentation.slides[slideIndex].hasRemovedShapes = true
             host.markModified(slideIndex: slideIndex)
             return .empty
         case "zorder":
+            let idx = try topLevelIndex()
             let cmd = try interpreter.letValue(arguments.required(0, "ZOrderCmd")).asInteger()
             var list = host.presentation.slides[slideIndex].shapes
             let moved = list.remove(at: idx)
@@ -737,55 +745,44 @@ private final class VBAShapeObject: VBAObject {
         }
     }
 
+    private func setFrame(_ change: (inout CGRect) -> Void) throws {
+        try host.updateShape(shapeID, on: slideIndex) {
+            var frame = $0.frame.points
+            change(&frame)
+            $0.frame = EMURect(points: frame)
+            $0.hasOwnFrame = true
+            $0.edits.insert(.transform)
+        }
+    }
+
     func setMember(_ name: String, _ arguments: VBAArguments, to value: VBAValue, in interpreter: VBAInterpreter) throws {
-        let idx = try shapeIndex()
-        let v = try interpreter.letValue(value)
+        let value = try interpreter.letValue(value)
         switch name.lowercased() {
         case "name":
-            host.presentation.slides[slideIndex].shapes[idx].name = try v.asString()
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.identity)
-            host.markModified(slideIndex: slideIndex)
+            let name = try value.asString()
+            try host.updateShape(shapeID, on: slideIndex) { $0.name = name; $0.edits.insert(.identity) }
         case "visible":
-            let visible = try v.asBoolean()
-            host.presentation.slides[slideIndex].shapes[idx].isHidden = !visible
+            let visible = try value.asBoolean()
+            try host.updateShape(shapeID, on: slideIndex) { $0.isHidden = !visible }
             host.recordVisibility(slideIndex: slideIndex, shapeID: shapeID, visible: visible)
-            host.markModified(slideIndex: slideIndex)
         case "left":
-            let rect = host.presentation.slides[slideIndex].shapes[idx].frame.points
-            let next = CGRect(x: try v.asDouble(), y: rect.minY, width: rect.width, height: rect.height)
-            host.presentation.slides[slideIndex].shapes[idx].frame = EMURect(points: next)
-            host.presentation.slides[slideIndex].shapes[idx].hasOwnFrame = true
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.transform)
-            host.markModified(slideIndex: slideIndex)
+            let left = try VBAPowerPointHost.length(value)
+            try setFrame { $0.origin.x = left }
         case "top":
-            let rect = host.presentation.slides[slideIndex].shapes[idx].frame.points
-            let next = CGRect(x: rect.minX, y: try v.asDouble(), width: rect.width, height: rect.height)
-            host.presentation.slides[slideIndex].shapes[idx].frame = EMURect(points: next)
-            host.presentation.slides[slideIndex].shapes[idx].hasOwnFrame = true
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.transform)
-            host.markModified(slideIndex: slideIndex)
+            let top = try VBAPowerPointHost.length(value)
+            try setFrame { $0.origin.y = top }
         case "width":
-            let rect = host.presentation.slides[slideIndex].shapes[idx].frame.points
-            let next = CGRect(x: rect.minX, y: rect.minY, width: max(try v.asDouble(), 1), height: rect.height)
-            host.presentation.slides[slideIndex].shapes[idx].frame = EMURect(points: next)
-            host.presentation.slides[slideIndex].shapes[idx].hasOwnFrame = true
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.transform)
-            host.markModified(slideIndex: slideIndex)
+            let width = max(try VBAPowerPointHost.length(value), 1)
+            try setFrame { $0.size.width = width }
         case "height":
-            let rect = host.presentation.slides[slideIndex].shapes[idx].frame.points
-            let next = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(try v.asDouble(), 1))
-            host.presentation.slides[slideIndex].shapes[idx].frame = EMURect(points: next)
-            host.presentation.slides[slideIndex].shapes[idx].hasOwnFrame = true
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.transform)
-            host.markModified(slideIndex: slideIndex)
+            let height = max(try VBAPowerPointHost.length(value), 1)
+            try setFrame { $0.size.height = height }
         case "rotation":
-            host.presentation.slides[slideIndex].shapes[idx].rotation = SlideShape.normalized(try v.asDouble())
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.transform)
-            host.markModified(slideIndex: slideIndex)
+            let rotation = SlideShape.normalized(try VBAPowerPointHost.length(value))
+            try host.updateShape(shapeID, on: slideIndex) { $0.rotation = rotation; $0.edits.insert(.transform) }
         case "alternativetext":
-            host.presentation.slides[slideIndex].shapes[idx].altText = try v.asString()
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.altText)
-            host.markModified(slideIndex: slideIndex)
+            let text = try value.asString()
+            try host.updateShape(shapeID, on: slideIndex) { $0.altText = text; $0.edits.insert(.altText) }
         default:
             throw VBAError.unsupportedMember(name)
         }
@@ -804,10 +801,7 @@ private final class VBATextFrameObject: VBAObject {
     }
 
     func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
-        guard host.presentation.slides.indices.contains(slideIndex),
-              let shape = host.presentation.slides[slideIndex].shapes.first(where: { $0.shapeID == shapeID }) else {
-            throw VBAError.objectRequired
-        }
+        guard let shape = host.shape(shapeID, on: slideIndex) else { throw VBAError.objectRequired }
         switch name.lowercased() {
         case "hastext":
             return .integer((shape.text?.isEmpty == false) ? -1 : 0)
@@ -830,19 +824,16 @@ private final class VBATextRangeObject: VBAObject {
         self.shapeID = shapeID
     }
 
-    private func shapeIndex() throws -> Int {
-        guard host.presentation.slides.indices.contains(slideIndex),
-              let idx = host.presentation.slides[slideIndex].shapes.firstIndex(where: { $0.shapeID == shapeID }) else {
-            throw VBAError.objectRequired
-        }
-        return idx
+    private func currentShape() throws -> SlideShape {
+        guard let shape = host.shape(shapeID, on: slideIndex) else { throw VBAError.objectRequired }
+        return shape
     }
 
     func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
-        let idx = try shapeIndex()
+        let shape = try currentShape()
         switch name.lowercased() {
         case "", "text":
-            return .string(host.presentation.slides[slideIndex].shapes[idx].text?.plainText ?? "")
+            return .string(shape.text?.plainText ?? "")
         case "font":
             return .object(VBAFontObject(host: host, slideIndex: slideIndex, shapeID: shapeID))
         default:
@@ -851,11 +842,11 @@ private final class VBATextRangeObject: VBAObject {
     }
 
     func setMember(_ name: String, _ arguments: VBAArguments, to value: VBAValue, in interpreter: VBAInterpreter) throws {
-        let idx = try shapeIndex()
+        let shape = try currentShape()
         switch name.lowercased() {
         case "", "text":
             let text = try interpreter.letValue(value).asString()
-            let existing = host.presentation.slides[slideIndex].shapes[idx].text
+            let existing = shape.text
             let runProps = existing?.paragraphs.first?.runs.first?.properties
                 ?? existing?.paragraphs.first?.properties.defaultRun
                 ?? RunProperties()
@@ -867,9 +858,7 @@ private final class VBATextRangeObject: VBAObject {
             }
             var body = existing ?? TextBody(paragraphs: paragraphs)
             body.paragraphs = paragraphs
-            host.presentation.slides[slideIndex].shapes[idx].text = body
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.text)
-            host.markModified(slideIndex: slideIndex)
+            try host.updateShape(shapeID, on: slideIndex) { $0.text = body; $0.edits.insert(.text) }
         default:
             throw VBAError.unsupportedMember(name)
         }
@@ -887,16 +876,13 @@ private final class VBAFontObject: VBAObject {
         self.shapeID = shapeID
     }
 
-    private func shapeIndex() throws -> Int {
-        guard host.presentation.slides.indices.contains(slideIndex),
-              let idx = host.presentation.slides[slideIndex].shapes.firstIndex(where: { $0.shapeID == shapeID }) else {
-            throw VBAError.objectRequired
-        }
-        return idx
+    private func currentShape() throws -> SlideShape {
+        guard let shape = host.shape(shapeID, on: slideIndex) else { throw VBAError.objectRequired }
+        return shape
     }
 
-    private func mutateRuns(_ idx: Int, _ update: (inout RunProperties) -> Void) {
-        var body = host.presentation.slides[slideIndex].shapes[idx].text
+    private func mutateRuns(_ update: (inout RunProperties) -> Void) throws {
+        var body = try currentShape().text
             ?? TextBody(paragraphs: [Paragraph(properties: ParagraphProperties(), runs: [])])
         for p in body.paragraphs.indices {
             update(&body.paragraphs[p].properties.defaultRun)
@@ -904,14 +890,12 @@ private final class VBAFontObject: VBAObject {
                 update(&body.paragraphs[p].runs[r].properties)
             }
         }
-        host.presentation.slides[slideIndex].shapes[idx].text = body
-        host.presentation.slides[slideIndex].shapes[idx].edits.insert(.text)
-        host.markModified(slideIndex: slideIndex)
+        try host.updateShape(shapeID, on: slideIndex) { $0.text = body; $0.edits.insert(.text) }
     }
 
     func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
-        let idx = try shapeIndex()
-        let run = host.presentation.slides[slideIndex].shapes[idx].text?.paragraphs.first?.runs.first?.properties
+        let shape = try currentShape()
+        let run = shape.text?.paragraphs.first?.runs.first?.properties
         switch name.lowercased() {
         case "bold": return .integer(run?.isBold == true ? -1 : 0)
         case "italic": return .integer(run?.isItalic == true ? -1 : 0)
@@ -923,21 +907,21 @@ private final class VBAFontObject: VBAObject {
     }
 
     func setMember(_ name: String, _ arguments: VBAArguments, to value: VBAValue, in interpreter: VBAInterpreter) throws {
-        let idx = try shapeIndex()
         let v = try interpreter.letValue(value)
         switch name.lowercased() {
         case "bold":
             let flag = try v.asBoolean()
-            mutateRuns(idx) { $0.isBold = flag }
+            try mutateRuns { $0.isBold = flag }
         case "italic":
             let flag = try v.asBoolean()
-            mutateRuns(idx) { $0.isItalic = flag }
+            try mutateRuns { $0.isItalic = flag }
         case "size":
-            let pts = max(1, try v.asDouble())
-            mutateRuns(idx) { $0.size = Int((pts * 100).rounded()) }
+            let pts = try v.asDouble()
+            guard (1...4000).contains(pts) else { throw VBAError.invalidCall }
+            try mutateRuns { $0.size = Int((pts * 100).rounded()) }
         case "name":
             let fontName = try v.asString()
-            mutateRuns(idx) { $0.latinFont = fontName }
+            try mutateRuns { $0.latinFont = fontName }
         default:
             throw VBAError.unsupportedMember(name)
         }
@@ -955,21 +939,18 @@ private final class VBAFillObject: VBAObject {
         self.shapeID = shapeID
     }
 
-    private func shapeIndex() throws -> Int {
-        guard host.presentation.slides.indices.contains(slideIndex),
-              let idx = host.presentation.slides[slideIndex].shapes.firstIndex(where: { $0.shapeID == shapeID }) else {
-            throw VBAError.objectRequired
-        }
-        return idx
+    private func currentShape() throws -> SlideShape {
+        guard let shape = host.shape(shapeID, on: slideIndex) else { throw VBAError.objectRequired }
+        return shape
     }
 
     func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
-        let idx = try shapeIndex()
+        let shape = try currentShape()
         switch name.lowercased() {
         case "forecolor":
             return .object(VBAColorFormatObject(host: host, slideIndex: slideIndex, shapeID: shapeID, target: .fill))
         case "visible":
-            let visible = host.presentation.slides[slideIndex].shapes[idx].fill != Fill.none
+            let visible = shape.fill != Fill.none
             return .integer(visible ? -1 : 0)
         case "solid":
             return .empty
@@ -979,13 +960,11 @@ private final class VBAFillObject: VBAObject {
     }
 
     func setMember(_ name: String, _ arguments: VBAArguments, to value: VBAValue, in interpreter: VBAInterpreter) throws {
-        let idx = try shapeIndex()
+        _ = try currentShape()
         switch name.lowercased() {
         case "visible":
             if try !interpreter.letValue(value).asBoolean() {
-                host.presentation.slides[slideIndex].shapes[idx].fill = Fill.none
-                host.presentation.slides[slideIndex].shapes[idx].edits.insert(.fill)
-                host.markModified(slideIndex: slideIndex)
+                try host.updateShape(shapeID, on: slideIndex) { $0.fill = Fill.none; $0.edits.insert(.fill) }
             }
         default:
             throw VBAError.unsupportedMember(name)
@@ -1004,21 +983,18 @@ private final class VBALineObject: VBAObject {
         self.shapeID = shapeID
     }
 
-    private func shapeIndex() throws -> Int {
-        guard host.presentation.slides.indices.contains(slideIndex),
-              let idx = host.presentation.slides[slideIndex].shapes.firstIndex(where: { $0.shapeID == shapeID }) else {
-            throw VBAError.objectRequired
-        }
-        return idx
+    private func currentShape() throws -> SlideShape {
+        guard let shape = host.shape(shapeID, on: slideIndex) else { throw VBAError.objectRequired }
+        return shape
     }
 
     func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
-        let idx = try shapeIndex()
+        let shape = try currentShape()
         switch name.lowercased() {
         case "forecolor":
             return .object(VBAColorFormatObject(host: host, slideIndex: slideIndex, shapeID: shapeID, target: .line))
         case "visible":
-            let visible = host.presentation.slides[slideIndex].shapes[idx].line?.fill != Fill.none
+            let visible = shape.line?.fill != Fill.none
             return .integer(visible ? -1 : 0)
         default:
             throw VBAError.unsupportedMember(name)
@@ -1026,15 +1002,13 @@ private final class VBALineObject: VBAObject {
     }
 
     func setMember(_ name: String, _ arguments: VBAArguments, to value: VBAValue, in interpreter: VBAInterpreter) throws {
-        let idx = try shapeIndex()
+        let shape = try currentShape()
         switch name.lowercased() {
         case "visible":
             if try !interpreter.letValue(value).asBoolean() {
-                var line = host.presentation.slides[slideIndex].shapes[idx].line ?? LineStyle()
+                var line = shape.line ?? LineStyle()
                 line.fill = Fill.none
-                host.presentation.slides[slideIndex].shapes[idx].line = line
-                host.presentation.slides[slideIndex].shapes[idx].edits.insert(.line)
-                host.markModified(slideIndex: slideIndex)
+                try host.updateShape(shapeID, on: slideIndex) { $0.line = line; $0.edits.insert(.line) }
             }
         default:
             throw VBAError.unsupportedMember(name)
@@ -1057,18 +1031,14 @@ private final class VBAColorFormatObject: VBAObject {
         self.target = target
     }
 
-    private func shapeIndex() throws -> Int {
-        guard host.presentation.slides.indices.contains(slideIndex),
-              let idx = host.presentation.slides[slideIndex].shapes.firstIndex(where: { $0.shapeID == shapeID }) else {
-            throw VBAError.objectRequired
-        }
-        return idx
+    private func currentShape() throws -> SlideShape {
+        guard let shape = host.shape(shapeID, on: slideIndex) else { throw VBAError.objectRequired }
+        return shape
     }
 
     func member(_ name: String, _ arguments: VBAArguments, in interpreter: VBAInterpreter) throws -> VBAValue {
-        let idx = try shapeIndex()
+        let shape = try currentShape()
         guard name.lowercased() == "rgb" else { throw VBAError.unsupportedMember(name) }
-        let shape = host.presentation.slides[slideIndex].shapes[idx]
         let fill: Fill? = switch target {
         case .fill: shape.fill
         case .line: shape.line?.fill
@@ -1081,21 +1051,19 @@ private final class VBAColorFormatObject: VBAObject {
     }
 
     func setMember(_ name: String, _ arguments: VBAArguments, to value: VBAValue, in interpreter: VBAInterpreter) throws {
-        let idx = try shapeIndex()
+        let shape = try currentShape()
         guard name.lowercased() == "rgb" else { throw VBAError.unsupportedMember(name) }
         let rgb = VBAPowerPointHost.rgbFromVBA(try interpreter.letValue(value).asInteger())
         let fill = Fill.solid(.rgb(rgb))
         switch target {
         case .fill:
-            host.presentation.slides[slideIndex].shapes[idx].fill = fill
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.fill)
+            try host.updateShape(shapeID, on: slideIndex) { $0.fill = fill; $0.edits.insert(.fill) }
         case .line:
-            var line = host.presentation.slides[slideIndex].shapes[idx].line ?? LineStyle()
+            var line = shape.line ?? LineStyle()
             line.fill = fill
-            host.presentation.slides[slideIndex].shapes[idx].line = line
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.line)
+            try host.updateShape(shapeID, on: slideIndex) { $0.line = line; $0.edits.insert(.line) }
         case .font:
-            var body = host.presentation.slides[slideIndex].shapes[idx].text
+            var body = try currentShape().text
                 ?? TextBody(paragraphs: [Paragraph(properties: ParagraphProperties(), runs: [])])
             for p in body.paragraphs.indices {
                 body.paragraphs[p].properties.defaultRun.fill = fill
@@ -1103,10 +1071,8 @@ private final class VBAColorFormatObject: VBAObject {
                     body.paragraphs[p].runs[r].properties.fill = fill
                 }
             }
-            host.presentation.slides[slideIndex].shapes[idx].text = body
-            host.presentation.slides[slideIndex].shapes[idx].edits.insert(.text)
+            try host.updateShape(shapeID, on: slideIndex) { $0.text = body; $0.edits.insert(.text) }
         }
-        host.markModified(slideIndex: slideIndex)
     }
 }
 
@@ -1120,6 +1086,8 @@ extension Presentation {
         }
         return nil
     }
+
+    public var hasMacros: Bool { vbaProjectData != nil }
 
     public var vbaProject: VBAProject? {
         guard let bytes = vbaProjectData else { return nil }
@@ -1138,59 +1106,5 @@ extension Presentation {
               action.lowercased().hasPrefix(prefix) else { return nil }
         let raw = String(action.dropFirst(prefix.count))
         return raw.removingPercentEncoding ?? raw
-    }
-
-    public func runMacro(
-        _ reference: String,
-        project overrideProject: VBAProject? = nil,
-        slideIndex: Int = 0,
-        name: String = "Presentation",
-        interaction: VBAInteraction = VBAInteraction(),
-        statementLimit: Int = 250_000
-    ) -> MacroExecutionResult {
-        guard let project = overrideProject ?? vbaProject else {
-            return MacroExecutionResult(presentation: self, failure: "This presentation has no macro project.")
-        }
-        let host = VBAPowerPointHost(presentation: self, name: name, slideIndex: slideIndex, interaction: interaction)
-        var failure: String?
-        do {
-            let interpreter = try VBAInterpreter(project: project, host: host)
-            var remainingCheckpoints = max(1, statementLimit / 512)
-            interpreter.isCancelled = {
-                remainingCheckpoints -= 1
-                return remainingCheckpoints <= 0
-            }
-            let trimmed = reference.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let dot = trimmed.firstIndex(of: ".") {
-                let moduleName = String(trimmed[..<dot])
-                let procName = String(trimmed[trimmed.index(after: dot)...])
-                _ = try interpreter.run(procName, in: moduleName)
-            } else if let match = project.runnableMacros.first(where: { $0.procedure.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-                _ = try interpreter.run(match.procedure, in: match.module)
-            } else if let firstModule = project.modules.first {
-                _ = try interpreter.run(trimmed, in: firstModule.name)
-            } else {
-                throw VBAError(number: 35, "Sub or Function not defined (\(trimmed))")
-            }
-        } catch let error as VBAError {
-            failure = error.number == 0 ? error.description : "\(error.description) (\(error.number))"
-        } catch VBAControl.cancelled {
-            failure = "The macro stopped after exceeding the safe execution limit."
-        } catch VBAControl.end {
-            failure = nil
-        } catch {
-            failure = error.localizedDescription
-        }
-        return MacroExecutionResult(
-            presentation: host.presentation,
-            didModifyPresentation: host.didModifyPresentation,
-            navigation: host.navigation,
-            visibilityChanges: host.visibilityChanges,
-            messages: host.messages,
-            output: host.output,
-            sendKeys: host.sendKeys,
-            openURLs: host.openURLs,
-            failure: failure
-        )
     }
 }

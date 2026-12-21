@@ -10,4 +10,4 @@ cd engine/swift
 "$SWIFT" build --swift-sdk "$SDK" --build-tests --disable-xctest -Xswiftc -gnone -Xlinker -z -Xlinker stack-size=16777216
 BIN=$("$SWIFT" build --swift-sdk "$SDK" --show-bin-path)
 cd "$WEB"
-node engine/tests/wasi.mjs "$BIN/DazzleTests-test-runner.wasm" "$@"
+node --stack-size=3900 engine/tests/wasi.mjs "$BIN/DazzleTests-test-runner.wasm" "$@"

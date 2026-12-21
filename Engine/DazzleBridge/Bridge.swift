@@ -34,7 +34,10 @@ final class Bridge {
         do {
             guard let request = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let command = request["cmd"] as? String else { throw Failure(message: "Malformed request.") }
+            isPlaying = request["playing"] as? Bool ?? false
+            defer { isPlaying = false }
             let result = try perform(command, request, payload: payload, output: &output)
+            isPlaying = false
             body = ["ok": true, "state": state()]
             if let result { body["result"] = result }
         } catch let failure as Failure {
@@ -46,7 +49,46 @@ final class Bridge {
         return (json, output)
     }
 
-    private var presentation: Presentation { session.presentation }
+    private var presentation: Presentation { isPlaying ? showDeck ?? session.presentation : session.presentation }
+    /// The presentation as macros have changed it, which lasts as long as the slideshow does.
+    private var showDeck: Presentation?
+    private var isPlaying = false
+    private var macroRun: (run: MacroRun, slideIndex: Int)?
+
+    private func runMacro() -> [String: Any]? {
+        guard let (run, slideIndex) = macroRun else { return nil }
+        let result = run.execute()
+        if let prompt = result.prompt {
+            var json: [String: Any] = [
+                "title": prompt.title, "text": prompt.text,
+                "buttons": prompt.buttons.map { ["id": $0.rawValue, "title": $0.title] as [String: Any] },
+            ]
+            json["default"] = prompt.defaultText
+            json["link"] = prompt.link?.absoluteString
+            return ["prompt": json]
+        }
+        macroRun = nil
+        if let failure = result.failure { return ["failure": failure, "title": MacroExecutionResult.failureTitle] }
+        if result.didModifyPresentation { showDeck = result.presentation }
+        var json: [String: Any] = ["modified": result.didModifyPresentation, "output": result.output]
+        json["visibility"] = Dictionary(
+            uniqueKeysWithValues: (result.visibilityChanges[slideIndex] ?? [:]).map { (String($0.key), $0.value) })
+        json["navigation"] = result.navigation.flatMap(navigationJSON)
+        return json
+    }
+
+    private func navigationJSON(_ link: Hyperlink) -> [String: Any]? {
+        switch link {
+        case .slide(let id): ["slide": id.uuidString]
+        case .nextSlide: ["action": "next"]
+        case .previousSlide: ["action": "previous"]
+        case .firstSlide: ["action": "first"]
+        case .lastSlide: ["action": "last"]
+        case .endShow: ["action": "end"]
+        case .customShow(let id, let returns): ["customShow": id, "return": returns]
+        default: nil
+        }
+    }
     private var editor: EditorState { session.state }
 
     /// One change, made through the editor state as the Apple apps make it.
@@ -954,50 +996,25 @@ final class Bridge {
             }
 
         case "runMacro":
-            guard let name = r["name"] as? String else { throw Failure(message: "Missing name.") }
-            let slideIndex: Int
-            if let slideID = r["slide"] as? String, let uuid = UUID(uuidString: slideID),
-               let idx = presentation.index(of: uuid) {
-                slideIndex = idx
-            } else if let idx = r["slide"] as? Int, presentation.slides.indices.contains(idx) {
-                slideIndex = idx
-            } else if let selected = editor.selectedSlideID, let idx = presentation.index(of: selected) {
-                slideIndex = idx
-            } else {
-                slideIndex = 0
+            guard let name = r["name"] as? String, let id = uuid(r["slide"]), let index = presentation.index(of: id) else {
+                throw Failure(message: "Missing macro.")
             }
-            let allowLinks = r["allowLinks"] as? Bool ?? false
-            let commit = r["commit"] as? Bool ?? true
-            let interaction = VBAInteraction(openURL: { _ in allowLinks })
-            let result = presentation.runMacro(name, slideIndex: slideIndex, interaction: interaction)
-            if commit && result.didModifyPresentation {
-                edit { _, deck in deck = result.presentation }
+            var visibility: [Int: Bool] = [:]
+            for (key, visible) in r["visibility"] as? [String: Bool] ?? [:] {
+                if let shape = Int(key) { visibility[shape] = visible }
             }
-            var response: [String: Any] = [
-                "modified": result.didModifyPresentation,
-                "messages": result.messages,
-                "output": result.output,
-                "sendKeys": result.sendKeys,
-                "openURLs": result.openURLs.map { $0.absoluteString },
-            ]
-            if let failure = result.failure { response["failure"] = failure }
-            if let changes = result.visibilityChanges[slideIndex], !changes.isEmpty {
-                let mapped: [String: Bool] = Dictionary(uniqueKeysWithValues: changes.map { (String($0.key), $0.value) })
-                response["visibility"] = mapped
-            }
-            if let nav = result.navigation {
-                switch nav {
-                case .slide(let id): response["navigation"] = ["slide": id.uuidString]
-                case .nextSlide: response["navigation"] = ["action": "next"]
-                case .previousSlide: response["navigation"] = ["action": "previous"]
-                case .firstSlide: response["navigation"] = ["action": "first"]
-                case .lastSlide: response["navigation"] = ["action": "last"]
-                case .endShow: response["navigation"] = ["action": "end"]
-                case .customShow(let id, let returns): response["navigation"] = ["customShow": id, "return": returns]
-                default: break
-                }
-            }
-            return response
+            macroRun = (MacroRun(name, in: presentation, slideIndex: index, clickedShapeID: (r["shape"] as? String).flatMap(Int.init),
+                                 visibility: visibility, name: session.fileName), index)
+            return runMacro()
+
+        case "answerMacro":
+            guard macroRun != nil else { throw Failure(message: "No macro is waiting.") }
+            macroRun?.run.answer(MacroAnswer(button: r["button"] as? Int, text: r["text"] as? String))
+            return runMacro()
+
+        case "beginShow":
+            showDeck = nil
+            macroRun = nil
 
         // Comments
         case "addComment":

@@ -28,6 +28,7 @@ struct SlideshowView: View {
         .onKeyPress(action: handleKey)
         .statusBarHidden()
         .preferredColorScheme(.dark)
+        .modifier(MacroAlerts(session: session))
     }
 
     /// Arrows, space and return step through, as presentation clickers send.
@@ -55,6 +56,40 @@ struct SlideshowView: View {
             }
         }
         return .handled
+    }
+}
+
+/// What a macro asks, and why one failed.
+private struct MacroAlerts: ViewModifier {
+    var session: PresentationSession
+    @State private var text = ""
+    @Environment(\.openURL) private var openURL
+
+    func body(content: Content) -> some View {
+        content
+            .alert(session.macroPrompt?.title ?? "", isPresented: .constant(session.macroPrompt != nil), presenting: session.macroPrompt) { prompt in
+                if prompt.defaultText != nil {
+                    TextField("", text: $text)
+                }
+                ForEach(prompt.buttons, id: \.self) { button in
+                    Button(button.title, role: button == .cancel ? .cancel : nil) {
+                        if button == .ok, let link = prompt.link { openURL(link) }
+                        session.answerMacro(button: button.rawValue, text: button == .ok ? text : nil)
+                    }
+                }
+            } message: { prompt in
+                Text(prompt.text)
+            }
+            .onChange(of: session.macroPrompt) { text = session.macroPrompt?.defaultText ?? "" }
+            .alert(
+                MacroExecutionResult.failureTitle,
+                isPresented: Binding(get: { session.macroFailure != nil }, set: { if !$0 { session.dismissMacroFailure() } }),
+                presenting: session.macroFailure
+            ) { _ in
+                Button("Common.OK") { session.dismissMacroFailure() }
+            } message: { failure in
+                Text(failure)
+            }
     }
 }
 

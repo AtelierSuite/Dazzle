@@ -49,6 +49,37 @@ struct PowerPointPlaybackTests {
         #expect(session.currentSlide?.shapes[2].isHidden == false)
     }
 
+    @Test @MainActor func macrosAskAndUndoFailures() async throws {
+        let url = try #require(Bundle(for: MacroFixtureBundle.self).url(forResource: "Macros", withExtension: "pptm"))
+        let deck = try PPTXReader.presentation(from: Data(contentsOf: url))
+        let session = PresentationSession()
+        session.start(deck, title: "Quiz.pptm", fromSlide: 0, owner: UUID())
+        defer { session.end() }
+        func click(_ index: Int) throws {
+            let frame = try #require(session.currentSlide?.shapes[index].frame)
+            #expect(session.trigger(at: CGPoint(x: frame.points.midX, y: frame.points.midY)))
+        }
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(condition())
+        }
+
+        try click(0)
+        try await wait { session.macroPrompt != nil }
+        #expect(session.macroPrompt?.defaultText == "Me")
+        session.answerMacro(button: 1, text: "Neon")
+        try await wait { session.macroPrompt != nil }
+        #expect(session.macroPrompt?.text == "Hi Neon")
+        session.answerMacro(button: 6)
+        try await wait { session.currentSlide?.shapes[0].text?.plainText == "Hello, Neon" }
+        #expect(session.macroPrompt == nil && session.macroFailure == nil)
+
+        try click(1)
+        try await wait { session.macroFailure != nil }
+        #expect(session.currentSlide?.shapes[0].text?.plainText == "Hello, Neon")
+        #expect(deck.slides[0].shapes[0].text?.plainText != "Hello, Neon")
+    }
+
     @Test func navigationOnly() {
         let source = """
         Public Sub Forward()
@@ -431,3 +462,5 @@ struct PowerPointPlaybackTests {
     }
 
 }
+
+private final class MacroFixtureBundle {}

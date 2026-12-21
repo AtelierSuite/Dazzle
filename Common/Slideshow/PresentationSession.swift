@@ -81,6 +81,10 @@ final class PresentationSession {
     /// How many of the current slide's animation steps have begun.
     @ObservationIgnored private var mediaTasks: [UUID: Task<Void, Never>] = [:]
     private var buttonVisibility: [Int: Bool] = [:]
+    @ObservationIgnored private var macroRun: (run: MacroRun, slideIndex: Int, slideID: Slide.ID)?
+    @ObservationIgnored private var macroTask: Task<Void, Never>?
+    private(set) var macroPrompt: MacroPrompt?
+    private(set) var macroFailure: String?
     private var clicks: [Int: (count: Int, start: Date, duration: Double)] = [:]
     private(set) var builds = 0
     /// When the latest of them began.
@@ -117,6 +121,7 @@ final class PresentationSession {
     func start(_ presentation: Presentation, title: String, fromSlide slideIndex: Int, customShow: CustomShow.ID? = nil, owner: UUID, rehearse: Bool = false) {
         self.presentation = presentation
         self.title = title
+        endMacro()
         order = presentation.slideshowOrder(customShow: customShow)
         returnPoints = []
         // Starting on a hidden slide starts on the next one that shows.
@@ -156,6 +161,7 @@ final class PresentationSession {
         startedAt = nil
         ownerID = nil
         presentation = nil
+        endMacro()
         order = []
         returnPoints = []
         position = 0
@@ -409,7 +415,7 @@ final class PresentationSession {
     func trigger(at point: CGPoint) -> Bool {
         guard settings.showsAnimations, !isBlanked, let slide = interactiveSlide else { return false }
         let groups = slide.playbackTriggers
-        let hasProject = presentation?.vbaProjectData != nil
+        let hasProject = presentation?.hasMacros == true
         guard !groups.isEmpty || !slide.visibilityButtons.isEmpty || hasProject else { return false }
         for shape in slide.animationTargets.reversed() {
             guard contains(point, in: shape) else { continue }
@@ -421,21 +427,8 @@ final class PresentationSession {
                     buttonVisibility[id] = action == .toggle ? !(buttonVisibility[id] ?? initial) : action == .show
                 }
                 noteActivity()
-            } else if hasProject, let macroName = Presentation.macroButtonName(for: shape),
-                      let current = presentation, order.indices.contains(position) {
-                let slideIndex = order[position]
-                let result = current.runMacro(macroName, slideIndex: slideIndex, name: title)
-                if result.didModifyPresentation {
-                    presentation = result.presentation
-                }
-                if let changes = result.visibilityChanges[slideIndex] {
-                    for (id, visible) in changes {
-                        buttonVisibility[id] = visible
-                    }
-                }
-                if let nav = result.navigation {
-                    _ = follow(nav)
-                }
+            } else if hasProject, let macro = Presentation.macroButtonName(for: shape) {
+                startMacro(macro, clickedShapeID: shape.shapeID)
                 noteActivity()
                 return true
             }
@@ -453,6 +446,60 @@ final class PresentationSession {
             return true
         }
         return false
+    }
+
+    // MARK: - Macros
+
+    private func startMacro(_ name: String, clickedShapeID: Int) {
+        guard macroRun == nil, let presentation, let slide = currentSlide, order.indices.contains(position) else { return }
+        let run = MacroRun(name, in: presentation, slideIndex: order[position], clickedShapeID: clickedShapeID,
+                           visibility: buttonVisibility, name: title)
+        macroFailure = nil
+        macroRun = (run, order[position], slide.id)
+        continueMacro()
+    }
+
+    func answerMacro(button: Int, text: String? = nil) {
+        guard macroPrompt != nil else { return }
+        macroPrompt = nil
+        macroRun?.run.answer(MacroAnswer(button: button, text: text))
+        noteActivity()
+        continueMacro()
+    }
+
+    func dismissMacroFailure() { macroFailure = nil }
+
+    private func continueMacro() {
+        guard let run = macroRun?.run else { return }
+        macroTask = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { run.execute() }.value
+            guard !Task.isCancelled else { return }
+            self?.finishMacro(result)
+        }
+    }
+
+    private func finishMacro(_ result: MacroExecutionResult) {
+        guard isPresenting, let (_, slideIndex, slideID) = macroRun else { return }
+        if let prompt = result.prompt {
+            macroPrompt = prompt
+            return
+        }
+        macroRun = nil
+        macroFailure = result.failure
+        guard result.failure == nil else { return }
+        if result.didModifyPresentation { presentation = result.presentation }
+        guard currentSlide?.id == slideID else { return }
+        buttonVisibility.merge(result.visibilityChanges[slideIndex] ?? [:]) { $1 }
+        if let link = result.navigation { _ = follow(link) }
+        noteActivity()
+    }
+
+    private func endMacro() {
+        macroTask?.cancel()
+        macroTask = nil
+        macroRun = nil
+        macroPrompt = nil
+        macroFailure = nil
     }
 
     func animationFrame(at date: Date) -> AnimationFrame? {
