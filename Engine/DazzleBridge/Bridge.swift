@@ -860,19 +860,22 @@ final class Bridge {
             return [
                 "clickTargets": targets.compactMap { shape -> [String: Any]? in
                     let actions = slide.visibilityButtons[shape.shapeID] ?? [:]
-                    guard groups[shape.shapeID] != nil || !actions.isEmpty else { return nil }
+                    let macro = presentation.vbaProjectData != nil ? Presentation.macroButtonName(for: shape) : nil
+                    guard groups[shape.shapeID] != nil || !actions.isEmpty || macro != nil else { return nil }
                     let group = AnimationTimeline(animations: groups[shape.shapeID] ?? [])
                     let visibility = actions.compactMap { id, action -> [String: Any]? in
                         guard let initial = initialVisibility[id] else { return nil }
                         return ["key": String(id), "initial": initial, "action": action.rawValue]
                     }
                     let box = shape.frame.points
-                    return ["id": shape.id.uuidString, "key": String(shape.shapeID), "rot": shape.rotation,
+                    var entry: [String: Any] = ["id": shape.id.uuidString, "key": String(shape.shapeID), "rot": shape.rotation,
                             "members": shape.flattened.dropFirst().map { $0.id.uuidString },
                             "x": Double(box.minX), "y": Double(box.minY), "w": Double(box.width), "h": Double(box.height),
                             "media": mediaIDs(group), "commands": commands(group),
                             "visibility": visibility,
                             "durations": group.steps.isEmpty ? [0.0] : group.steps.indices.map { group.duration(ofStep: $0) }.map { $0.isFinite ? $0 : -1 }]
+                    if let macro { entry["macro"] = macro }
+                    return entry
                 },
                 "steps": timeline.steps.count, "initial": timeline.initiallyBegun,
                 "durations": timeline.steps.indices.map { timeline.duration(ofStep: $0) }.map { $0.isFinite ? $0 : -1 },
@@ -944,6 +947,57 @@ final class Bridge {
                 return frameJSON(frame, slide: drawing)
             }
             return frameJSON(frame, slide: slide)
+
+        case "macros":
+            return presentation.runnableMacros.map { entry in
+                ["module": entry.module, "procedure": entry.procedure, "name": entry.qualifiedName]
+            }
+
+        case "runMacro":
+            guard let name = r["name"] as? String else { throw Failure(message: "Missing name.") }
+            let slideIndex: Int
+            if let slideID = r["slide"] as? String, let uuid = UUID(uuidString: slideID),
+               let idx = presentation.index(of: uuid) {
+                slideIndex = idx
+            } else if let idx = r["slide"] as? Int, presentation.slides.indices.contains(idx) {
+                slideIndex = idx
+            } else if let selected = editor.selectedSlideID, let idx = presentation.index(of: selected) {
+                slideIndex = idx
+            } else {
+                slideIndex = 0
+            }
+            let allowLinks = r["allowLinks"] as? Bool ?? false
+            let commit = r["commit"] as? Bool ?? true
+            let interaction = VBAInteraction(openURL: { _ in allowLinks })
+            let result = presentation.runMacro(name, slideIndex: slideIndex, interaction: interaction)
+            if commit && result.didModifyPresentation {
+                edit { _, deck in deck = result.presentation }
+            }
+            var response: [String: Any] = [
+                "modified": result.didModifyPresentation,
+                "messages": result.messages,
+                "output": result.output,
+                "sendKeys": result.sendKeys,
+                "openURLs": result.openURLs.map { $0.absoluteString },
+            ]
+            if let failure = result.failure { response["failure"] = failure }
+            if let changes = result.visibilityChanges[slideIndex], !changes.isEmpty {
+                let mapped: [String: Bool] = Dictionary(uniqueKeysWithValues: changes.map { (String($0.key), $0.value) })
+                response["visibility"] = mapped
+            }
+            if let nav = result.navigation {
+                switch nav {
+                case .slide(let id): response["navigation"] = ["slide": id.uuidString]
+                case .nextSlide: response["navigation"] = ["action": "next"]
+                case .previousSlide: response["navigation"] = ["action": "previous"]
+                case .firstSlide: response["navigation"] = ["action": "first"]
+                case .lastSlide: response["navigation"] = ["action": "last"]
+                case .endShow: response["navigation"] = ["action": "end"]
+                case .customShow(let id, let returns): response["navigation"] = ["customShow": id, "return": returns]
+                default: break
+                }
+            }
+            return response
 
         // Comments
         case "addComment":

@@ -409,7 +409,8 @@ final class PresentationSession {
     func trigger(at point: CGPoint) -> Bool {
         guard settings.showsAnimations, !isBlanked, let slide = interactiveSlide else { return false }
         let groups = slide.playbackTriggers
-        guard !groups.isEmpty || !slide.visibilityButtons.isEmpty else { return false }
+        let hasProject = presentation?.vbaProjectData != nil
+        guard !groups.isEmpty || !slide.visibilityButtons.isEmpty || hasProject else { return false }
         for shape in slide.animationTargets.reversed() {
             guard contains(point, in: shape) else { continue }
             let actions = slide.visibilityButtons[shape.shapeID]
@@ -420,6 +421,23 @@ final class PresentationSession {
                     buttonVisibility[id] = action == .toggle ? !(buttonVisibility[id] ?? initial) : action == .show
                 }
                 noteActivity()
+            } else if hasProject, let macroName = Presentation.macroButtonName(for: shape),
+                      let current = presentation, order.indices.contains(position) {
+                let slideIndex = order[position]
+                let result = current.runMacro(macroName, slideIndex: slideIndex, name: title)
+                if result.didModifyPresentation {
+                    presentation = result.presentation
+                }
+                if let changes = result.visibilityChanges[slideIndex] {
+                    for (id, visible) in changes {
+                        buttonVisibility[id] = visible
+                    }
+                }
+                if let nav = result.navigation {
+                    _ = follow(nav)
+                }
+                noteActivity()
+                return true
             }
             guard let effects = groups[shape.shapeID] else {
                 if actions != nil { return true }

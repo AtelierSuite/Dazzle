@@ -817,6 +817,14 @@ export class Slideshow extends EventTarget {
         for (const { key, initial, action } of target.visibility ?? []) {
           this.visibility[key] = action === "toggle" ? !(this.visibility[key] ?? initial) : action === "show";
         }
+        if (target.macro && !(target.visibility?.length)) {
+          const outcome = await this.engine.call("runMacro", { name: target.macro, slide, commit: false });
+          if (outcome?.visibility) Object.assign(this.visibility, outcome.visibility);
+          if (outcome?.navigation) {
+            this.follow(outcome.navigation);
+            return;
+          }
+        }
         this.playStepMedia(target, index);
         this.clicks.set(target.id, { key: target.key, count: index + 1, start, end: duration < 0 ? Infinity : start + duration * 1000 + 50 });
         this.animate();

@@ -1,2304 +1,2229 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "Open.InvalidPassword" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The password is incorrect or the file is damaged."
+  "sourceLanguage": "en",
+  "strings": {
+    "Chart.Data.Size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Size"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "パスワードが正しくないか、ファイルが破損しています。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイズ"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "암호가 틀리거나 파일이 손상되었습니다."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "크기"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "密码不正确或文件已损坏。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大小"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "密碼不正確或檔案已損壞。"
-          }
-        }
-      }
-    },
-    "Open.UnsupportedProtection" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This encryption format isn’t supported."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この暗号化方式には対応していません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지원하지 않는 암호화 형식입니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不支持此加密格式。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不支援此加密格式。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大小"
           }
         }
       }
     },
-    "Open.Password" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This presentation requires a password."
+    "Chart.Other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このプレゼンテーションにはパスワードが必要です。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 프레젠테이션에 암호가 필요합니다."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기타"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此演示文稿需要密码。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此簡報需要密碼。"
-          }
-        }
-      }
-    },
-    "Chart.Data.Size" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Size"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "サイズ"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "크기"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "大小"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "大小"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他"
           }
         }
       }
     },
-    "Chart.Other" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Other"
+    "Chart.Sample.Category": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Category %lld"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その他"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分類 %lld"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기타"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "항목 %lld"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "类别 %lld"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他"
-          }
-        }
-      }
-    },
-    "Chart.Sample.Category" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Category %lld"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "分類 %lld"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "항목 %lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "类别 %lld"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "類別 %lld"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "類別 %lld"
           }
         }
       }
     },
-    "Chart.Sample.Close" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close"
+    "Chart.Sample.Close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "終値"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終値"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "종가"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "종가"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收盘价"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收盘价"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "收盤價"
-          }
-        }
-      }
-    },
-    "Chart.Sample.High" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "High"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高値"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "고가"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最高价"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最高價"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收盤價"
           }
         }
       }
     },
-    "Chart.Sample.Low" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Low"
+    "Chart.Sample.High": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "安値"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高値"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "저가"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "고가"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最低价"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最高价"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最低價"
-          }
-        }
-      }
-    },
-    "Chart.Sample.Quarter" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Q%lld"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "第%lld四半期"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld분기"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "第%lld季度"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "第%lld季"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最高價"
           }
         }
       }
     },
-    "Chart.Sample.Sales" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sales"
+    "Chart.Sample.Low": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Low"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "売上"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安値"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "판매"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저가"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "销售额"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最低价"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "銷售額"
-          }
-        }
-      }
-    },
-    "Chart.Sample.Series" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Series %lld"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "系列 %lld"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "계열 %lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "系列 %lld"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "數列 %lld"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最低價"
           }
         }
       }
     },
-    "Chart.Title.Default" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chart Title"
+    "Chart.Sample.Quarter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Q%lld"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "グラフタイトル"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第%lld四半期"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "차트 제목"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld분기"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "图表标题"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第%lld季度"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "圖表標題"
-          }
-        }
-      }
-    },
-    "Chart.Trendline.Exponential" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Expon. (%@)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指数 (%@)"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지수 (%@)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指数 (%@)"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "指數 (%@)"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第%lld季"
           }
         }
       }
     },
-    "Chart.Trendline.Linear" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Linear (%@)"
+    "Chart.Sample.Sales": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sales"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "線形 (%@)"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "売上"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "선형 (%@)"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "판매"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "线性 (%@)"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "销售额"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "線性 (%@)"
-          }
-        }
-      }
-    },
-    "Chart.Trendline.Logarithmic" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Log. (%@)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "対数 (%@)"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "로그 (%@)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "对数 (%@)"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "對數 (%@)"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "銷售額"
           }
         }
       }
     },
-    "Chart.Trendline.MovingAverage" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld per. Mov. Avg. (%2$@)"
+    "Chart.Sample.Series": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Series %lld"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld 区間移動平均 (%2$@)"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系列 %lld"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld구간 이동 평균 (%2$@)"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "계열 %lld"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld 周期移动平均 (%2$@)"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系列 %lld"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld 期間移動平均 (%2$@)"
-          }
-        }
-      }
-    },
-    "Chart.Trendline.Polynomial" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Poly. (%@)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "多項式 (%@)"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다항식 (%@)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "多项式 (%@)"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "多項式 (%@)"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "數列 %lld"
           }
         }
       }
     },
-    "Chart.Trendline.Power" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Power (%@)"
+    "Chart.Title.Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chart Title"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "累乗 (%@)"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グラフタイトル"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "거듭제곱 (%@)"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "차트 제목"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "乘幂 (%@)"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图表标题"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "乘冪 (%@)"
-          }
-        }
-      }
-    },
-    "Chart.Waterfall.Decrease" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Decrease"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "減少"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "감소"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "减少"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "減少"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖表標題"
           }
         }
       }
     },
-    "Chart.Waterfall.Increase" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Increase"
+    "Chart.Trendline.Exponential": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expon. (%@)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "増加"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指数 (%@)"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "증가"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지수 (%@)"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "增加"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指数 (%@)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "增加"
-          }
-        }
-      }
-    },
-    "Chart.Waterfall.Total" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Total"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "合計"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "합계"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "汇总"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "總計"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指數 (%@)"
           }
         }
       }
     },
-    "Error.KeynoteNotWritable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dazzle can’t save these changes into the Keynote presentation. Share a copy as PowerPoint to keep them."
+    "Chart.Trendline.Linear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Linear (%@)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dazzleではこれらの変更をKeynoteプレゼンテーションに保存できません。変更を残すには、PowerPoint形式のコピーを共有してください。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "線形 (%@)"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dazzle은 이 변경 사항을 Keynote 프레젠테이션에 저장할 수 없습니다. 변경 사항을 유지하려면 PowerPoint 사본을 공유하십시오."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선형 (%@)"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dazzle 无法将这些更改存储到 Keynote 演示文稿中。若要保留更改，请以 PowerPoint 格式共享副本。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "线性 (%@)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dazzle 無法將這些變更儲存到 Keynote 簡報中。若要保留變更，請以 PowerPoint 格式分享副本。"
-          }
-        }
-      }
-    },
-    "Error.NotAKeynotePresentation" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This file isn’t a Keynote presentation Dazzle can open."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このファイルはDazzleで開けるKeynoteプレゼンテーションではありません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 파일은 Dazzle에서 열 수 있는 Keynote 프레젠테이션이 아닙니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此文件不是 Dazzle 可以打开的 Keynote 演示文稿。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此檔案不是 Dazzle 可以打開的 Keynote 簡報。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "線性 (%@)"
           }
         }
       }
     },
-    "Error.NotAPresentation" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This file isn’t a PowerPoint presentation Dazzle can open."
+    "Chart.Trendline.Logarithmic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log. (%@)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このファイルはDazzleで開けるPowerPointプレゼンテーションではありません。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対数 (%@)"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 파일은 Dazzle에서 열 수 있는 PowerPoint 프레젠테이션이 아닙니다."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그 (%@)"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此文件不是 Dazzle 可以打开的 PowerPoint 演示文稿。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对数 (%@)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此檔案不是 Dazzle 可以打開的 PowerPoint 簡報。"
-          }
-        }
-      }
-    },
-    "Error.UnwritablePart" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dazzle couldn’t write “%@”. The presentation wasn’t saved."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@”を書き込めませんでした。プレゼンテーションは保存されていません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@”을(를) 쓸 수 없습니다. 프레젠테이션이 저장되지 않았습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法写入“%@”。演示文稿未存储。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法寫入「%@」。簡報未儲存。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對數 (%@)"
           }
         }
       }
     },
-    "Error.VideoExport" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The video couldn’t be made."
+    "Chart.Trendline.MovingAverage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld per. Mov. Avg. (%2$@)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ビデオを作成できませんでした。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 区間移動平均 (%2$@)"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "비디오를 만들 수 없습니다."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld구간 이동 평균 (%2$@)"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法制作视频。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 周期移动平均 (%2$@)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法製作影片。"
-          }
-        }
-      }
-    },
-    "Notice.Feature.Charts" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Charts are kept, and shown as placeholders."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "グラフは保持され、プレースホルダとして表示されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "차트는 유지되며 자리 표시자로 표시됩니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "图表会保留，并显示为占位符。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "圖表會保留，並顯示為預留位置。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 期間移動平均 (%2$@)"
           }
         }
       }
     },
-    "Notice.Feature.EmbeddedObjects" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Embedded objects are kept, but can’t be opened."
+    "Chart.Trendline.Polynomial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poly. (%@)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "埋め込みオブジェクトは保持されますが、開くことはできません。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多項式 (%@)"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "포함된 개체는 유지되지만 열 수 없습니다."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다항식 (%@)"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "嵌入的对象会保留，但无法打开。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多项式 (%@)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "嵌入的物件會保留，但無法打開。"
-          }
-        }
-      }
-    },
-    "Notice.Feature.Macros" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Macros are kept in the file, but Dazzle never runs them."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マクロはファイルに保持されますが、Dazzleが実行することはありません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "매크로는 파일에 유지되지만 Dazzle은 이를 실행하지 않습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "宏会保留在文件中，但 Dazzle 不会运行它们。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "巨集會保留在檔案中，但 Dazzle 不會執行它們。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多項式 (%@)"
           }
         }
       }
     },
-    "Notice.Feature.Media" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some videos or sounds are in formats that can’t be played here, or are linked to files that aren’t in the presentation. Their pictures are shown instead."
+    "Chart.Trendline.Power": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Power (%@)"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部のビデオやサウンドはここで再生できない形式であるか、プレゼンテーションに含まれていないファイルにリンクされています。代わりに画像が表示されます。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累乗 (%@)"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "일부 비디오 또는 사운드가 여기에서 재생할 수 없는 형식이거나 프레젠테이션에 포함되지 않은 파일에 연결되어 있습니다. 대신 해당 사진이 표시됩니다."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "거듭제곱 (%@)"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分视频或声音的格式无法在此播放，或链接到不在演示文稿中的文件。将改为显示其图片。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "乘幂 (%@)"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分影片或聲音的格式無法在此播放，或連結至不在簡報中的檔案。將改為顯示其圖片。"
-          }
-        }
-      }
-    },
-    "Notice.Feature.Transitions" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some slide transitions are kept, but played as a fade."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部の画面切り替えは保持されますが、フェードとして再生されます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "일부 전환 효과는 유지되지만 페이드로 재생됩니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分切换效果会保留，但以淡入淡出方式播放。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分轉場效果會保留，但以淡入淡出方式播放。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "乘冪 (%@)"
           }
         }
       }
     },
-    "Notice.Omission.ApproximatedBuilds" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some builds’ effects, which play as the nearest Dazzle has instead"
+    "Chart.Waterfall.Decrease": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decrease"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部のビルドのエフェクト（代わりにDazzleで最も近いエフェクトで再生）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "減少"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "일부 빌드 효과(대신 Dazzle에서 가장 가까운 효과로 재생)"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "감소"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分构件效果（改为以 Dazzle 中最接近的效果播放）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "减少"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分組件效果（改為以 Dazzle 中最接近的效果播放）"
-          }
-        }
-      }
-    },
-    "Notice.Omission.Builds" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Builds"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ビルド"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "빌드"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "构件"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "組件"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "減少"
           }
         }
       }
     },
-    "Notice.Omission.ApproximatedCharts" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some chart types, shown using their data and the closest available chart style"
+    "Chart.Waterfall.Increase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Increase"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "元のデータを使い、近いスタイルで表示される一部のグラフ"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "増加"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "원본 데이터를 사용해 가장 유사한 스타일로 표시되는 일부 차트"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "증가"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用原始数据和最接近的样式显示的部分图表"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增加"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用原始資料和最接近的樣式顯示的部分圖表"
-          }
-        }
-      }
-    },
-    "Notice.Omission.ChartStandIns" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some charts, which are shown as placeholders where they were"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部のグラフ（元の位置にプレースホルダとして表示されます）"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "일부 차트(원래 위치에 자리 표시자로 표시됨)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分图表（在原位置显示为占位符）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分圖表（在原位置顯示為預留位置）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增加"
           }
         }
       }
     },
-    "Notice.Omission.Charts" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Charts"
+    "Chart.Waterfall.Total": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "グラフ"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合計"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "차트"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "합계"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "图表"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "汇总"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "圖表"
-          }
-        }
-      }
-    },
-    "Notice.Omission.EquationStandIns" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some equations, which are shown as placeholders where they were"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部の数式（元の位置にプレースホルダとして表示されます）"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "일부 방정식(원래 위치에 자리 표시자로 표시됨)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分方程（在原位置显示为占位符）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分方程式（在原位置顯示為預留位置）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "總計"
           }
         }
       }
     },
-    "Notice.Omission.Movies" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Movies and audio, which show their first frame instead"
+    "Error.KeynoteNotWritable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle can’t save these changes into the Keynote presentation. Share a copy as PowerPoint to keep them."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ムービーとオーディオ（代わりに最初のフレームを表示）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzleではこれらの変更をKeynoteプレゼンテーションに保存できません。変更を残すには、PowerPoint形式のコピーを共有してください。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "동영상 및 오디오(대신 첫 프레임을 표시)"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle은 이 변경 사항을 Keynote 프레젠테이션에 저장할 수 없습니다. 변경 사항을 유지하려면 PowerPoint 사본을 공유하십시오."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "影片和音频（改为显示第一帧）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 无法将这些更改存储到 Keynote 演示文稿中。若要保留更改，请以 PowerPoint 格式共享副本。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "影片和音訊（改為顯示第一格）"
-          }
-        }
-      }
-    },
-    "Notice.Omission.ObjectStandIns" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some other objects, which are shown as placeholders where they were"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その他の一部のオブジェクト（元の位置にプレースホルダとして表示されます）"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기타 일부 개체(원래 위치에 자리 표시자로 표시됨)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他部分对象（在原位置显示为占位符）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他部分物件（在原位置顯示為預留位置）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 無法將這些變更儲存到 Keynote 簡報中。若要保留變更，請以 PowerPoint 格式分享副本。"
           }
         }
       }
     },
-    "Notice.Omission.Objects3D" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D objects, which show a still picture or a placeholder instead"
+    "Error.NotAKeynotePresentation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file isn’t a Keynote presentation Dazzle can open."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3Dオブジェクト（代わりに静止画またはプレースホルダを表示）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファイルはDazzleで開けるKeynoteプレゼンテーションではありません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D 개체(대신 정지 이미지 또는 자리 표시자를 표시)"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 파일은 Dazzle에서 열 수 있는 Keynote 프레젠테이션이 아닙니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D 对象（改为显示静态图片或占位符）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此文件不是 Dazzle 可以打开的 Keynote 演示文稿。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D 物件（改為顯示靜態圖片或預留位置）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此檔案不是 Dazzle 可以打開的 Keynote 簡報。"
           }
         }
       }
     },
-    "Notice.Omission.Other" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some other objects"
+    "Error.NotAPresentation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file isn’t a PowerPoint presentation Dazzle can open."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その他の一部のオブジェクト"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファイルはDazzleで開けるPowerPointプレゼンテーションではありません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기타 일부 개체"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 파일은 Dazzle에서 열 수 있는 PowerPoint 프레젠테이션이 아닙니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他部分对象"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此文件不是 Dazzle 可以打开的 PowerPoint 演示文稿。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他部分物件"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此檔案不是 Dazzle 可以打開的 PowerPoint 簡報。"
           }
         }
       }
     },
-    "Notice.Omission.TableStandIns" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some tables, which are shown as placeholders where they were"
+    "Error.UnwritablePart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle couldn’t write “%@”. The presentation wasn’t saved."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一部の表（元の位置にプレースホルダとして表示されます）"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”を書き込めませんでした。プレゼンテーションは保存されていません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "일부 표(원래 위치에 자리 표시자로 표시됨)"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”을(를) 쓸 수 없습니다. 프레젠테이션이 저장되지 않았습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分表格（在原位置显示为占位符）"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法写入“%@”。演示文稿未存储。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "部分表格（在原位置顯示為預留位置）"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法寫入「%@」。簡報未儲存。"
           }
         }
       }
     },
-    "Notice.Omission.Tables" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tables"
+    "Error.VideoExport": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The video couldn’t be made."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "表"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビデオを作成できませんでした。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "표"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "비디오를 만들 수 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "表格"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法制作视频。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "表格"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法製作影片。"
           }
         }
       }
     },
-    "Object.3D" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D Object"
+    "Macro.Unavailable.AddressOf": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AddressOf isn’t available in Dazzle. It is only used with Windows functions, which can’t be called here."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3Dオブジェクト"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle では AddressOf を使用できません。AddressOf は Windows の関数と組み合わせてのみ使われますが、ここでは Windows の関数を呼び出せません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D 개체"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle에서는 AddressOf를 사용할 수 없습니다. AddressOf는 Windows 함수와 함께만 사용되며, 여기서는 Windows 함수를 호출할 수 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D 对象"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 不支持 AddressOf。它只与 Windows 函数一起使用，而这里无法调用 Windows 函数。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3D 物件"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 不支援 AddressOf。它只與 Windows 函數一起使用，而這裡無法呼叫 Windows 函數。"
           }
         }
       }
     },
-    "Object.Audio" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Audio"
+    "Macro.Unavailable.Declare": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is a Windows function, which Dazzle can’t call."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オーディオ"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ は Windows の関数のため、Dazzle から呼び出すことはできません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "오디오"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@은(는) Windows 함수이므로 Dazzle에서 호출할 수 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音频"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是 Windows 函数，Dazzle 无法调用。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音訊"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是 Windows 函數，Dazzle 無法呼叫。"
           }
         }
       }
     },
-    "Object.Chart" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chart"
+    "Macro.Unavailable.Files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files aren’t available to this macro here."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "グラフ"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここではこのマクロからファイルを使用できません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "차트"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "여기서는 이 매크로가 파일을 사용할 수 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "图表"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此宏在这里无法使用文件。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "圖表"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此巨集在這裡無法使用檔案。"
           }
         }
       }
     },
-    "Object.Embedded" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Embedded Object"
+    "Macro.Unavailable.GetObject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GetObject isn’t available in Dazzle. There are no other applications or their files for a macro to connect to."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "埋め込みオブジェクト"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle では GetObject を使用できません。マクロから接続できる他のアプリケーションやそのファイルはありません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "포함된 개체"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle에서는 GetObject를 사용할 수 없습니다. 매크로가 연결할 다른 응용 프로그램이나 그 파일이 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "嵌入的对象"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 不支持 GetObject。没有可供宏连接的其他应用程序或其文件。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "嵌入的物件"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 不支援 GetObject。沒有可供巨集連接的其他應用程式或其檔案。"
           }
         }
       }
     },
-    "Object.Equation" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Equation"
+    "Macro.Unavailable.Shell": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Dazzle, Shell can only open web and app links, such as https:// addresses. It can’t start programs or open files."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "数式"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle の Shell で開けるのは、https:// で始まるアドレスなどの Web やアプリのリンクだけです。プログラムの起動やファイルを開くことはできません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "방정식"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle에서 Shell은 https:// 주소 같은 웹 및 앱 링크만 열 수 있습니다. 프로그램을 시작하거나 파일을 열 수는 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "方程"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Dazzle 中，Shell 只能打开网页和应用链接（例如 https:// 地址），不能启动程序或打开文件。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "方程式"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Dazzle 中，Shell 只能打開網頁和 App 連結（例如 https:// 位址），不能啟動程式或打開檔案。"
           }
         }
       }
     },
-    "Object.Ink" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ink"
+    "Macro.Unavailable.UserForms": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UserForms aren’t available in Dazzle, so Load and Unload can’t run."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "インク"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle ではユーザーフォームを使用できないため、Load と Unload は実行できません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "잉크"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle에서는 사용자 정의 폼을 사용할 수 없으므로 Load와 Unload를 실행할 수 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "墨迹"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 不支持用户窗体，因此无法运行 Load 和 Unload。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "墨跡"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dazzle 不支援使用者表單，因此無法執行 Load 和 Unload。"
           }
         }
       }
     },
-    "Object.Movie" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Movie"
+    "Notice.Feature.Charts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Charts are kept, and shown as placeholders."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ムービー"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グラフは保持され、プレースホルダとして表示されます。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "동영상"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "차트는 유지되며 자리 표시자로 표시됩니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "影片"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图表会保留，并显示为占位符。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "影片"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖表會保留，並顯示為預留位置。"
           }
         }
       }
     },
-    "Object.Other" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Object"
+    "Notice.Feature.EmbeddedObjects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded objects are kept, but can’t be opened."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オブジェクト"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "埋め込みオブジェクトは保持されますが、開くことはできません。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "개체"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "포함된 개체는 유지되지만 열 수 없습니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "对象"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "嵌入的对象会保留，但无法打开。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "物件"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "嵌入的物件會保留，但無法打開。"
           }
         }
       }
     },
-    "Object.Picture" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Picture"
+    "Notice.Feature.Macros": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macros are kept in the file. Dazzle runs only safe presentation actions in a sandbox."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画像"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マクロはファイルに保持されます。Dazzle はサンドボックス内で安全なプレゼンテーション操作のみを実行します。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "사진"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "매크로는 파일에 유지됩니다. Dazzle은 샌드박스에서 안전한 프레젠테이션 동작만 실행합니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "图片"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宏保留在文件中。Dazzle 仅在沙盒中运行安全的演示文稿操作。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "圖片"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "巨集保留在檔案中。Dazzle 僅在沙盒中執行安全的簡報動作。"
           }
         }
       }
     },
-    "Object.SmartArt" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SmartArt"
+    "Notice.Feature.Media": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some videos or sounds are in formats that can’t be played here, or are linked to files that aren’t in the presentation. Their pictures are shown instead."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SmartArt"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のビデオやサウンドはここで再生できない形式であるか、プレゼンテーションに含まれていないファイルにリンクされています。代わりに画像が表示されます。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SmartArt"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 비디오 또는 사운드가 여기에서 재생할 수 없는 형식이거나 프레젠테이션에 포함되지 않은 파일에 연결되어 있습니다. 대신 해당 사진이 표시됩니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SmartArt"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分视频或声音的格式无法在此播放，或链接到不在演示文稿中的文件。将改为显示其图片。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SmartArt"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分影片或聲音的格式無法在此播放，或連結至不在簡報中的檔案。將改為顯示其圖片。"
           }
         }
       }
     },
-    "Object.Table" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Table"
+    "Notice.Feature.Transitions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some slide transitions are kept, but played as a fade."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "表"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部の画面切り替えは保持されますが、フェードとして再生されます。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "표"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 전환 효과는 유지되지만 페이드로 재생됩니다."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "表格"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分切换效果会保留，但以淡入淡出方式播放。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "表格"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分轉場效果會保留，但以淡入淡出方式播放。"
           }
         }
       }
     },
-    "Placeholder.Picture" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Drag a picture here to add it"
+    "Notice.Omission.ApproximatedBuilds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some builds’ effects, which play as the nearest Dazzle has instead"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のビルドのエフェクト（代わりにDazzleで最も近いエフェクトで再生）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 빌드 효과(대신 Dazzle에서 가장 가까운 효과로 재생)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分构件效果（改为以 Dazzle 中最接近的效果播放）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分組件效果（改為以 Dazzle 中最接近的效果播放）"
+          }
+        }
+      }
+    },
+    "Notice.Omission.ApproximatedCharts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some chart types, shown using their data and the closest available chart style"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のデータを使い、近いスタイルで表示される一部のグラフ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "원본 데이터를 사용해 가장 유사한 스타일로 표시되는 일부 차트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用原始数据和最接近的样式显示的部分图表"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用原始資料和最接近的樣式顯示的部分圖表"
+          }
+        }
+      }
+    },
+    "Notice.Omission.Builds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Builds"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルド"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "빌드"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "构件"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "組件"
+          }
+        }
+      }
+    },
+    "Notice.Omission.ChartStandIns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some charts, which are shown as placeholders where they were"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のグラフ（元の位置にプレースホルダとして表示されます）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 차트(원래 위치에 자리 표시자로 표시됨)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分图表（在原位置显示为占位符）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分圖表（在原位置顯示為預留位置）"
+          }
+        }
+      }
+    },
+    "Notice.Omission.Charts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Charts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グラフ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "차트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图表"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖表"
+          }
+        }
+      }
+    },
+    "Notice.Omission.EquationStandIns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some equations, which are shown as placeholders where they were"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部の数式（元の位置にプレースホルダとして表示されます）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 방정식(원래 위치에 자리 표시자로 표시됨)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分方程（在原位置显示为占位符）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分方程式（在原位置顯示為預留位置）"
+          }
+        }
+      }
+    },
+    "Notice.Omission.Movies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Movies and audio, which show their first frame instead"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ムービーとオーディオ（代わりに最初のフレームを表示）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동영상 및 오디오(대신 첫 프레임을 표시)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影片和音频（改为显示第一帧）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影片和音訊（改為顯示第一格）"
+          }
+        }
+      }
+    },
+    "Notice.Omission.ObjectStandIns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some other objects, which are shown as placeholders where they were"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他の一部のオブジェクト（元の位置にプレースホルダとして表示されます）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기타 일부 개체(원래 위치에 자리 표시자로 표시됨)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他部分对象（在原位置显示为占位符）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他部分物件（在原位置顯示為預留位置）"
+          }
+        }
+      }
+    },
+    "Notice.Omission.Objects3D": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D objects, which show a still picture or a placeholder instead"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3Dオブジェクト（代わりに静止画またはプレースホルダを表示）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 개체(대신 정지 이미지 또는 자리 표시자를 표시)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 对象（改为显示静态图片或占位符）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 物件（改為顯示靜態圖片或預留位置）"
+          }
+        }
+      }
+    },
+    "Notice.Omission.Other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some other objects"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その他の一部のオブジェクト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기타 일부 개체"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他部分对象"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他部分物件"
+          }
+        }
+      }
+    },
+    "Notice.Omission.TableStandIns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some tables, which are shown as placeholders where they were"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部の表（元の位置にプレースホルダとして表示されます）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 표(원래 위치에 자리 표시자로 표시됨)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分表格（在原位置显示为占位符）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分表格（在原位置顯示為預留位置）"
+          }
+        }
+      }
+    },
+    "Notice.Omission.Tables": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tables"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格"
+          }
+        }
+      }
+    },
+    "Object.3D": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D Object"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3Dオブジェクト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 개체"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 对象"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3D 物件"
+          }
+        }
+      }
+    },
+    "Object.Audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オーディオ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "오디오"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音频"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音訊"
+          }
+        }
+      }
+    },
+    "Object.Chart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chart"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グラフ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "차트"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图表"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖表"
+          }
+        }
+      }
+    },
+    "Object.Embedded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embedded Object"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "埋め込みオブジェクト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "포함된 개체"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "嵌入的对象"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "嵌入的物件"
+          }
+        }
+      }
+    },
+    "Object.Equation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Equation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数式"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "방정식"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方程"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方程式"
+          }
+        }
+      }
+    },
+    "Object.Ink": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ink"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インク"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "잉크"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "墨迹"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "墨跡"
+          }
+        }
+      }
+    },
+    "Object.Movie": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Movie"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ムービー"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "동영상"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "影片"
+          }
+        }
+      }
+    },
+    "Object.Other": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Object"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オブジェクト"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "개체"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对象"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "物件"
+          }
+        }
+      }
+    },
+    "Object.Picture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Picture"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "图片"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "圖片"
+          }
+        }
+      }
+    },
+    "Object.SmartArt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SmartArt"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SmartArt"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SmartArt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SmartArt"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SmartArt"
+          }
+        }
+      }
+    },
+    "Object.Table": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Table"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "표"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表格"
+          }
+        }
+      }
+    },
+    "Open.InvalidPassword": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The password is incorrect or the file is damaged."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスワードが正しくないか、ファイルが破損しています。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "암호가 틀리거나 파일이 손상되었습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码不正确或文件已损坏。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密碼不正確或檔案已損壞。"
+          }
+        }
+      }
+    },
+    "Open.Password": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This presentation requires a password."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このプレゼンテーションにはパスワードが必要です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 프레젠테이션에 암호가 필요합니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此演示文稿需要密码。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此簡報需要密碼。"
+          }
+        }
+      }
+    },
+    "Open.UnsupportedProtection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This encryption format isn’t supported."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この暗号化方式には対応していません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지원하지 않는 암호화 형식입니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支持此加密格式。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不支援此加密格式。"
+          }
+        }
+      }
+    },
+    "Placeholder.Picture": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Drag a picture here to add it"
                 }
               },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Tap the photo button to add a picture"
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Tap the photo button to add a picture"
                 }
               }
             }
           }
         },
-        "ja" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ここに画像をドラッグして追加"
+        "ja": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "ここに画像をドラッグして追加"
                 }
               },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "写真ボタンをタップして画像を追加"
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "写真ボタンをタップして画像を追加"
                 }
               }
             }
           }
         },
-        "ko" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "여기로 사진을 드래그하여 추가"
+        "ko": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "여기로 사진을 드래그하여 추가"
                 }
               },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "사진 버튼을 탭하여 사진 추가"
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "사진 버튼을 탭하여 사진 추가"
                 }
               }
             }
           }
         },
-        "zh-Hans" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "将图片拖到此处以添加"
+        "zh-Hans": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "将图片拖到此处以添加"
                 }
               },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "轻点照片按钮以添加图片"
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "轻点照片按钮以添加图片"
                 }
               }
             }
           }
         },
-        "zh-Hant" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "將圖片拖移到這裡來加入"
+        "zh-Hant": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "將圖片拖移到這裡來加入"
                 }
               },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "點一下照片按鈕以加入圖片"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Placeholder.Subtitle" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Double-click to add subtitle"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Double-tap to add subtitle"
-                }
-              }
-            }
-          }
-        },
-        "ja" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ダブルクリックしてサブタイトルを追加"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ダブルタップしてサブタイトルを追加"
-                }
-              }
-            }
-          }
-        },
-        "ko" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "이중 클릭하여 부제목 추가"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "이중 탭하여 부제목 추가"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "连按两次以添加副标题"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "连按两次以添加副标题"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hant" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "按兩下以加入副標題"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "點兩下以加入副標題"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Placeholder.Text" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Double-click to add text"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Double-tap to add text"
-                }
-              }
-            }
-          }
-        },
-        "ja" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ダブルクリックしてテキストを追加"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ダブルタップしてテキストを追加"
-                }
-              }
-            }
-          }
-        },
-        "ko" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "이중 클릭하여 텍스트 추가"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "이중 탭하여 텍스트 추가"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "连按两次以添加文本"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "连按两次以添加文本"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hant" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "按兩下以加入文字"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "點兩下以加入文字"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Placeholder.Title" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Double-click to add title"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Double-tap to add title"
-                }
-              }
-            }
-          }
-        },
-        "ja" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ダブルクリックしてタイトルを追加"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "ダブルタップしてタイトルを追加"
-                }
-              }
-            }
-          }
-        },
-        "ko" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "이중 클릭하여 제목 추가"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "이중 탭하여 제목 추가"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "连按两次以添加标题"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "连按两次以添加标题"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hant" : {
-          "variations" : {
-            "device" : {
-              "mac" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "按兩下以加入標題"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "點兩下以加入標題"
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "點一下照片按鈕以加入圖片"
                 }
               }
             }
@@ -2306,76 +2231,361 @@
         }
       }
     },
-    "Section.Default" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default Section"
+    "Placeholder.Subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Double-click to add subtitle"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Double-tap to add subtitle"
+                }
+              }
+            }
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "既定のセクション"
+        "ja": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "ダブルクリックしてサブタイトルを追加"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "ダブルタップしてサブタイトルを追加"
+                }
+              }
+            }
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기본 구역"
+        "ko": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "이중 클릭하여 부제목 추가"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "이중 탭하여 부제목 추가"
+                }
+              }
+            }
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认节"
+        "zh-Hans": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "连按两次以添加副标题"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "连按两次以添加副标题"
+                }
+              }
+            }
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "預設章節"
+        "zh-Hant": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "按兩下以加入副標題"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "點兩下以加入副標題"
+                }
+              }
+            }
           }
         }
       }
     },
-    "Section.Untitled" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Untitled Section"
+    "Placeholder.Text": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Double-click to add text"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Double-tap to add text"
+                }
+              }
+            }
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タイトルなしのセクション"
+        "ja": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "ダブルクリックしてテキストを追加"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "ダブルタップしてテキストを追加"
+                }
+              }
+            }
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "제목 없는 구역"
+        "ko": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "이중 클릭하여 텍스트 추가"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "이중 탭하여 텍스트 추가"
+                }
+              }
+            }
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无标题节"
+        "zh-Hans": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "连按两次以添加文本"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "连按两次以添加文本"
+                }
+              }
+            }
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未命名的章節"
+        "zh-Hant": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "按兩下以加入文字"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "點兩下以加入文字"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Placeholder.Title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Double-click to add title"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Double-tap to add title"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "ダブルクリックしてタイトルを追加"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "ダブルタップしてタイトルを追加"
+                }
+              }
+            }
+          }
+        },
+        "ko": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "이중 클릭하여 제목 추가"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "이중 탭하여 제목 추가"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "连按两次以添加标题"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "连按两次以添加标题"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hant": {
+          "variations": {
+            "device": {
+              "mac": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "按兩下以加入標題"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "點兩下以加入標題"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Section.Default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default Section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既定のセクション"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본 구역"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认节"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設章節"
+          }
+        }
+      }
+    },
+    "Section.Untitled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untitled Section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タイトルなしのセクション"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제목 없는 구역"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无标题节"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未命名的章節"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }
