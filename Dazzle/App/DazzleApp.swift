@@ -40,11 +40,11 @@ private struct NewPresentationView: View {
                         } catch { message = error.localizedDescription }
                     } label: {
                         Text(verbatim: design.rawValue)
-                            .font(.custom(design == .paper ? "Georgia" : design == .midnight ? "Avenir Next" : "Arial", size: 26))
+                            .font(.custom(design.font, size: 26))
                             .frame(maxWidth: .infinity, minHeight: 78)
-                            .foregroundStyle(design == .midnight ? Color.white : .black)
-                            .background(design == .midnight ? Color(red: 0.067, green: 0.114, blue: 0.22) :
-                                design == .paper ? Color(red: 0.99, green: 0.96, blue: 0.9) : .white, in: .rect(cornerRadius: 10))
+                            .foregroundStyle(Color(red: design.foreground.red, green: design.foreground.green, blue: design.foreground.blue))
+                            .background(Color(red: design.background.red, green: design.background.green, blue: design.background.blue),
+                                        in: .rect(cornerRadius: 10))
                     }.listRowBackground(Color.clear)
                 }
             }.navigationTitle("Panel.Theme.Title")
@@ -86,6 +86,12 @@ final class DeckMenuState {
     var zoom: Zoom?
     var navigator = true
     var equation = ""
+    var workbook: EmbeddedWorkbook?
+    var viewingModel = false
+    var recordingNarration = false
+    var editingWorkbook = false
+    var diagram = DiagramOutline()
+    var editingDiagram = false
     var editingEquation = false
     var choosingFile = false
     var choosingReplacement = false
@@ -125,8 +131,19 @@ private struct DeckCommands: Commands {
             if let deck, deck.state.selectedSlide(in: deck.presentation)?.canEditShapes == true {
                 Button("Menu.Insert.Choose") { deck.menu.choosingFile = true }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
+                Button("Model.View") { deck.menu.viewingModel = true }
+                command("Play.Camera") { $0.insertShape("dazzleCamera", in: &$1) }
+                Button("Record.Narration") { deck.menu.recordingNarration = true }
+                Button("Workbook.Title") {
+                    deck.menu.workbook = deck.state.selectedWorkbook(in: deck.presentation)
+                    deck.menu.editingWorkbook = true
+                }
+                Button("Insert.Diagram") {
+                    deck.menu.diagram = deck.state.selectedDiagram(in: deck.presentation) ?? DiagramOutline()
+                    deck.menu.editingDiagram = true
+                }
                 Button("Insert.Equation") {
-                    deck.menu.equation = deck.state.selectedEquation(in: deck.presentation)?.linearText ?? ""
+                    deck.menu.equation = deck.state.selectedEquation(in: deck.presentation)?.editingText ?? ""
                     deck.menu.editingEquation = true
                 }
                 Button("ActionBar.Draw") {

@@ -46,6 +46,7 @@ struct SlideshowView: View {
         default:
             guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
             switch press.characters.lowercased() {
+            case "c": session.showsCamera.toggle()
             case "n": session.next()
             case "p": session.previous()
             case "q": session.end()
@@ -87,6 +88,7 @@ private struct AudienceControls: View {
                             session.media.toggle(media)
                             return
                         }
+                        if session.trigger(at: point) { return }
                         // A link on the slide goes where it leads.
                         if let link = session.link(at: point) {
                             if let url = session.follow(link) { openURL(url) }
@@ -122,6 +124,8 @@ private struct AudienceControls: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityIdentifier("endSlideshow")
             Spacer()
+            Button("Play.Camera", systemImage: session.showsCamera ? "video.slash" : "video") { session.showsCamera.toggle() }
+                .labelStyle(.iconOnly).frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             MarkTools(session: session)
             Text(String(format: String(localized: "Slideshow.Position"), session.position + 1, session.slideCount))
                 .font(.subheadline.monospacedDigit().weight(.medium))
@@ -233,7 +237,7 @@ struct PresenterView: View {
                     }
                     if let media = session.mediaShape(at: point) {
                         session.media.toggle(media)
-                    } else if let link = session.link(at: point), let url = session.follow(link) {
+                    } else if !session.trigger(at: point), let link = session.link(at: point), let url = session.follow(link) {
                         openURL(url)
                     }
                 }
@@ -305,6 +309,8 @@ struct PresenterView: View {
                 .labelStyle(.iconOnly)
                 .frame(width: 56, height: 56)
                 .glassEffect(.regular.interactive(), in: .circle)
+                Button("Play.Camera", systemImage: session.showsCamera ? "video.slash" : "video") { session.showsCamera.toggle() }
+                    .labelStyle(.iconOnly).frame(width: 48, height: 48).glassEffect(.regular.interactive(), in: .circle)
                 Button("Slideshow.Next", systemImage: "chevron.forward") { session.next() }
                     .labelStyle(.iconOnly)
                     .font(.title2.weight(.semibold))
@@ -347,7 +353,7 @@ private struct TransitionPlayer: View {
     var showing: PresentationSession.ShowingTransition
     var presentation: Presentation
     var incoming: Slide
-    @State private var pictures: (width: Int, outgoing: CGImage?, incoming: CGImage?)?
+    @State private var pictures: (width: Int, outgoing: CGImage?, incoming: CGImage?, fromBackground: CGImage?, toBackground: CGImage?)?
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -359,7 +365,8 @@ private struct TransitionPlayer: View {
                 context.withCGContext { cgContext in
                     cgContext.scaleBy(x: size.width / slideSize.width, y: size.height / slideSize.height)
                     if let pictures {
-                        frame.draw(in: cgContext, size: slideSize, outgoing: pictures.outgoing, incoming: pictures.incoming)
+                        frame.draw(in: cgContext, size: slideSize, outgoing: pictures.outgoing, incoming: pictures.incoming,
+                                   outgoingBackground: pictures.fromBackground, incomingBackground: pictures.toBackground)
                     } else {
                         frame.draw(in: cgContext, size: slideSize) { content, cgContext in
                             renderer(for: content).draw(in: cgContext, size: slideSize)
@@ -380,10 +387,13 @@ private struct TransitionPlayer: View {
 
     private func renderer(for content: TransitionFrame.Content) -> SlideRenderer {
         var options = SlideRenderer.Options.slideshow
-        options.animation = content == .outgoing ? showing.outgoingFrame : showing.incomingFrame
+        options.animation = content.isOutgoing ? showing.outgoingFrame : showing.incomingFrame
+        options.drawsBackground = !showing.transition.separatesBackground || content.isBackground
         // A Morph draws the shapes the slides share itself.
         if let morph = showing.morph { options.animation = morph.rest(of: content) }
-        return SlideRenderer(presentation: presentation, slide: content == .outgoing ? showing.outgoing : incoming, options: options)
+        var slide = content.isOutgoing ? showing.outgoing : incoming
+        if content.isBackground { slide.shapes = [] }
+        return SlideRenderer(presentation: presentation, slide: slide, options: options)
     }
 
     /// Pictures of both slides at the size they show, drawn once.
@@ -392,9 +402,11 @@ private struct TransitionPlayer: View {
         guard pixels > 0, pictures?.width != pixels else { return }
         func picture(_ content: TransitionFrame.Content) -> CGImage? {
             let renderer = renderer(for: content)
-            return SlideExporter.cgImage(of: renderer.slide, in: presentation, width: pixels, options: renderer.options)
+            return SlideExporter.cgImage(of: renderer.slide, in: presentation, width: pixels, opaque: renderer.options.drawsBackground, options: renderer.options)
         }
-        pictures = (pixels, picture(.outgoing), picture(.incoming))
+        let separate = showing.transition.separatesBackground
+        pictures = (pixels, picture(.outgoing), picture(.incoming),
+                    separate ? picture(.outgoingBackground) : nil, separate ? picture(.incomingBackground) : nil)
     }
 }
 

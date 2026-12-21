@@ -238,7 +238,43 @@ public struct Slide: Identifiable, Equatable, Sendable {
     public var isTransitionModified = false
     /// The effects the slideshow plays as the slide is tapped through.
     public var animations: [ShapeAnimation] = []
+    var animationSources: [UUID: UUID] = [:]
     /// Steps between them Dazzle doesn't model, kept to write back.
+    public var changedTriggers = Set<Int>()
+    public var editableAnimations: [ShapeAnimation] {
+        get { animations + triggeredAnimations.keys.sorted().flatMap { triggeredAnimations[$0] ?? [] } }
+        set {
+            animations = newValue.filter { $0.clickShapeID == nil }
+            let groups = Dictionary(grouping: newValue.filter { $0.clickShapeID != nil }) { $0.clickShapeID ?? 0 }
+            for key in Set(triggeredAnimations.keys).union(groups.keys) where triggeredAnimations[key] != groups[key] {
+                changedTriggers.insert(key)
+            }
+            triggeredAnimations = groups
+        }
+    }
+
+    public enum VisibilityAction: String, Sendable { case show, hide, toggle }
+    public internal(set) var visibilityButtons: [Int: [Int: VisibilityAction]] = [:]
+
+    public var buttonTargets: [Int: Bool] {
+        guard !visibilityButtons.isEmpty else { return [:] }
+        let targets = Set(visibilityButtons.values.flatMap(\.keys))
+        return Dictionary(shapes.filter { targets.contains($0.shapeID) }.map { ($0.shapeID, !$0.isHidden) }) { first, _ in first }
+    }
+
+    public func applyingVisibility(_ changes: [Int: Bool], to frame: inout AnimationFrame) {
+        for (id, visible) in changes {
+            if visible {
+                frame.revealed.insert(id)
+                frame.shapes[id]?.opacity = 1
+            } else {
+                frame.shapes[id] = .hidden
+            }
+        }
+    }
+
+    public var triggeredAnimations: [Int: [ShapeAnimation]] = [:]
+    public var triggeredSteps: [Int: [OpaqueAnimationStep]] = [:]
     public var opaqueAnimationSteps: [OpaqueAnimationStep] = []
     public var areAnimationsModified = false
     public var legacyCommentsPart: String?
@@ -263,6 +299,57 @@ public struct Slide: Identifiable, Equatable, Sendable {
         self.shapes = shapes
     }
 
+    public func duplicated() -> Slide { duplicated(matching: nil) }
+
+    func duplicated(matching counterpart: Slide?) -> Slide {
+        var copy = Slide(id: counterpart?.id ?? UUID(), layoutPath: layoutPath, relationships: relationships)
+        copy.sourcePart = sourcePart
+        copy.background = background
+        copy.isHidden = isHidden
+        copy.showsMasterShapes = showsMasterShapes
+        copy.canEditShapes = canEditShapes
+        copy.isBackgroundModified = isBackgroundModified
+        copy.hasRemovedShapes = hasRemovedShapes
+        copy.autoAdvanceAfter = autoAdvanceAfter
+        copy.advancesOnClick = advancesOnClick
+        copy.isTransitionModified = isTransitionModified
+        copy.transition = transition
+        copy.isTransitionEffectModified = isTransitionEffectModified
+        copy.transitionSound = transitionSound
+        let sources = counterpart?.animationSources ?? [:]
+        let ids = Dictionary(sources.map { ($1, $0) }) { first, _ in first }
+        func duplicate(_ animation: ShapeAnimation) -> ShapeAnimation {
+            ShapeAnimation(copying: animation, id: ids[animation.id] ?? UUID())
+        }
+        copy.animations = animations.map(duplicate)
+        copy.visibilityButtons = visibilityButtons
+        copy.triggeredAnimations = triggeredAnimations.mapValues { $0.map(duplicate) }
+        copy.changedTriggers = changedTriggers
+        let copiedIDs = Dictionary(uniqueKeysWithValues: zip(editableAnimations.map(\.id), copy.editableAnimations.map(\.id)))
+        for (old, new) in copiedIDs {
+            copy.animationSources[new] = animationSources[old] ?? old
+        }
+        copy.opaqueAnimationSteps = opaqueAnimationSteps.map(remapStep)
+        copy.triggeredSteps = triggeredSteps.mapValues { $0.map(remapStep) }
+        func remapStep(_ step: OpaqueAnimationStep) -> OpaqueAnimationStep {
+            var step = step
+            step.follows = step.follows.compactMap { copiedIDs[$0] }
+            return step
+        }
+        copy.areAnimationsModified = areAnimationsModified
+        copy.relationships.removeAll {
+            $0.type == OOXML.RelationshipType.notesSlide || $0.type == OOXML.RelationshipType.comments
+                || $0.type.hasSuffix("/comments")
+        }
+        copy.notes = notes
+        copy.areNotesModified = !notes.isEmpty
+        copy.isModified = isModified
+        let targets = Dictionary((counterpart?.shapes ?? []).map { ($0.shapeID, $0) }) { first, _ in first }
+        copy.shapes = shapes.map { SlideShape.copy(of: $0, matching: targets[$0.shapeID]) }
+        if let counterpart { copy.animationSources = counterpart.animationSources }
+        return copy
+    }
+
     /// The text of the slide's title placeholder, if it has one.
     public var title: String? {
         shapes.first { $0.placeholder?.isTitle == true }?.text?.plainText
@@ -271,11 +358,69 @@ public struct Slide: Identifiable, Equatable, Sendable {
 
     /// The animations whose shapes are still on the slide, in playing order.
     public var playableAnimations: [ShapeAnimation] {
-        let ids = Set(shapes.map(\.shapeID))
+        let ids = Set(shapes.flatMap(\.flattened).map(\.shapeID))
         return animations.filter { ids.contains($0.shapeID) }
     }
 
-    public var animationTimeline: AnimationTimeline { AnimationTimeline(animations: playableAnimations) }
+    private func playback(_ effects: [ShapeAnimation], steps: [OpaqueAnimationStep]) -> [ShapeAnimation] {
+        guard !steps.isEmpty else { return effects }
+        let merged = AnimationXML.merged(effects, steps)
+        var cues: [UUID: OpaqueAnimationStep.Playback] = [:]
+        for step in steps { cues[step.playbackID] = step.playback }
+        return merged.entries.compactMap { entry in
+            guard merged.opaqueIDs.contains(entry.id) else { return entry }
+            var result = entry
+            switch cues[entry.id] {
+            case .ink(let id, let category, let effect):
+                guard shapes.contains(where: { $0.shapeID == id && $0.isLocked && $0.name == "Ink" }) else { return nil }
+                result.shapeID = id
+                result.category = category
+                result.effect = effect
+            case .audio(let id, let volume):
+                guard let part = relationships.first(where: {
+                    $0.id == id && !$0.isExternal && $0.type == OOXML.RelationshipType.audio
+                }) else { return nil }
+                let path = PackagePath.resolve(part.target, from: partName ?? sourcePart ?? "ppt/slides/slide.xml")
+                result.sound = .init(path: path, volume: volume)
+            case nil: return nil
+            }
+            return result
+        }
+    }
+
+    public var animationTargets: [SlideShape] { Self.animationTargets(in: shapes) }
+
+    static func animationTargets(in shapes: [SlideShape]) -> [SlideShape] {
+        guard shapes.contains(where: { shape in
+            if case .group = shape.kind { return true }
+            return shape.isHidden
+        }) else { return shapes }
+        var targets: [SlideShape] = []
+        func visit(_ shape: SlideShape) {
+            guard !shape.isHidden else { return }
+            targets.append(shape)
+            if case .group(let group) = shape.kind {
+                for child in group.children {
+                    visit(.ungrouped(child, from: shape, childFrame: group.childFrame))
+                }
+            }
+        }
+        for shape in shapes { visit(shape) }
+        return targets
+    }
+
+    public var playbackTriggers: [Int: [ShapeAnimation]] {
+        var groups = triggeredAnimations
+        for (target, steps) in triggeredSteps {
+            let entries = playback(groups[target] ?? [], steps: steps)
+            if !entries.isEmpty { groups[target] = entries }
+        }
+        return groups.mapValues { $0.map { $0.timedText(for: shapes, writing: false) } }
+    }
+
+    public var animationTimeline: AnimationTimeline {
+        AnimationTimeline(animations: playback(playableAnimations, steps: opaqueAnimationSteps).map { $0.timedText(for: shapes, writing: false) })
+    }
 
     /// The first `cNvPr id` no shape on the slide uses.
     public var nextShapeID: Int {
@@ -322,6 +467,7 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
         /// Charts that are kept in their place as stand-ins, and saved
         /// back only into the Keynote file they came from.
         case chartStandIns
+        case approximatedCharts
         case builds
         case approximatedBuilds
         case movies
@@ -338,6 +484,7 @@ public struct UnsupportedFeatureReport: Equatable, Sendable {
             case .tables: String(localized: "Notice.Omission.Tables", bundle: .engine)
             case .tableStandIns: String(localized: "Notice.Omission.TableStandIns", bundle: .engine)
             case .charts: String(localized: "Notice.Omission.Charts", bundle: .engine)
+            case .approximatedCharts: String(localized: "Notice.Omission.ApproximatedCharts", bundle: .engine)
             case .chartStandIns: String(localized: "Notice.Omission.ChartStandIns", bundle: .engine)
             case .builds: String(localized: "Notice.Omission.Builds", bundle: .engine)
             case .approximatedBuilds: String(localized: "Notice.Omission.ApproximatedBuilds", bundle: .engine)

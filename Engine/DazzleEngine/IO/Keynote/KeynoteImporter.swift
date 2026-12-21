@@ -78,7 +78,7 @@ public enum KeynoteImporter {
     private static func startMediaWithSlide(_ slide: inout Slide) {
         let timeline = AnimationTimeline(animations: slide.animations)
         guard timeline.startsAutomatically, let first = timeline.steps.first else { return }
-        let started = Set(first.map(\.animation).filter(\.playsMedia).map(\.shapeID))
+        let started = Set(first.filter { $0.start <= 0 }.map(\.animation).filter(\.playsMedia).map(\.shapeID))
         for index in slide.shapes.indices where started.contains(slide.shapes[index].shapeID) {
             if case .picture(var picture) = slide.shapes[index].kind, picture.media != nil {
                 picture.media?.playsAutomatically = true
@@ -200,6 +200,7 @@ public enum KeynoteImporter {
     /// What a slide's or layout's writer showed only in part.
     private static func standInOmissions(_ writer: KeynoteSlideWriter) -> Set<UnsupportedFeatureReport.Omission> {
         var omissions: Set<UnsupportedFeatureReport.Omission> = []
+        if writer.hasApproximatedCharts { omissions.insert(.approximatedCharts) }
         if writer.hasEquationStandIns { omissions.insert(.equationStandIns) }
         if writer.has3DObjects { omissions.insert(.objects3D) }
         if writer.hasObjectStandIns { omissions.insert(.objectStandIns) }
@@ -286,7 +287,7 @@ public enum KeynoteImporter {
             origins.append(KeynoteSlideOrigin(
                 node: node.identifier, slide: slide.identifier,
                 drawables: Dictionary(writer.shapeIDs.map { ($1, $0) }) { first, _ in first },
-                textStorages: writer.textStorages, notesStorage: archive[notesStorage] == nil ? nil : notesStorage
+                textStorages: writer.textStorages, notesStorage: archive[notesStorage] == nil ? nil : notesStorage, chunks: builds.chunks
             ))
         }
         guard !slides.isEmpty else { throw KeynoteReadError.notKeynote }
@@ -363,7 +364,7 @@ public enum KeynoteImporter {
         return """
             <p:sld xmlns:a="\(OOXML.drawingML)" xmlns:r="\(OOXML.relationshipsNS)" xmlns:p="\(OOXML.presentationML)"\(show)>\
             <p:cSld>\(background)\(spTree(shapes))</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>\
-            \(transitionXML(slide.message.message(4)?.message(2)?.message(8)))\(writer.mediaTiming)</p:sld>
+            \(transitionXML(slide.message.message(4)?.message(2)))\(writer.mediaTiming)</p:sld>
             """
     }
 
@@ -380,15 +381,19 @@ public enum KeynoteImporter {
         }
         let effect = name.lowercased().filter(\.isLetter)
         func preset(_ kind: SlideTransition.Preset.Kind) -> SlideTransition.Effect {
-            .preset(.init(kind, direction: direction, isReversed: direction == .right))
+            let horizontal = direction == .right || direction == .rightUp || direction == .rightDown
+            let vertical = direction == .down || direction == .leftDown || direction == .rightDown
+            return .preset(.init(kind, direction: direction, isReversed: kind.isPresetTransition && horizontal,
+                                 isMirroredVertically: kind.isPresetTransition && vertical))
         }
         if effect.contains("magicmove") { return .morph }
         if effect.contains("pageflip") || effect.contains("pagecurl") { return preset(.pageCurlSingle) }
         if effect.contains("flipthrough") || effect.contains("swap") { return preset(.switch) }
-        if effect.contains("cube") || effect.contains("reflection") { return preset(.gallery) }
+        if effect.contains("cube") { return .preset(.init(.prism, direction: direction)) }
+        if effect.contains("reflection") { return preset(.gallery) }
         if effect.contains("door") { return preset(.doors) }
-        if effect.contains("flip") || effect.contains("revolve") || effect.contains("flop") { return preset(.flip) }
-        if effect.contains("droplet") { return preset(.ripple) }
+        if effect.contains("flip") || effect.contains("revolve") || effect.contains("flop") { return .preset(.init(.flip, direction: direction)) }
+        if effect.contains("droplet") { return .preset(.init(.ripple, direction: direction.isDiagonal ? direction : nil)) }
         if effect.contains("fall") || effect.contains("bounce") { return preset(.fallOver) }
         if effect.contains("twirl") { return preset(.vortex) }
         if effect.contains("confetti") || effect.contains("sparkle") || effect.contains("shimmer") { return preset(.glitter) }
@@ -404,8 +409,8 @@ public enum KeynoteImporter {
         return .fade(throughBlack: effect.contains("fadethru"))
     }
 
-    private static func transitionXML(_ attributes: ProtoMessage?) -> String {
-        guard let attributes else { return "" }
+    private static func transitionXML(_ style: ProtoMessage?) -> String {
+        guard let attributes = style?.message(8) else { return "" }
         let name = attributes.string(2) ?? "none"
         let automatic = attributes.bool(6) ?? false
         func seconds(_ field: Int, fallback: Double) -> Double {
@@ -413,7 +418,8 @@ public enum KeynoteImporter {
             return min(max(value, 0), 86_400)
         }
         let transition = name.lowercased() == "none" ? nil : SlideTransition(
-            effect: transitionEffect(name, direction: attributes.int(4) ?? 0), duration: seconds(3, fallback: 1)
+            effect: transitionEffect(name, direction: attributes.int(4) ?? 0), duration: seconds(3, fallback: 1),
+            morphOption: style?.int(16) == 2 ? .word : style?.int(16) == 3 ? .character : .object
         )
         return TransitionXML.xml(for: transition, advanceAfter: automatic ? seconds(5, fallback: 0) : nil, advancesOnClick: !automatic) ?? ""
     }

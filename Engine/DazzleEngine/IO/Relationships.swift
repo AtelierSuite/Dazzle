@@ -43,6 +43,8 @@ public enum OOXML {
         public static let chart = base + "chart"
         public static let package = base + "package"
         public static let presProps = base + "presProps"
+        public static let usdz = "https://ateliersuite.com/dazzle/relationships/usdz"
+        public static let model3D = "http://schemas.microsoft.com/office/2017/06/relationships/model3d"
         public static let media = "http://schemas.microsoft.com/office/2007/relationships/media"
         public static let modernComments = "http://schemas.microsoft.com/office/2018/10/relationships/comments"
         public static let authors = "http://schemas.microsoft.com/office/2018/10/relationships/authors"

@@ -3,6 +3,8 @@ using System.Text.Json.Nodes;
 using Dazzle.Slides;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 
 namespace Dazzle;
 
@@ -227,14 +229,117 @@ public sealed partial class Inspector
         }
         if (effects.Any(effect => effect.Str("name") == picked.Str("effect") && effect.Flag("directional")))
         {
-            Row(Loc.T("Animation.Direction"), Choice(Choices("directions"), ((int)direction).ToString(), id => Set("direction", int.Parse(id))));
+            Row(Loc.T("Animation.Direction"), Choice(Choices(picked.Str("effect") == "fly" ? "flightDirections" : "directions"), ((int)direction).ToString(), id => Set("direction", int.Parse(id))));
         }
+        if (picked.Items("points").Any()) MotionEditor(picked, Set);
+        if (picked.Get("action") is JsonElement action && action.ValueKind == JsonValueKind.Object)
+            Row($"{action.Str("label")} ({action.Str("unit")})", Number(action.Num("amount"), value => Set("actionAmount", value), action.Num("min"), action.Num("max"), 1));
+        Row(Loc.T("Animation.Repeat"), Choice(picked.Items("cycleLabels").Select((item, i) => (i.ToString(), item.GetString() ?? "")), picked.Str("cycle"), value => Set("cycle", value)));
+        Row(Loc.T("Animation.Curve"), Choice(picked.Items("curveLabels").Select((item, i) => (i.ToString(), item.GetString() ?? "")), picked.Str("curve"), value => Set("curve", value)));
+        Row(Loc.T("Animation.ClickTarget"), Choice(picked.Items("targets").Select(item => (item.Str("id") ?? "", item.Str("name") ?? ""))
+            .Prepend(("", Loc.T("Animation.Anywhere"))), picked.Str("clickTarget"), value => Set("clickTarget", value)));
         Row(Loc.T("Animation.Start"), Choice(Choices("triggers"), picked.Str("trigger"), trigger => Set("trigger", trigger)));
-        if (picked.Str("effect") != "appear") Row(Loc.T("Animation.Duration"), Number(picked.Num("duration", 0.5f), value => Set("duration", value), 0.1, 60, 0.25));
+        if (picked.Items("tableBuildLabels").Any()) Row(Loc.T("Animation.Table"), Choice(picked.Items("tableBuildLabels").Select((item, i) => (i.ToString(), item.GetString() ?? "")), "0", value => Set("tableBuild", value)));
+        if (picked.Flag("canDeliver")) Row(Loc.T("Animation.Delivery"), Choice(picked.Items("deliveryLabels").Select((item, i) => (i.ToString(), item.GetString() ?? "")), picked.Str("delivery"), value => Set("delivery", value)));
+        if (picked.Str("effect") != "appear" || picked.Str("delivery") != "0") Row(Loc.T("Animation.Duration"), Number(picked.Num("duration", 0.5f), value => Set("duration", value), 0.1, 60, 0.25));
         Row(Loc.T("Animation.Delay"), Number(picked.Num("delay"), value => Set("delay", value), 0, 60, 0.25));
         Buttons((Loc.T("Animation.MoveEarlier"), () => _ = Send("moveAnimation", new JsonObject { ["id"] = chosen, ["step"] = -1 })),
             (Loc.T("Animation.MoveLater"), () => _ = Send("moveAnimation", new JsonObject { ["id"] = chosen, ["step"] = 1 })),
             (Loc.T("Animation.Delete"), () => _ = Send("deleteAnimations", new JsonObject { ["ids"] = new JsonArray(chosen) })));
+    }
+
+    void MotionEditor(JsonElement animation, Action<string, JsonNode?> set)
+    {
+        var points = animation.Items("points").Select(p => new Point(p[0].GetDouble(), p[1].GetDouble())).ToList();
+        var kinds = animation.Items("pointKinds").Select(p => p.GetString() ?? "L").ToArray();
+        if (points.Count < 2 || points.Count != kinds.Length) return;
+        Check(Loc.T("Animation.CurvedPath"), kinds.Contains("1"), on => set("curvedPath", on));
+        Check(Loc.T("Animation.AlignToPath"), animation.Flag("alignToPath"), on => set("alignToPath", on));
+        var canvas = new Canvas { Height = 140, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(30, 128, 128, 128)) };
+        var blue = new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
+        var orange = new SolidColorBrush(Microsoft.UI.Colors.DarkOrange);
+        var line = new Microsoft.UI.Xaml.Shapes.Path { Stroke = blue, StrokeThickness = 2 };
+        canvas.Children.Add(line);
+        var handles = points.Select((_, i) => new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 14, Height = 14, Stroke = new SolidColorBrush(Microsoft.UI.Colors.White), StrokeThickness = 1.5,
+            Fill = i == 0 ? new SolidColorBrush(Microsoft.UI.Colors.SeaGreen) : kinds[i] is "1" or "2" ? orange : blue
+        }).ToArray();
+        foreach (var handle in handles) canvas.Children.Add(handle);
+        Point Position(int index) => new(points[index].X * canvas.ActualWidth, points[index].Y * canvas.Height);
+        string Kind(int index) => index < kinds.Length ? kinds[index] : "L";
+        void Paint()
+        {
+            if (canvas.ActualWidth <= 0) return;
+            var geometry = new PathGeometry();
+            PathFigure? figure = null;
+            for (int i = 0; i < points.Count; i++)
+            {
+                var p = Position(i);
+                if (i < handles.Length)
+                {
+                    Canvas.SetLeft(handles[i], Math.Clamp(p.X, 0, canvas.ActualWidth) - 7);
+                    Canvas.SetTop(handles[i], Math.Clamp(p.Y, 0, canvas.Height) - 7);
+                }
+                var kind = Kind(i);
+                if (kind.StartsWith("M"))
+                {
+                    figure = new PathFigure { StartPoint = p, IsFilled = false };
+                    geometry.Figures.Add(figure);
+                }
+                else if (kind.StartsWith("C") && i >= 2)
+                    figure?.Segments.Add(new BezierSegment { Point1 = Position(i - 2), Point2 = Position(i - 1), Point3 = p });
+                else if (kind.StartsWith("L")) figure?.Segments.Add(new LineSegment { Point = p });
+                if (kind.EndsWith("Z") && figure != null) figure.IsClosed = true;
+            }
+            line.Data = geometry;
+        }
+        int Hit(Point p) => Array.FindIndex(handles, h => Math.Pow(Canvas.GetLeft(h) + 7 - p.X, 2) + Math.Pow(Canvas.GetTop(h) + 7 - p.Y, 2) <= 144);
+        Point Normalized(Point p) => new(p.X / Math.Max(1, canvas.ActualWidth), p.Y / canvas.Height);
+        var active = -1;
+        var original = points.ToArray();
+        canvas.SizeChanged += (_, _) =>
+        {
+            if (info.Get("size") is JsonElement size && size.Num("w") > 0)
+                canvas.Height = Math.Clamp(canvas.ActualWidth * size.Num("h") / size.Num("w"), 80, 360);
+            canvas.Clip = new RectangleGeometry { Rect = new Rect(0, 0, canvas.ActualWidth, canvas.Height) };
+            Paint();
+        };
+        canvas.PointerPressed += (_, e) =>
+        {
+            if (active >= 0 || !canvas.CapturePointer(e.Pointer)) return;
+            var p = e.GetCurrentPoint(canvas).Position;
+            active = Hit(p);
+            if (active < 0) { active = points.Count; points.Add(Normalized(p)); }
+            e.Handled = true;
+        };
+        canvas.PointerMoved += (_, e) =>
+        {
+            if (active < 0 || !canvas.PointerCaptures.Any(p => p.PointerId == e.Pointer.PointerId)) return;
+            points[active] = Normalized(e.GetCurrentPoint(canvas).Position);
+            Paint();
+        };
+        canvas.PointerReleased += (_, e) =>
+        {
+            if (active < 0 || !canvas.PointerCaptures.Any(p => p.PointerId == e.Pointer.PointerId)) return;
+            active = -1;
+            canvas.ReleasePointerCapture(e.Pointer);
+            if (!points.SequenceEqual(original))
+                set("points", new JsonArray(points.Select(p => (JsonNode)new JsonArray(p.X, p.Y)).ToArray()));
+        };
+        canvas.PointerCaptureLost += (_, _) =>
+        {
+            if (active < 0) return;
+            active = -1;
+            points = original.ToList();
+            Paint();
+        };
+        canvas.DoubleTapped += (_, e) =>
+        {
+            var index = Hit(e.GetPosition(canvas));
+            if (index >= 0 && points.Count > 2) set("removePoint", index);
+        };
+        form.Children.Add(canvas);
     }
 
     // MARK: - Comments

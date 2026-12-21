@@ -400,14 +400,22 @@ public sealed partial class Inspector : UserControl
         effects = effects.Prepend(("none", Loc.T("Effect.None")));
         if (effect == "other") effects = effects.Append(("other", Loc.T("Windows.Transition.Other")));
         Row(Loc.T("Animation.Effect"), Choice(effects, effect, name => Transition(name, way, null)));
-        if (effect is "push" or "wipe" or "cover" or "uncover")
+        if (info.Get("choices") is JsonElement choices)
         {
-            (string Id, string Label)[] ways =
-            [
-                ("l", Loc.T("Animation.Direction.Left")), ("r", Loc.T("Animation.Direction.Right")),
-                ("u", Loc.T("Windows.Transition.Up")), ("d", Loc.T("Windows.Transition.Down")),
-            ];
-            Row(Loc.T("Animation.Direction"), Choice(ways, way, direction => Transition(effect, direction, length)));
+            var allowed = choices.Items("transitions").Where(item => item.Str("id") == effect)
+                .SelectMany(item => item.Items("directions")).Select(item => item.GetString()).ToHashSet();
+            var ways = choices.Items("transitionDirections").Where(item => allowed.Contains(item.Str("id")))
+                .Select(item => (item.Str("id") ?? "", item.Str("label") ?? "")).ToArray();
+            if (ways.Length > 0) Row(Loc.T("Animation.Direction"), Choice(ways, way, direction => Transition(effect, direction, length)));
+        }
+        if (transition is JsonElement preset && preset.Has("mirrorX"))
+        {
+            void Mirror(string axis, bool value) => _ = Send("setTransition", new JsonObject
+            {
+                ["effect"] = effect, ["duration"] = length, [axis] = value,
+            });
+            Check(Loc.T("Arrange.FlipHorizontal"), preset.Flag("mirrorX"), value => Mirror("mirrorX", value));
+            Check(Loc.T("Arrange.FlipVertical"), preset.Flag("mirrorY"), value => Mirror("mirrorY", value));
         }
         if (transition != null && effect != "other") Row(Loc.T("Animation.Duration"), Number(length, value => Transition(effect, way, value), 0.1, 60, 0.25));
         if (effect != "other") Buttons((Loc.T("Advance.ApplyToAll"), () => Transition(effect, way, transition == null ? null : length, true)));

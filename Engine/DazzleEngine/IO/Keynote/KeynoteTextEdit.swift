@@ -28,6 +28,7 @@ public enum KeynoteTextEdit {
         /// Whether what is put in takes the formatting of the character
         /// after it, rather than of the one before.
         var takesFollowing: Bool
+        var keepsStart = false
     }
 
     // MARK: - Shape text
@@ -53,11 +54,15 @@ public enum KeynoteTextEdit {
             let inserted = after.units[range.new]
             let insertedRuns = range.new.filter { after.units[$0] != paragraphBreak }.map { after.runs[$0] }
             var takesFollowing = true
+            var keepsStart = false
             if let first = insertedRuns.first {
                 guard insertedRuns.allSatisfy({ $0 == first }) else { throw KeynoteSaveError.unsupportedChange }
                 let preceding = range.old.lowerBound > 0 ? range.old.lowerBound - 1 : nil
                 let following = range.old.upperBound
-                if let preceding, before.units[preceding] != paragraphBreak, before.runs[preceding] == first {
+                if !range.old.isEmpty, range.old.allSatisfy({ before.units[$0] != paragraphBreak && before.runs[$0] == first }) {
+                    keepsStart = true
+                    takesFollowing = false
+                } else if let preceding, before.units[preceding] != paragraphBreak, before.runs[preceding] == first {
                     takesFollowing = false
                 } else if following < before.units.count, before.units[following] != paragraphBreak {
                     guard before.runs[following] == first else { throw KeynoteSaveError.unsupportedChange }
@@ -66,7 +71,9 @@ public enum KeynoteTextEdit {
                     guard before.paragraphEnd(at: range.old.lowerBound) == first else { throw KeynoteSaveError.unsupportedChange }
                 }
             }
-            hunks.append(try hunk(range.old, inserted: Array(inserted), in: visible, count: text.count, takesFollowing: takesFollowing))
+            var edit = try hunk(range.old, inserted: Array(inserted), in: visible, count: text.count, takesFollowing: takesFollowing)
+            edit.keepsStart = keepsStart
+            hunks.append(edit)
         }
         try checkParagraphs(before: before, after: after, old: old, new: new)
         return try apply(hunks, to: storage, text: text)
@@ -284,7 +291,7 @@ public enum KeynoteTextEdit {
         var collapsed: ProtoFields?
         for entry in entries {
             let position = index(entry)
-            if position < hunk.start {
+            if position < hunk.start || (hunk.keepsStart && position == hunk.start) {
                 result.append(entry)
             } else if position <= hunk.end {
                 collapsed = entry
@@ -293,7 +300,7 @@ public enum KeynoteTextEdit {
             }
         }
         if let collapsed {
-            result.append(at(collapsed, hunk.takesFollowing || hunk.start == 0 ? hunk.start : newEnd))
+            result.append(at(collapsed, hunk.takesFollowing || (hunk.start == 0 && !hunk.keepsStart) ? hunk.start : newEnd))
         }
         return result.sorted { index($0) < index($1) }
     }

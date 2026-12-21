@@ -11,6 +11,7 @@ namespace Dazzle.Slides;
 public sealed class MediaStore
 {
     readonly EngineClient engine;
+    readonly string command;
     readonly Dictionary<string, CanvasBitmap?> bitmaps = new();
     readonly HashSet<string> pending = new();
     int generation;
@@ -18,9 +19,10 @@ public sealed class MediaStore
     /// A picture arrived: whatever shows it should draw again.
     public event Action? Loaded;
 
-    public MediaStore(EngineClient engine)
+    public MediaStore(EngineClient engine, string command = "media")
     {
         this.engine = engine;
+        this.command = command;
     }
 
     public bool Busy => pending.Count > 0;
@@ -37,8 +39,10 @@ public sealed class MediaStore
         CanvasBitmap? bitmap = null;
         try
         {
-            var result = await engine.Call("media", new JsonObject { ["path"] = path }, quiet: true);
-            if (result.Ok && result.Payload != null)
+            var result = await engine.Call(command, new JsonObject { ["path"] = path, ["drawing"] = true }, quiet: true);
+            if (result.Ok && result.Result.Get("marks") != null)
+                bitmap = await MetafilePainter.Render(result.Result, result.Payload);
+            else if (result.Ok && result.Payload != null)
             {
                 using var stream = new InMemoryRandomAccessStream();
                 await stream.WriteAsync(result.Payload.AsBuffer());
@@ -48,7 +52,7 @@ public sealed class MediaStore
         }
         catch
         {
-            // Not a picture this device can draw (a metafile, say): its place stays empty.
+            // Not a picture this device can draw: its place stays empty.
         }
         if (started != generation) return;
         pending.Remove(path);

@@ -14,6 +14,7 @@ extension SlideTransition {
         /// The effect, named as PowerPoint writes it.
         public enum Kind: String, CaseIterable, Sendable {
             // PowerPoint 2010's, each an element of its own (`p14`).
+            case pan, prism, warp, flythrough, reveal
             case vortex, `switch`, flip, ferris, gallery, conveyor, doors, window, glitter, honeycomb, shred, ripple
             // PowerPoint 2013's, the values of `p15:prstTrans`.
             case fallOver, drape, curtains, wind, prestige, fracture, crush, peelOff, pageCurlDouble, pageCurlSingle
@@ -23,7 +24,7 @@ extension SlideTransition {
             public var isPresetTransition: Bool {
                 switch self {
                 case .vortex, .switch, .flip, .ferris, .gallery, .conveyor, .doors, .window, .glitter, .honeycomb, .shred,
-                     .ripple:
+                     .ripple, .pan, .prism, .warp, .flythrough, .reveal:
                     false
                 default: true
                 }
@@ -43,12 +44,22 @@ extension SlideTransition {
         /// The other way round: a shred's pieces flying apart rather than
         /// coming together, and PowerPoint 2013's effects mirrored (`invX`).
         public var isReversed: Bool
+        public var isMirroredVertically: Bool
+        public var separatesContent: Bool
+        public var throughBlack: Bool
+        public var hasBounce: Bool
 
-        public init(_ kind: Kind, direction: Direction? = nil, isAlternatePattern: Bool = false, isReversed: Bool = false) {
+        public init(_ kind: Kind, direction: Direction? = nil, isAlternatePattern: Bool = false, isReversed: Bool = false,
+                    separatesContent: Bool = false, throughBlack: Bool = false, hasBounce: Bool = false,
+                    isMirroredVertically: Bool = false) {
             self.kind = kind
             self.direction = direction
             self.isAlternatePattern = isAlternatePattern
             self.isReversed = isReversed
+            self.isMirroredVertically = isMirroredVertically
+            self.separatesContent = separatesContent
+            self.throughBlack = throughBlack
+            self.hasBounce = hasBounce
         }
     }
 }
@@ -63,14 +74,21 @@ extension SlideTransition.Preset {
         func isOn(_ name: String) -> Bool { element.attribute(name) == "1" || element.attribute(name) == "true" }
         if element.name == "prstTrans" {
             guard let kind = element.attribute("prst").flatMap(Kind.init(rawValue:)), kind.isPresetTransition else { return nil }
-            self.init(kind, isReversed: isOn("invX"))
+            self.init(kind, isReversed: isOn("invX"), isMirroredVertically: isOn("invY"))
             return
         }
         guard let kind = Kind(rawValue: element.name), !kind.isPresetTransition else { return nil }
         switch kind {
+        case .flip:
+            let axis = element.attribute("flipDirection").flatMap(SlideTransition.Direction.init(rawValue:))
+            self.init(kind, direction: axis == .up || axis == .down ? axis : direction)
+        case .prism: self.init(kind, direction: direction, isReversed: isOn("isInverted"), separatesContent: isOn("isContent"))
         case .doors, .window: self.init(kind, direction: dir == "horz" ? .up : nil)
         case .glitter: self.init(kind, direction: direction, isAlternatePattern: element.attribute("pattern") == "diamond")
         case .shred: self.init(kind, isAlternatePattern: element.attribute("pattern") == "rectangle", isReversed: dir == "out")
+        case .warp: self.init(kind, isReversed: dir == "out")
+        case .flythrough: self.init(kind, isReversed: dir == "out", hasBounce: isOn("hasBounce"))
+        case .reveal: self.init(kind, direction: direction, throughBlack: isOn("thruBlk"))
         case .honeycomb: self.init(kind)
         default: self.init(kind, direction: direction)
         }
@@ -79,19 +97,37 @@ extension SlideTransition.Preset {
     /// The effect element, as PowerPoint writes it.
     var xml: String {
         if kind.isPresetTransition {
-            return "<p15:prstTrans prst=\"\(kind.rawValue)\"\(isReversed ? " invX=\"1\"" : "")/>"
+            let x = isReversed ? " invX=\"1\"" : ""
+            let y = isMirroredVertically ? " invY=\"1\"" : ""
+            return "<p15:prstTrans prst=\"\(kind.rawValue)\"\(x)\(y)/>"
         }
         var attributes = ""
         switch kind {
+        case .flip where direction == .up || direction == .down:
+            attributes = """
+                 dir="\(direction == .up ? "l" : "r")" xmlns:mc="\(TransitionXML.markupCompatibility)" \
+                xmlns:dz="urn:ateliersuite:dazzle:transition" mc:Ignorable="dz" mc:PreserveAttributes="dz:*" \
+                dz:flipDirection="\(direction == .up ? "u" : "d")"
+                """
         case .doors, .window:
             attributes = " dir=\"\(direction == .up || direction == .down ? "horz" : "vert")\""
         case .shred:
             attributes = " pattern=\"\(isAlternatePattern ? "rectangle" : "strip")\" dir=\"\(isReversed ? "out" : "in")\""
         case .ripple:
             attributes = " dir=\"\(direction.map { $0.isDiagonal ? $0.rawValue : "center" } ?? "center")\""
+        case .reveal:
+            if let direction { attributes = " dir=\"\(direction == .right ? "r" : "l")\"" }
+            if throughBlack { attributes += " thruBlk=\"1\"" }
+        case .warp, .flythrough:
+            attributes = " dir=\"\(isReversed ? "out" : "in")\""
+            if kind == .flythrough && hasBounce { attributes += " hasBounce=\"1\"" }
         case .honeycomb: break
         default:
             if let direction { attributes = " dir=\"\(direction.rawValue)\"" }
+            if kind == .prism {
+                if isReversed { attributes += " isInverted=\"1\"" }
+                if separatesContent { attributes += " isContent=\"1\"" }
+            }
             if kind == .glitter { attributes += " pattern=\"\(isAlternatePattern ? "diamond" : "hexagon")\"" }
         }
         return "<p14:\(kind.rawValue)\(attributes)/>"
@@ -108,9 +144,9 @@ extension SlideTransition.Preset {
     func layers(progress t: Double, size: CGSize) -> [Layer] {
         let stage = Stage(size: size)
         let layers = stage.layers(of: self, at: CGFloat(min(max(t, 0), 1)))
-        guard isReversed, kind.isPresetTransition else { return layers }
-        // Drawn travelling one way; the other is its mirror image.
-        let mirror = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: size.width, ty: 0)
+        guard kind.isPresetTransition, isReversed || isMirroredVertically else { return layers }
+        let mirror = CGAffineTransform(a: isReversed ? -1 : 1, b: 0, c: 0, d: isMirroredVertically ? -1 : 1,
+                                       tx: isReversed ? size.width : 0, ty: isMirroredVertically ? size.height : 0)
         return layers.map { layer in
             var layer = layer
             layer.transform = mirror.concatenating(layer.transform).concatenating(mirror)
@@ -322,6 +358,106 @@ private struct Stage {
         return clamp(((point.x - center.x) * CGFloat(x) + (point.y - center.y) * CGFloat(y)) / extent + 0.5)
     }
 
+    func turningFace(
+        _ content: Content, vertical: Bool, backwards: Bool, start: CGFloat, end: CGFloat,
+        near: CGFloat, far: CGFloat, opacity: Double = 1
+    ) -> Layer {
+        let length = vertical ? height : width
+        let across = vertical ? width : height
+        func point(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+            let along = (backwards ? 1 - u : u) * length
+            return vertical ? CGPoint(x: v * across, y: along) : CGPoint(x: along, y: v * across)
+        }
+        func weight(_ u: CGFloat) -> CGFloat { 1 + near + u * (far - near) }
+        func projected(_ u: CGFloat, _ v: CGFloat) -> CGPoint {
+            let scale = 1 / weight(u)
+            return point(0.5 + (start + u * (end - start) - 0.5) * scale, 0.5 + (v - 0.5) * scale)
+        }
+        func vertex(_ x: CGFloat, _ y: CGFloat) -> (x: CGFloat, y: CGFloat, w: CGFloat) {
+            let along = vertical ? y : x
+            let u = backwards ? 1 - along : along
+            let p = projected(u, vertical ? x : y)
+            return (p.x * weight(u), p.y * weight(u), weight(u))
+        }
+        let o = vertex(0, 0), x = vertex(1, 0), y = vertex(0, 1)
+        var faceLayer = Layer(content: content, opacity: end - start > 0.000001 ? opacity : 0)
+        faceLayer.projection = [
+            (x.x - o.x) / width, (x.y - o.y) / width, 0, (x.w - o.w) / width,
+            (y.x - o.x) / height, (y.y - o.y) / height, 0, (y.w - o.w) / height,
+            0, 0, 1, 0, o.x, o.y, 0, o.w,
+        ]
+        #if canImport(CoreGraphics)
+        for i in 0..<4 {
+            let lo = CGFloat(i) / 4
+            let hi = CGFloat(i + 1) / 4
+            for upper in [true, false] {
+                let u = upper ? lo : hi
+                let v: CGFloat = upper ? 0 : 1
+                let opposite = upper ? hi : lo
+                let origin = point(u, v)
+                let along = point(opposite, v)
+                let other = point(u, 1 - v)
+                let dst = projected(u, v)
+                let x = vertical ? projected(u, 1 - v) : projected(opposite, v)
+                let y = vertical ? projected(opposite, v) : projected(u, 1 - v)
+                let dx = (vertical ? other : along).x - origin.x
+                let dy = (vertical ? along : other).y - origin.y
+                let a = (x.x - dst.x) / dx
+                let b = (x.y - dst.y) / dx
+                let c = (y.x - dst.x) / dy
+                let d = (y.y - dst.y) / dy
+                let matrix = CGAffineTransform(a: a, b: b, c: c, d: d, tx: dst.x - a * origin.x - c * origin.y,
+                                               ty: dst.y - b * origin.x - d * origin.y)
+                var triangle = piece(content, [origin, along, other], matrix)
+                triangle.opacity = opacity
+                faceLayer.fallback.append(triangle)
+            }
+        }
+        #endif
+        return faceLayer
+    }
+
+    func flip(_ t: CGFloat, direction: SlideTransition.Direction?) -> [Layer] {
+        guard width > 0, height > 0 else { return [] }
+        let vertical = direction == .up || direction == .down
+        let backwards = direction == .right || direction == .down
+        let cosine = cos(.pi * t)
+        let depth = 0.38 * sin(.pi * t)
+        func face(_ content: Content, _ extent: CGFloat, _ incoming: Bool) -> Layer {
+            let span = max(0, extent)
+            return turningFace(content, vertical: vertical, backwards: backwards, start: (1 - span) / 2, end: (1 + span) / 2,
+                               near: incoming ? 0 : depth, far: incoming ? depth : 0, opacity: Double(0.55 + 0.45 * span))
+        }
+        return [whole(.black), face(.outgoing, cosine, false), face(.incoming, -cosine, true)]
+    }
+
+    func prism(_ t: CGFloat, direction: SlideTransition.Direction?, inverted: Bool, separate: Bool) -> [Layer] {
+        let vertical = direction == .up || direction == .down
+        let backwards = direction == .right || direction == .down
+        let length = vertical ? height : width
+        let across = vertical ? width : height
+        guard length > 0, across > 0 else { return [] }
+        let angle = t * .pi / 2
+        let leaving = cos(angle)
+        let arriving = sin(angle)
+        let distance = 0.24 * sin(2 * angle)
+        let edge = leaving / (leaving + arriving)
+        var layers = separate ? [whole(.outgoingBackground), whole(.incomingBackground, opacity: t)] : [whole(.black)]
+        func face(_ content: Content, start: CGFloat, end: CGFloat, light: CGFloat) {
+            let farEdge = (content == .incoming) != inverted
+            let layer = turningFace(content, vertical: vertical, backwards: backwards, start: start, end: end,
+                                    near: farEdge ? 0 : distance, far: farEdge ? distance : 0)
+            layers.append(layer)
+            if !separate {
+                let corners = [CGPoint.zero, CGPoint(x: width, y: 0), CGPoint(x: width, y: height), CGPoint(x: 0, y: height)]
+                layers.append(Layer(content: .black, opacity: Double(1 - light), clip: polygon(corners.map(layer.projected))))
+            }
+        }
+        face(.outgoing, start: 0, end: edge, light: 0.55 + 0.45 * leaving)
+        face(.incoming, start: edge, end: 1, light: 0.55 + 0.45 * arriving)
+        return layers
+    }
+
     // MARK: Effects
 
     func layers(of preset: SlideTransition.Preset, at t: CGFloat) -> [Layer] {
@@ -330,16 +466,46 @@ private struct Stage {
         let side: CGFloat = preset.direction == .right ? -1 : 1
         switch preset.kind {
         case .doors, .window: return doors(eased, t, towards: preset.kind == .window, sideways: preset.direction != .up && preset.direction != .down)
-        case .flip:
-            // Turns about its middle, the new slide on its back.
-            let angle = CGFloat.pi * eased
-            let depth = 1 - 0.2 * sin(angle)
-            let tilt = side * 0.22 * sin(angle)
-            return [
-                whole(.black),
-                whole(.outgoing, about(center, turned(width: max(cos(angle), 0) * depth, height: depth, tilt: tilt)), opacity: eased < 0.5 ? 1 : 0),
-                whole(.incoming, about(center, turned(width: max(-cos(angle), 0) * depth, height: depth, tilt: -tilt)), opacity: eased < 0.5 ? 0 : 1),
-            ]
+        case .prism: return prism(eased, direction: preset.direction, inverted: preset.isReversed, separate: preset.separatesContent)
+        case .pan:
+            let vertical = preset.direction == .up || preset.direction == .down
+            let sign: CGFloat = preset.direction == .right || preset.direction == .down ? -1 : 1
+            let distance = sign * (vertical ? height : width)
+            func face(_ content: Content, _ travel: CGFloat, _ amount: CGFloat) -> Layer {
+                let depth = 1 - 0.14 * sin(.pi * eased)
+                let delta = travel * distance
+                let moveFace = vertical ? move(0, delta) : move(delta, 0)
+                let shrink = scale(depth)
+                return whole(content, about(center, shrink).concatenating(moveFace), opacity: 0.6 + 0.4 * amount)
+            }
+            return [whole(.black), face(.outgoing, -eased, 1 - eased), face(.incoming, 1 - eased, eased)]
+        case .reveal:
+            let shift = side * width
+            if preset.throughBlack {
+                let exit = smooth(2 * t), entry = smooth(2 * t - 1)
+                return [whole(.black), whole(.incoming, move(shift * 0.15 * (1 - entry), 0), opacity: entry),
+                        whole(.outgoing, move(-shift * exit, 0), opacity: 1 - exit)]
+            }
+            return [whole(.black), whole(.incoming, move(shift * 0.15 * (1 - eased), 0), opacity: 0.45 + 0.55 * eased),
+                    whole(.outgoing, move(-shift * eased, 0), opacity: 1 - eased)]
+        case .warp, .flythrough:
+            func zoom(_ fraction: CGFloat, _ grows: Bool) -> CGAffineTransform {
+                let factor = grows ? 1 + fraction * 2 : 1 / (1 + fraction * 2)
+                let stretch = preset.kind == .warp ? 1 + 0.65 * sin(.pi * fraction) : 1
+                return about(center, scale(factor * stretch, factor / stretch))
+            }
+            if preset.kind == .flythrough && preset.hasBounce {
+                let travel = smooth(t / 0.72)
+                let settle = ramp(t, 0.72, 1)
+                let rebound = 0.16 * sin(.pi * settle) * (1 - settle)
+                let scaleBack = preset.isReversed ? 1 + rebound : 1 - rebound
+                let arrival = zoom(1 - travel, preset.isReversed).concatenating(about(center, scale(scaleBack)))
+                return [whole(.black), whole(.outgoing, zoom(travel, !preset.isReversed), opacity: 1 - travel * travel),
+                        whole(.incoming, arrival, opacity: travel)]
+            }
+            return [whole(.black), whole(.outgoing, zoom(eased, !preset.isReversed), opacity: 1 - eased * eased),
+                    whole(.incoming, zoom(1 - eased, preset.isReversed), opacity: eased)]
+        case .flip: return flip(eased, direction: preset.direction)
         case .switch:
             // The two change places, one passing in front of the other.
             let swing = side * 0.32 * width * sin(.pi * eased)

@@ -161,10 +161,63 @@ extension DocumentWindowController: NSMenuItemValidation {
 
     // MARK: - Inserting
 
+    @objc func viewModel(_ sender: Any?) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 540), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        panel.title = String(localized: "Model.View")
+        panel.contentView = NSHostingView(rootView: ModelViewer(data: state.selectedModel(in: deck.presentation)) { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        window?.beginSheet(panel)
+    }
+
+    @objc func narrate(_ sender: Any?) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 190), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = String(localized: "Record.Narration")
+        let view = NarrationRecorder(save: { [weak self] data in
+            guard let self else { return }
+            edit { state.insertAudio(data, fileExtension: "m4a", narration: true, in: &$0) }
+        }, close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        panel.contentView = NSHostingView(rootView: view)
+        window?.beginSheet(panel)
+    }
+
+    @objc func workbook(_ sender: Any?) {
+        let book = state.selectedWorkbook(in: deck.presentation)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 480), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        panel.title = String(localized: "Workbook.Title")
+        let view = WorkbookEditor(workbook: book, save: { [weak self] changes in
+            var success = false
+            self?.edit { success = book?.applying(changes, to: &$0) == true }
+            return success
+        }, close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        panel.contentView = NSHostingView(rootView: view)
+        window?.beginSheet(panel)
+    }
+
+    @objc func diagram(_ sender: Any?) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 410), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        panel.title = String(localized: "Insert.Diagram")
+        panel.contentMinSize = NSSize(width: 350, height: 300)
+        let current = state.selectedDiagram(in: deck.presentation) ?? DiagramOutline()
+        let view = DiagramOutlineEditor(draft: current, save: { [weak self] outline in
+            guard let self else { return }
+            edit { state.setDiagram(outline, in: &$0) }
+        }, close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        panel.contentView = NSHostingView(rootView: view)
+        window?.beginSheet(panel)
+    }
+
     @objc func equation(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Insert.Equation")
-        let input = NSTextField(string: state.selectedEquation(in: deck.presentation)?.linearText ?? "")
+        let input = NSTextField(string: state.selectedEquation(in: deck.presentation)?.editingText ?? "")
+        alert.informativeText = "sum(i=1,n,i^2)    int(0,1,x)    matrix(a,b;c,d)    root(3,x)    frac(x,y)    vec(v)"
         input.placeholderString = "a^2 + b^2 = c^2"
         input.frame = NSRect(x: 0, y: 100, width: 360, height: 24)
         let preview = NSHostingView(rootView: EquationPreview(input: input.stringValue))
@@ -181,6 +234,10 @@ extension DocumentWindowController: NSMenuItemValidation {
         alert.addButton(withTitle: String(localized: "Common.Cancel"))
         alert.window.initialFirstResponder = input
         if alert.runModal() == .alertFirstButtonReturn { edit { state.setEquation(input.stringValue, in: &$0) } }
+    }
+
+    @objc func insertCamera(_ sender: Any?) {
+        edit { state.insertShape("dazzleCamera", in: &$0) }
     }
 
     @objc func insertTextBox(_ sender: Any?) {
@@ -388,6 +445,14 @@ extension DocumentWindowController: NSMenuItemValidation {
     @objc func exportMovie(_ sender: Any?) { exporter.export(.video) }
 
     /// Saves a copy as PowerPoint, the way to share a Keynote document's slides.
+    @objc func exportKeynote(_ sender: Any?) {
+        exporter.exportPowerPoint(keynote: true)
+    }
+
+    @objc func exportProtectedCopy(_ sender: Any?) {
+        exporter.exportProtectedCopy()
+    }
+
     @objc func exportPowerPoint(_ sender: Any?) {
         exporter.exportPowerPoint()
     }
@@ -455,7 +520,7 @@ extension DocumentWindowController: NSMenuItemValidation {
             return deck.selectedSlide.map { state.canStepSlides(at: $0.id, forward: true, in: presentation) } ?? false
         case #selector(nextSlide(_:)):
             return deck.selectedIndex < presentation.slides.count - 1
-        case #selector(equation(_:)), #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),
+        case #selector(insertCamera(_:)), #selector(viewModel(_:)), #selector(narrate(_:)), #selector(workbook(_:)), #selector(diagram(_:)), #selector(equation(_:)), #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),
              #selector(insertChart(_:)), #selector(drawOnSlide(_:)), #selector(insertMedia(_:)):
             return deck.canEditShapes
         case #selector(formatBold(_:)):

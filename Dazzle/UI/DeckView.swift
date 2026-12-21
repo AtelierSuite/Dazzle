@@ -14,7 +14,11 @@ struct DeckView: View {
     @State private var bottomToolbarInset: CGFloat = 0
     @State private var history = DeckHistory()
     /// The presentation an edit Keynote can't keep was just taken back to.
+    @State private var copyType: UTType = .openXMLPresentation
     @State private var exportingCopy = false
+    @State private var protectingCopy = false
+    @State private var password = ""
+    @State private var confirmation = ""
     @State private var copyDocument: DazzleDocument?
     @State private var conversion: Presentation?
     @State private var undoneTo: Presentation?
@@ -140,6 +144,12 @@ struct DeckView: View {
                 .presentationDragIndicator(.visible)
                 .presentationContentInteraction(.scrolls)
         }
+        .alert("Protect.Copy", isPresented: $protectingCopy) {
+            SecureField("Open.PasswordField", text: $password)
+            SecureField("Protect.Confirm", text: $confirmation)
+            Button("Common.Cancel", role: .cancel) { clearPasswords() }
+            Button("Common.OK") { exportProtectedCopy() }
+        }
         .alert("Keynote.Copy", isPresented: Binding(get: { conversion != nil }, set: { if !$0 { conversion = nil } }), presenting: conversion) { copy in
             Button("Keynote.Copy") {
                 copyDocument = DazzleDocument(presentation: copy)
@@ -147,10 +157,11 @@ struct DeckView: View {
             }
             Button("Common.Cancel", role: .cancel) {}
         } message: { _ in Text("Keynote.Copy.Message") }
-        .fileExporter(isPresented: $exportingCopy, document: copyDocument, contentType: .openXMLPresentation,
+        .fileExporter(isPresented: $exportingCopy, document: copyDocument, contentType: copyType,
                       defaultFilename: fileURL?.deletingPathExtension().lastPathComponent ?? "Presentation") { result in
             if case .failure(let error) = result { state.errorMessage = error.localizedDescription }
             copyDocument = nil
+            copyType = .openXMLPresentation
         }
         .alert("Play.KeepTimings", isPresented: Binding(get: { !recordedTimings.isEmpty }, set: { if !$0 { recordedTimings.removeAll() } }), presenting: recordedTimings) { timings in
             Button("Play.Keep") { state.applyTimings(timings, in: &document.presentation) }
@@ -501,6 +512,32 @@ struct DeckView: View {
         .accessibilityIdentifier("find")
     }
 
+    private func clearPasswords() {
+        password = ""
+        confirmation = ""
+    }
+
+    private func exportProtectedCopy() {
+        let secret = password
+        defer { clearPasswords() }
+        guard secret.utf16.elementsEqual(confirmation.utf16), (1...255).contains(secret.utf16.count) else {
+            state.errorMessage = String(localized: "Protect.Mismatch")
+            return
+        }
+        let snapshot = document.presentation
+        Task {
+            do {
+                let encrypted = try await Task.detached(priority: .userInitiated) {
+                    try ProtectedPresentation.protect(PPTXWriter.data(from: snapshot), password: secret)
+                }.value
+                var copy = DazzleDocument(presentation: snapshot)
+                copy.protectedData = encrypted
+                copyDocument = copy
+                exportingCopy = true
+            } catch { state.errorMessage = error.localizedDescription }
+        }
+    }
+
     /// An iPhone's bar has no room for Share beside the quick Paste button,
     /// so while that shows, Share moves into "…".
     private var sharesInMoreMenu: Bool {
@@ -525,6 +562,12 @@ struct DeckView: View {
         ) {
             Label("Share.Presentation", systemImage: "doc")
         }
+        Button("Export.Keynote", systemImage: "rectangle.on.easel") {
+            copyType = .keynote
+            copyDocument = DazzleDocument(presentation: document.presentation)
+            exportingCopy = true
+        }
+        Button("Protect.Copy", systemImage: "lock.doc") { protectingCopy = true }
         Button("Share.PDF", systemImage: "doc.richtext") {
             state.exportFormat = .pdf
             state.presentedPanel = .export

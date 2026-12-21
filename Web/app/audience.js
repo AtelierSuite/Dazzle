@@ -91,11 +91,11 @@ window.addEventListener("message", async (event) => {
       document.body.classList.toggle("is-blanked", Boolean(message.on));
       break;
     case "media":
-      if (message.action === "stop") {
+      if (message.action === "stop" && !message.id) {
         for (const player of stage.querySelectorAll(".slideshow__media")) player.remove();
         reported = "";
       } else {
-        toggleMedia(current, message.id, media, message.action);
+        toggleMedia(current, message.id, media, message.action, message.position);
       }
       break;
     case "fonts": {
@@ -152,7 +152,7 @@ stage.addEventListener("click", (event) => {
   if (!document.fullscreenElement && !fill.hidden) goFullScreen();
   const link = event.target.closest?.("[data-link]");
   const movie = event.target.closest?.("[data-media]")?.closest(".shape")?.dataset.id;
-  tell({ type: "click", link: link ? JSON.parse(link.dataset.link) : null, media: movie ?? null });
+  tell({ type: "click", shape: event.target.closest?.(".shape")?.dataset.id, link: link ? JSON.parse(link.dataset.link) : null, media: movie ?? null });
 });
 showLinkTips(stage);
 stage.addEventListener("contextmenu", (event) => {

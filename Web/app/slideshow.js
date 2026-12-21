@@ -200,7 +200,9 @@ export class Slideshow extends EventTarget {
     if (!this.active) return;
     this.record(null);
     this.active = false;
+    this.setCamera(false);
     this.transitions?.finish();
+    this.animationRun = null;
     cancelAnimationFrame(this.animationFrame);
     clearTimeout(this.advanceTimer);
     clearInterval(this.clockTimer);
@@ -404,6 +406,7 @@ export class Slideshow extends EventTarget {
 
   setBlank(on, { quiet = false } = {}) {
     this.blanked = on;
+    if (on) this.setCamera(false);
     this.post({ type: "blank", on });
     this.view?.classList.toggle("is-blanked", on);
     if (!quiet) this.updatePresenter();
@@ -414,6 +417,7 @@ export class Slideshow extends EventTarget {
    * transition, if it plays one, has brought it on.
    */
   async showSlide({ fullyBuilt, transition: withTransition = false, zoom = null, sound = withTransition && !zoom }) {
+    this.animationRun = null;
     const id = this.slideID;
     this.record(id);
     // How far through its animations the slide being left is, for a Morph.
@@ -421,11 +425,13 @@ export class Slideshow extends EventTarget {
     const timeline = await this.timeline(id);
     // Without animations, every slide shows as it ends up.
     const built = fullyBuilt || this.settings.animations === false;
+    this.clicks = new Map();
+    this.visibility = {};
     this.builds = built ? timeline.steps : timeline.initial;
     this.buildStartedAt = built ? -Infinity : performance.now();
     this.stopMedia();
     if (sound) this.playTransitionSound(timeline.sound);
-    const scene = await this.engine.call("scene", { slide: id });
+    const scene = await this.engine.call("scene", { slide: id, playback: this.settings.animations !== false });
     if (id !== this.slideID) return;
     const transition = withTransition && this.scene && (zoom || timeline.transition > 0)
       ? await this.engine.call("transition", {
@@ -447,6 +453,7 @@ export class Slideshow extends EventTarget {
     const label = this.slideLabel(id);
     this.post({ type: "show", scene, frame, media, transition, label, number: this.position + 1, count: this.order.length });
     this.drawLocal(scene, frame, transition);
+    this.placeCamera();
     this.announce(label);
     await this.drawNext();
     this.updatePresenter();
@@ -479,21 +486,27 @@ export class Slideshow extends EventTarget {
 
   /** The engine's AnimationFrame `elapsed` seconds into the latest step. */
   frame(elapsed) {
-    return this.engine.call("frame", { slide: this.slideID, begun: this.builds, elapsed });
+    const clicks = Array.from(this.clicks?.values() ?? [], ({ key, count, start }) => ({ key, count, elapsed: (performance.now() - start) / 1000 }));
+    return this.engine.call("frame", { slide: this.slideID, begun: this.builds, elapsed, clicks, visibility: this.visibility, animations: this.settings.animations !== false });
   }
 
   /** Runs the step now playing, a frame at a time, until it settles. */
   animate() {
     cancelAnimationFrame(this.animationFrame);
     const slide = this.slideID;
+    const run = this.animationRun = Symbol();
     const tick = async () => {
-      if (!this.active || slide !== this.slideID) return;
+      if (!this.active || slide !== this.slideID || run !== this.animationRun) return;
       const timeline = await this.timeline();
-      const elapsed = (performance.now() - this.buildStartedAt) / 1000;
+      if (run !== this.animationRun) return;
+      const requested = performance.now();
+      const elapsed = (requested - this.buildStartedAt) / 1000;
       const duration = this.builds > 0 ? timeline.durations[this.builds - 1] : 0;
       await this.drawFrame(elapsed);
+      if (run !== this.animationRun) return;
       // Steps that repeat until the next tap (duration -1) keep going.
-      if (duration < 0 || elapsed <= duration + 0.05) this.animationFrame = requestAnimationFrame(tick);
+      const running = Array.from(this.clicks.values()).some(({ end }) => end > requested);
+      if (running || duration < 0 || elapsed <= duration + 0.05) this.animationFrame = requestAnimationFrame(tick);
       else this.scheduleAdvance(timeline);
     };
     this.animationFrame = requestAnimationFrame(tick);
@@ -501,8 +514,9 @@ export class Slideshow extends EventTarget {
 
   async drawFrame(elapsed = (performance.now() - this.buildStartedAt) / 1000) {
     const slide = this.slideID;
+    const run = this.animationRun;
     const frame = await this.frame(Number.isFinite(elapsed) ? elapsed : 1e6);
-    if (slide !== this.slideID) return;
+    if (!this.active || run !== this.animationRun || slide !== this.slideID) return;
     this.post({ type: "frame", frame });
     if (this.current) applyFrame(this.current, frame);
   }
@@ -561,7 +575,23 @@ export class Slideshow extends EventTarget {
   }
 
   playStepMedia(timeline, step) {
-    for (const id of timeline.media?.[step] ?? []) this.playMedia(id, "play");
+    const commands = timeline.commands?.[step];
+    if (!commands) {
+      for (const id of timeline.media?.[step] ?? []) this.playMedia(id, "play");
+      return;
+    }
+    this.mediaTimers ??= new Map();
+    for (const { id, key, action, delay, position, path, volume } of commands) {
+      const play = () => action === "sound" ? this.playSound(path, volume) : this.playMedia(id, action, position);
+      clearTimeout(this.mediaTimers.get(key));
+      this.mediaTimers.delete(key);
+      if (delay > 0) {
+        this.mediaTimers.set(key, setTimeout(() => {
+          this.mediaTimers.delete(key);
+          play();
+        }, delay * 1000));
+      } else play();
+    }
   }
 
   /**
@@ -569,22 +599,52 @@ export class Slideshow extends EventTarget {
    * itself is usually also played by the slide's first step.
    */
   playOpeningMedia(timeline, scene) {
-    const ids = new Set();
-    for (let step = 0; step < this.builds; step++) for (const id of timeline.media?.[step] ?? []) ids.add(id);
-    for (const node of scene.shapes) if (node.media?.auto && (!node.media.narration || this.settings.narration !== false)) ids.add(node.id);
-    for (const id of ids) this.playMedia(id, "play");
+    const automatic = new Set();
+    const muted = new Set();
+    for (const node of scene.players ?? scene.shapes) {
+      if (node.media?.narration && this.settings.narration === false) muted.add(node.id);
+      else if (node.media?.auto) automatic.add(node.id);
+    }
+    this.mutedNarration = muted;
+    for (const id of automatic) this.playMedia(id, "play");
+    for (let step = 0; step < this.builds; step++) {
+      const commands = timeline.commands?.[step]?.filter(({ id, action, delay, position }) =>
+        !muted.has(id) && (action !== "play" || delay > 0 || position > 0 || !automatic.has(id)));
+      if (commands) this.playStepMedia({ commands: [commands] }, 0);
+      else for (const id of timeline.media?.[step] ?? []) if (!muted.has(id) && !automatic.has(id)) this.playMedia(id, "play");
+    }
   }
 
   /** `action` is "play" for a step or the slide starting it, "toggle" for a tap on it. */
-  playMedia(id, action = "toggle") {
-    this.post({ type: "media", id, action });
-    if (this.mode === "single") toggleMedia(this.current, id, this.media, action);
+  playMedia(id, action = "toggle", position = 0) {
+    if (this.mutedNarration?.has(id)) return;
+    this.post({ type: "media", id, action, position });
+    if (this.mode === "single") toggleMedia(this.current, id, this.media, action, position);
+  }
+
+  async playSound(path, volume) {
+    this.sounds ??= new Set();
+    const playing = this.sounds;
+    const url = await this.media.url(path);
+    if (!url || playing !== this.sounds || playing.size >= 32) return;
+    const player = new Audio(url);
+    player.volume = Math.min(1, Math.max(0, volume ?? 1));
+    playing.add(player);
+    const finished = () => playing.delete(player);
+    player.addEventListener("ended", finished, { once: true });
+    player.addEventListener("error", finished, { once: true });
+    player.play().catch(finished);
   }
 
   stopMedia() {
+    for (const sound of this.sounds ?? []) sound.pause();
+    this.sounds = null;
+    for (const timer of this.mediaTimers?.values() ?? []) clearTimeout(timer);
+    this.mediaTimers?.clear();
     this.post({ type: "media", action: "stop" });
     for (const video of this.view?.querySelectorAll(".slideshow__media") ?? []) video.remove();
     this.playing = new Set();
+    this.mutedNarration = null;
   }
 
   /**
@@ -641,11 +701,46 @@ export class Slideshow extends EventTarget {
     }
   }
 
+  placeCamera() {
+    const video = this.camera;
+    if (!video?.parentElement) return;
+    const { clientWidth: w, clientHeight: h } = video.parentElement;
+    const box = this.scene?.camera;
+    const scale = box ? Math.min(w / this.scene.w, h / this.scene.h) : 1;
+    const width = box ? box.w * scale : w * 0.23;
+    const height = box ? box.h * scale : width / 1.5;
+    const x = box ? (w - this.scene.w * scale) / 2 + box.x * scale : w * 0.98 - width;
+    const y = box ? (h - this.scene.h * scale) / 2 + box.y * scale : h * 0.97 - height;
+    Object.assign(video.style, { left: x + "px", top: y + "px", width: width + "px", height: height + "px", borderRadius: box ? "0" : "12px" });
+  }
+
+  setCamera(on) {
+    this.cameraObserver?.disconnect();
+    this.camera?.srcObject?.getTracks().forEach((track) => track.stop());
+    this.camera?.remove();
+    this.camera = null;
+    if (!on || this.blanked || !this.active) return;
+    const video = document.createElement("video");
+    this.camera = video;
+    video.muted = video.playsInline = video.autoplay = true;
+    video.style.cssText = "position:absolute;right:2%;bottom:3%;width:23%;aspect-ratio:1.5;object-fit:cover;border-radius:12px;pointer-events:none;z-index:10";
+    const target = this.audience?.document.querySelector(".audience__stage")?.parentElement ?? this.view;
+    target.append(video);
+    this.cameraObserver = new ResizeObserver(() => this.placeCamera());
+    this.cameraObserver.observe(target);
+    this.placeCamera();
+    navigator.mediaDevices?.getUserMedia({ video: { facingMode: "user" }, audio: false }).then((stream) => {
+      if (this.camera === video && this.active) video.srcObject = stream;
+      else stream.getTracks().forEach((track) => track.stop());
+    }).catch(() => { if (this.camera === video) this.setCamera(false); });
+  }
+
   handleKey(key, shift = false) {
     // At a kiosk only Escape and Q do anything: the show moves on by itself.
     const ends = key === "Escape" || key === "q" || key === "Q";
     if (!ends && !this.isManual) return;
     switch (key) {
+      case "c": case "C": return this.setCamera(!this.camera);
       case "l": case "L": return this.toggleTool("laser");
       case "d": case "D": return this.toggleTool("pen");
       case "e": case "E": return this.toggleTool("clear");
@@ -705,11 +800,28 @@ export class Slideshow extends EventTarget {
   }
 
   /** A click on the slide: a link or movie on it, or else the next step if the slide moves on by clicking. */
-  async clicked({ link, media }) {
+  async clicked({ link, media, shape }) {
     if (this.tool) return;
     if (media) {
       this.playMedia(media);
       return;
+    }
+    if (shape && this.settings.animations !== false) {
+      const slide = this.slideID;
+      const target = (await this.timeline()).clickTargets?.findLast(({ id, members }) => id === shape || members?.includes(shape));
+      if (slide !== this.slideID) return;
+      if (target?.durations.length) {
+        const index = (this.clicks.get(target.id)?.count ?? 0) % target.durations.length;
+        const start = performance.now();
+        const duration = target.durations[index];
+        for (const { key, initial, action } of target.visibility ?? []) {
+          this.visibility[key] = action === "toggle" ? !(this.visibility[key] ?? initial) : action === "show";
+        }
+        this.playStepMedia(target, index);
+        this.clicks.set(target.id, { key: target.key, count: index + 1, start, end: duration < 0 ? Infinity : start + duration * 1000 + 50 });
+        this.animate();
+        return;
+      }
     }
     if (link) {
       this.follow(link);
@@ -813,7 +925,7 @@ export class Slideshow extends EventTarget {
     view.addEventListener("click", (event) => {
       const link = event.target.closest?.("[data-link]");
       const media = event.target.closest?.("[data-media]")?.closest(".shape")?.dataset.id;
-      this.clicked({ link: link ? JSON.parse(link.dataset.link) : null, media });
+      this.clicked({ shape: event.target.closest?.(".shape")?.dataset.id, link: link ? JSON.parse(link.dataset.link) : null, media });
     });
     view.addEventListener("contextmenu", (event) => {
       event.preventDefault();
@@ -840,6 +952,7 @@ export class Slideshow extends EventTarget {
         <span class="presenter__audience ds-caption"></span>
         <button class="ds-button ds-button--bordered ds-button--xs" type="button" data-action="move"></button>
         <button class="ds-button ds-button--bordered ds-button--xs" type="button" data-action="fill"></button>
+        <button class="ds-button ds-button--bordered ds-button--xs" type="button" data-action="camera"></button>
         <button class="ds-button ds-button--bordered ds-button--xs" type="button" data-action="blank"></button>
         <button class="ds-button ds-button--primary ds-button--xs" type="button" data-action="end"></button>
       </div>
@@ -857,7 +970,7 @@ export class Slideshow extends EventTarget {
         <button class="ds-button ds-button--primary" type="button" data-action="next"></button>
       </div>`;
     const labels = {
-      move: t("Web.Presenter.MoveToDisplay"), fill: t("Web.Presenter.FillScreen"), blank: t("Slideshow.Blank"),
+      camera: t("Play.Camera"), move: t("Web.Presenter.MoveToDisplay"), fill: t("Web.Presenter.FillScreen"), blank: t("Slideshow.Blank"),
       end: t("Presenter.End"), previous: t("Slideshow.Previous"), next: t("Slideshow.Next"),
     };
     for (const button of view.querySelectorAll("[data-action]")) {
@@ -866,6 +979,7 @@ export class Slideshow extends EventTarget {
         switch (button.dataset.action) {
           case "move": return this.moveAudience();
           case "fill": return this.fillAudienceScreen();
+          case "camera": return this.setCamera(!this.camera);
           case "blank": return this.setBlank(!this.blanked);
           case "end": return this.end();
           case "previous": return this.isManual && this.previous();
@@ -895,7 +1009,7 @@ export class Slideshow extends EventTarget {
     this.mediaButtons = view.querySelector(".presenter__media-buttons");
     this.stage.addEventListener("click", (event) => {
       const link = event.target.closest?.("[data-link]");
-      this.clicked({ link: link ? JSON.parse(link.dataset.link) : null });
+      this.clicked({ shape: event.target.closest?.(".shape")?.dataset.id, link: link ? JSON.parse(link.dataset.link) : null });
     });
     showLinkTips(this.stage);
     const resize = new ResizeObserver(() => {
@@ -1031,29 +1145,46 @@ const players = new WeakMap();
  * trimmed part of the file, at its volume, fading in and out, and when it
  * ends it loops, rewinds or stays on its last frame as it is set to.
  */
-export async function toggleMedia(slide, id, media, action = "toggle") {
+export async function toggleMedia(slide, id, media, action = "toggle", position = 0) {
   const shape = slide?.querySelector(`.shape[data-id="${id}"]`);
   const info = shape?.querySelector("[data-media]")?.dataset.media;
-  // A player still on its way plays once it arrives.
-  if (!shape || !info || shape.dataset.mediaLoading) return;
+  if (!shape || !info) return;
+  if (shape.dataset.mediaLoading) {
+    if (action === "pause" || action === "stop" || action === "togglePause") shape.dataset.mediaLoading = "cancel";
+    if (action === "play") shape.dataset.mediaLoading = "1";
+    return;
+  }
   const settings = JSON.parse(info);
   const { kind, path } = settings;
   const [trimStart = 0, trimEnd = 0] = settings.trim ?? [];
   const [fadeIn = 0, fadeOut = 0] = settings.fade ?? [];
   const volume = settings.volume ?? 1;
   let player = players.get(shape);
+  if (action === "stop" || action === "pause") {
+    if (!player?.isConnected) return;
+    player.pause();
+    if (action === "stop") {
+      player.currentTime = trimStart;
+      player.remove();
+      players.delete(shape);
+    }
+    return;
+  }
+  const start = Math.max(trimStart, position);
   if (player?.isConnected) {
+    if (position > 0) player.currentTime = start;
     if (player.paused) {
       if (player.ended || player.currentTime >= endOf(player) - 0.05) player.currentTime = trimStart;
       player.play().catch(() => {});
-    } else if (action === "toggle") player.pause();
+    } else if (action === "toggle" || action === "togglePause") player.pause();
     return;
   }
   if (!path) return;
   shape.dataset.mediaLoading = "1";
   const url = await media.url(path);
+  const cancelled = shape.dataset.mediaLoading === "cancel";
   delete shape.dataset.mediaLoading;
-  if (!url || !shape.isConnected) return;
+  if (cancelled || !url || !shape.isConnected) return;
   player = document.createElement(kind === "audio" ? "audio" : "video");
   player.className = "slideshow__media";
   player.dataset.shape = id;
@@ -1095,7 +1226,7 @@ export async function toggleMedia(slide, id, media, action = "toggle") {
     if (!player.paused && trimEnd > 0 && player.currentTime >= endOf(player)) finished();
     if (!player.paused) requestAnimationFrame(tick);
   }
-  player.addEventListener("loadedmetadata", () => { if (trimStart > 0) player.currentTime = trimStart; }, { once: true });
+  player.addEventListener("loadedmetadata", () => { if (start > 0) player.currentTime = start; }, { once: true });
   player.addEventListener("play", () => requestAnimationFrame(tick));
   player.addEventListener("ended", finished);
 

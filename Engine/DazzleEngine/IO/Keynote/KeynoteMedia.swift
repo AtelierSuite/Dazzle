@@ -33,15 +33,77 @@ public final class KeynoteMedia {
     }
 
     /// Adds a chart part, returning where it went.
-    public func addChart(_ data: Data) -> String {
-        let path = "ppt/charts/chart\(contentTypes.count + 1).xml"
+    public func addChart(_ data: Data, workbook: Data? = nil) -> String {
+        let path = nextChartPath
+        if let workbook {
+            let name = PackagePath.unused(prefix: "ppt/embeddings/Microsoft_Excel_Worksheet", suffix: ".xlsx", taken: Set(parts.keys))
+            parts[name] = workbook
+            contentTypes[name] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            parts[PackagePath.relationships(of: path)] = Relationship.xml([
+                Relationship(id: "rId1", type: OOXML.RelationshipType.package, target: PackagePath.relativeTarget(to: name, from: path)),
+            ])
+        }
+        chartCount += 1
         parts[path] = data
         contentTypes[path] = ChartWriter.contentType
         return path
     }
 
+    struct ModelParts {
+        let original: String
+        let glb: String?
+        let poster: String
+    }
+
+    private var models: [UInt64: ModelParts] = [:]
+
+    func modelParts(_ id: UInt64) -> ModelParts? {
+        if let saved = models[id] { return saved }
+        guard let file = archive.data[id], file.contents.starts(with: [80, 75, 3, 4]),
+              file.name.lowercased().hasSuffix(".usdz") else { return nil }
+        let base = "ppt/media/model3d\(models.count + 1)"
+        let original = base + ".usdz"
+        parts[original] = file.contents
+        contentTypes[original] = "model/vnd.usdz+zip"
+        var glb: String?
+        let poster = base + ".png"
+        if let model = EmbeddedModel(file.contents) {
+            if let data = model.glbForKeynoteMesh() {
+                glb = base + ".glb"
+                parts[base + ".glb"] = data
+                contentTypes[base + ".glb"] = "model/gltf-binary"
+            }
+            let pixels = model.rgba(yaw: 0, pitch: 0)
+            parts[poster] = Metafile.Bitmap.png(width: 400, height: 400, payload: pixels)
+        } else {
+            parts[poster] = Self.modelIcon
+        }
+        let result = ModelParts(original: original, glb: glb, poster: poster)
+        models[id] = result
+        return result
+    }
+
+    private static let modelIcon: Data = {
+        var pixels = Data(count: 128 * 128 * 4)
+        for y in 0..<128 {
+            for x in 12..<116 {
+                let slope = abs(2 * x - 127) / 4
+                guard y >= 8 + slope, y < 120 - slope else { continue }
+                let offset = 4 * (128 * y + x)
+                let shade: UInt8 = y < 60 - slope ? 170 : x < 64 ? 114 : 72
+                pixels[offset] = shade
+                pixels[offset + 1] = shade + 23
+                pixels[offset + 2] = shade + 46
+                pixels[offset + 3] = 255
+            }
+        }
+        return Metafile.Bitmap.png(width: 128, height: 128, payload: pixels)
+    }()
+
+    private var chartCount = 0
+
     /// The next chart's path, for a chart model that must name its part.
-    public var nextChartPath: String { "ppt/charts/chart\(contentTypes.count + 1).xml" }
+    public var nextChartPath: String { "ppt/charts/chart\(chartCount + 1).xml" }
 
     public func path(for identifier: UInt64) -> String? {
         if let path = paths[identifier] { return path }

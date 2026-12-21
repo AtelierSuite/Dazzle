@@ -13,7 +13,7 @@ enum KeynoteMovieFixture {
     static let movieBytes = Data("not really a movie".utf8)
     static let soundBytes = Data("not really a sound".utf8)
 
-    static func deck(movie: Data = movieBytes, movieName: String = "clip.mov", sound: Data = soundBytes) throws -> Data {
+    static func deck(movie: Data = movieBytes, movieName: String = "clip.mov", sound: Data = soundBytes, controls: Bool = false) throws -> Data {
         var objects: [(id: UInt64, type: UInt32, message: ProtoWriter)] = []
         func add(_ id: UInt64, _ type: UInt32, _ build: (inout ProtoWriter) -> Void) {
             var writer = ProtoWriter()
@@ -76,6 +76,7 @@ enum KeynoteMovieFixture {
             slide.reference(42, 24)
             slide.reference(42, 25)
             slide.reference(43, 84)
+            if controls { slide.reference(43, 86); slide.reference(43, 88) }
         }
         movieObject(23, x: 50) { sound in
             sound.reference(14, 902)
@@ -96,6 +97,17 @@ enum KeynoteMovieFixture {
             build.reference(1, 23)
             build.string(2, "All at Once")
             build.message(4) { $0.message(18) { $0.string(1, "In"); $0.string(2, "apple:movie-start") } }
+        }
+
+        if controls {
+            for (chunk, name): (UInt64, String) in [(86, "apple:movie-pause"), (88, "apple:movie-stop")] {
+                add(chunk, 153) { $0.reference(1, chunk + 1) }
+                add(chunk + 1, 8) { build in
+                    build.reference(1, 23)
+                    build.string(2, "All at Once")
+                    build.message(4) { $0.message(18) { $0.string(1, "Action"); $0.string(2, name) } }
+                }
+            }
         }
 
         let files: [(UInt64, String)] = [(900, "poster.png"), (901, movieName), (902, "sound.wav")]
@@ -188,6 +200,53 @@ struct KeynoteMovieTests {
         #expect(animations[1].effect == .fade)
         #expect(animations[1].trigger == .onClick)
         #expect(presentation.slides[0].animationTimeline.tapCount == 1)
+    }
+
+    @Test func editMovieSettings() throws {
+        var deck = presentation
+        guard case .picture(var picture) = deck.slides[1].shapes[0].kind else { Issue.record("Missing sound"); return }
+        picture.media?.volume = 0.25
+        picture.media?.loops = true
+        picture.media?.playsAcrossSlides = true
+        picture.media?.trimStart = 0.125
+        deck.slides[1].shapes[0].kind = .picture(picture)
+        let bytes = try #require(try KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let reopened = try KeynoteImporter.presentation(from: bytes)
+        guard case .picture(let updated) = reopened.slides[1].shapes[0].kind else { Issue.record("Missing sound"); return }
+        #expect(updated.media == picture.media)
+    }
+
+    @Test func createWithMedia() throws {
+        let source = try KeynoteImporter.presentation(from: KeynoteMovieFixture.deck(controls: true))
+        var deck = try PPTXReader.presentation(from: PPTXWriter.data(from: source))
+        deck.slides[1].shapes = Array(deck.slides[1].shapes.prefix(1))
+        let data = try #require(try KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let result = try KeynoteImporter.presentation(from: data)
+        for index in 0...1 {
+            guard case .picture(let picture) = result.slides[index].shapes.first?.kind else {
+                Issue.record("Missing media")
+                continue
+            }
+            let media = try #require(picture.media)
+            let path = try #require(media.path)
+            #expect(result.data(at: path) == (index == 0 ? KeynoteMovieFixture.movieBytes : KeynoteMovieFixture.soundBytes))
+            #expect(media.playsAutomatically == (index == 0))
+            let poster = try #require(picture.imagePath)
+            #expect(result.data(at: poster) == KeynoteFixture.png)
+        }
+        #expect(result.slides[1].animations.compactMap(\.mediaCommand) == [.play, .pause, .stop])
+    }
+
+    @Test func movieCommands() throws {
+        let fixture = try KeynoteMovieFixture.deck(controls: true)
+        var deck = try KeynoteImporter.presentation(from: fixture)
+        deck.slides[1].animations[0].mediaPosition = 1.25
+        let actions: [ShapeAnimation.MediaCommand] = [.play, .pause, .stop]
+        #expect(deck.slides[1].animations.compactMap(\.mediaCommand) == actions)
+        let converted = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        #expect(converted.slides[1].animations.compactMap(\.mediaCommand) == actions)
+        #expect(converted.slides[1].animations.first?.mediaPosition == 1.25)
+        #expect(converted.slides[1].animationTimeline.tapCount == 3)
     }
 
     @Test("A Start Movie build plays the movie on its tap; a movie saved as starting on a tap waits for one")
@@ -315,6 +374,33 @@ struct KeynoteMoviePlaybackTests {
         #expect(!session.media.isPlaying(sound.id))
         session.next()
         #expect(session.media.isPlaying(sound.id))
+        session.end()
+
+        var controlled = presentation
+        controlled.slides[1].animations = [
+            .controllingMedia(.play, shapeID: sound.shapeID, trigger: .onClick, delay: 0.05),
+            .controllingMedia(.pause, shapeID: sound.shapeID, trigger: .onClick),
+            .controllingMedia(.togglePause, shapeID: sound.shapeID, trigger: .onClick),
+            .controllingMedia(.stop, shapeID: sound.shapeID, trigger: .onClick),
+        ]
+        session.start(controlled, title: "Controls", fromSlide: 1, owner: UUID())
+        let start = ContinuousClock.now
+        session.next()
+        #expect(!session.media.isPlaying(sound.id))
+        let deadline = start.advanced(by: .seconds(3))
+        while !session.media.isPlaying(sound.id), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(start.duration(to: .now) >= .milliseconds(50))
+        #expect(session.media.isPlaying(sound.id))
+        session.next()
+        #expect(!session.media.isPlaying(sound.id))
+        #expect(session.media.started.contains(sound.id))
+        session.next()
+        #expect(session.media.isPlaying(sound.id))
+        session.next()
+        #expect(!session.media.isPlaying(sound.id))
+        #expect(!session.media.started.contains(sound.id))
         session.end()
     }
 }

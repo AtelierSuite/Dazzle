@@ -114,7 +114,8 @@ public struct TextRenderer {
     private func layout(
         _ body: TextBody, shape: SlideShape, sources: [SlideShape], in rect: CGRect,
         colorOverride: RGBAColor?, hidesText: Bool, paragraphOpacity: [Int: Double] = [:],
-        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:]
+        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:],
+        hiddenText: [Int: Range<Int>] = [:]
     ) -> Layout? {
         let properties = style.bodyProperties(for: shape, sources: sources)
             .merged(over: body.properties)
@@ -152,7 +153,7 @@ public struct TextRenderer {
         var string = shaped(attributedString(
             body, shape: shape, sources: sources, scale: fontScale, spacingReduction: spacingReduction,
             colorOverride: colorOverride, hidesText: hidesText, paragraphOpacity: paragraphOpacity,
-            colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges
+            colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges, hiddenText: hiddenText
         ))
         let columns = ColumnSet(properties, width: inner.width)
         var framesetter = CTFramesetterCreateWithAttributedString(string)
@@ -175,7 +176,7 @@ public struct TextRenderer {
                 string = shaped(attributedString(
                     body, shape: shape, sources: sources, scale: step.fontScale, spacingReduction: step.lineSpacingReduction,
                     colorOverride: colorOverride, hidesText: hidesText, paragraphOpacity: paragraphOpacity,
-                    colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges
+                    colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges, hiddenText: hiddenText
                 ))
                 framesetter = CTFramesetterCreateWithAttributedString(string)
                 size = suggestedSize(framesetter, string: string, width: layoutWidth)
@@ -259,7 +260,8 @@ public struct TextRenderer {
         guard let layout = layout(
             body, shape: shape, sources: sources, in: rect, colorOverride: colorOverride, hidesText: hidesText,
             paragraphOpacity: paragraphOpacity, colorChanges: colorChanges,
-            paragraphColorChanges: paragraphAppearances.mapValues { $0.colors[.text] ?? [] }
+            paragraphColorChanges: paragraphAppearances.mapValues { $0.colors[.text] ?? [] },
+            hiddenText: paragraphAppearances.compactMapValues(\.hiddenText)
         ) else {
             return
         }
@@ -588,6 +590,35 @@ public struct TextRenderer {
         }
     }
 
+    func morphBounds(_ parts: [SlideMorph.TextPart], shape: SlideShape) -> [SlideMorph.TextPart: CGRect] {
+        let sources = style.sources(for: shape)
+        guard let body = shape.text,
+              let layout = layout(body, shape: shape, sources: sources, in: Self.textFrame(of: shape), colorOverride: nil, hidesText: false),
+              layout.turn == nil, layout.warp == nil else { return [:] }
+        let groups = Dictionary(grouping: parts, by: \.paragraph)
+        var result: [SlideMorph.TextPart: CGRect] = [:]
+        for (line, origin, column) in lines(of: layout) {
+            guard let run = (CTLineGetGlyphRuns(line) as? [CTRun])?.first else { continue }
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            guard let paragraph = attrs[Self.paragraphIndexKey.rawValue] as? Int, let tokens = groups[paragraph],
+                  let start = attrs[Self.textStartKey.rawValue] as? Int else { continue }
+            let range = CTLineGetStringRange(line)
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            for part in tokens {
+                let first = start + part.start, end = first + part.length
+                guard first >= range.location, end <= range.location + range.length else { continue }
+                let x = CTLineGetOffsetForStringIndex(line, first, nil)
+                let right = CTLineGetOffsetForStringIndex(line, end, nil)
+                guard abs(right - x) > 0.01 else { continue }
+                result[part] = CGRect(x: column.origin.x + origin.x + min(x, right),
+                                      y: column.origin.y + column.height - origin.y - ascent,
+                                      width: abs(right - x), height: ascent + descent)
+            }
+        }
+        return result
+    }
+
     /// Where each linked run of `body` lies, in slide points, where it
     /// goes, and its ScreenTip. Text running vertically has none.
     public func linkAreas(_ body: TextBody, shape: SlideShape, sources: [SlideShape], in rect: CGRect) -> [(CGRect, Hyperlink, String?)] {
@@ -727,6 +758,7 @@ public struct TextRenderer {
 
     private static let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
     private static let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
+    private static let textStartKey = NSAttributedString.Key("DazzleTextStart")
     private static let paragraphIndexKey = NSAttributedString.Key("DazzleParagraphIndex")
     private static let paragraphKey = NSAttributedString.Key(kCTParagraphStyleAttributeName as String)
     private static let underlineKey = NSAttributedString.Key("DazzleUnderline")
@@ -763,7 +795,8 @@ public struct TextRenderer {
     public func attributedString(
         _ body: TextBody, shape: SlideShape, sources: [SlideShape], scale: Double, spacingReduction: Double,
         colorOverride: RGBAColor?, hidesText: Bool = false, paragraphOpacity: [Int: Double] = [:],
-        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:]
+        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:],
+        hiddenText: [Int: Range<Int>] = [:]
     ) -> NSAttributedString {
         let textColor = hidesText ? RGBAColor(red: 0, green: 0, blue: 0, alpha: 0) : colorOverride
         let result = NSMutableAttributedString()
@@ -819,6 +852,7 @@ public struct TextRenderer {
                 ))
             }
 
+            let textStart = result.length
             for run in paragraph.runs {
                 var runProperties = run.properties.merged(over: properties.defaultRun)
                 // Linked text is drawn in the theme's link colour, underlined, unless it says otherwise.
@@ -874,6 +908,13 @@ public struct TextRenderer {
                     result.addAttribute(Self.colorKey, value: animated.cgColor, range: subrange)
                 }
             }
+            if let hidden = hiddenText[index] {
+                let clipped = hidden.clamped(to: 0..<(result.length - textStart))
+                let span = NSRange(location: textStart + clipped.lowerBound, length: clipped.count)
+                for key in [Self.colorKey, Self.strokeColorKey, Self.underlineColorKey, Self.highlightKey] {
+                    result.addAttribute(key, value: CGColor(gray: 0, alpha: 0), range: span)
+                }
+            }
             // A paragraph not yet built in keeps its place, bullet and all, unseen.
             if let opacity = paragraphOpacity[index], opacity < 1, range.length > 0 {
                 for key in [Self.colorKey, Self.strokeColorKey, Self.underlineColorKey, Self.highlightKey] {
@@ -885,6 +926,7 @@ public struct TextRenderer {
                 }
             }
             if range.length > 0 {
+                result.addAttribute(Self.textStartKey, value: textStart, range: range)
                 result.addAttribute(Self.paragraphIndexKey, value: index, range: range)
                 result.addAttribute(
                     Self.paragraphKey,

@@ -62,17 +62,49 @@ struct ExportController {
         }
     }
 
-    func exportPowerPoint() {
+    func exportProtectedCopy() {
+        let dialog = NSAlert()
+        dialog.messageText = String(localized: "Protect.Copy")
+        let field = NSSecureTextField(), confirmation = NSSecureTextField()
+        field.placeholderString = String(localized: "Open.PasswordField")
+        confirmation.placeholderString = String(localized: "Protect.Confirm")
+        let stack = NSStackView(views: [field, confirmation])
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.frame = NSRect(x: 0, y: 0, width: 280, height: 62)
+        dialog.accessoryView = stack
+        dialog.window.initialFirstResponder = field
+        dialog.addButton(withTitle: String(localized: "Common.OK"))
+        dialog.addButton(withTitle: String(localized: "Common.Cancel"))
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        let secret = field.stringValue
+        guard (1...255).contains(secret.utf16.count), secret.utf16.elementsEqual(confirmation.stringValue.utf16) else {
+            deck.state.errorMessage = String(localized: "Protect.Mismatch")
+            return
+        }
+        exportPowerPoint(password: secret)
+    }
+
+    func exportPowerPoint(password: String? = nil, keynote: Bool = false) {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.openXMLPresentation]
-        panel.nameFieldStringValue = ExportFile.sanitized(name) + ".pptx"
+        panel.allowedContentTypes = keynote ? [.keynote] : [.openXMLPresentation]
+        panel.nameFieldStringValue = ExportFile.sanitized(name) + (password == nil ? "" : " - Copy") + (keynote ? ".key" : ".pptx")
         let presentation = presentation
         let finish = { (response: NSApplication.ModalResponse) in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                write(try PPTXWriter.data(from: presentation), to: url)
-            } catch {
-                deck.state.errorMessage = error.localizedDescription
+            Task {
+                do {
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        if keynote {
+                            guard let data = try KeynoteWriter.fileWrapper(for: presentation).regularFileContents else { throw KeynoteSaveError.unsupportedChange }
+                            return data
+                        }
+                        let package = try PPTXWriter.data(from: presentation)
+                        guard let password else { return package }
+                        return try ProtectedPresentation.protect(package, password: password)
+                    }.value
+                    write(data, to: url)
+                } catch { deck.state.errorMessage = error.localizedDescription }
             }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }

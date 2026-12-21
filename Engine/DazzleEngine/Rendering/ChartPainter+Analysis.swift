@@ -46,7 +46,7 @@ extension ChartPainter {
         var low = Double.infinity
         var high = -Double.infinity
         for series in series {
-            let values = direction == .x ? series.values.indices.map { Optional(xValue(series, at: $0)) } : series.values
+            let values = direction == .x ? series.values.indices.map { xValue(series, at: $0) } : series.values
             for bars in series.errorBars where bars.direction == direction {
                 for (value, extent) in zip(values, bars.extents(of: values)) {
                     guard let value, let extent else { continue }

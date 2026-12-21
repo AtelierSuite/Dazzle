@@ -1,6 +1,9 @@
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
+#if canImport(CoreImage)
+import CoreImage
+#endif
 import Foundation
 
 /// How the slideshow moves onto a slide: PowerPoint's `p:transition`, and
@@ -92,6 +95,13 @@ public struct SlideTransition: Equatable, Hashable, Sendable {
         }
     }
 
+    public enum MorphOption: String, Sendable {
+        case object = "byObject"
+        case word = "byWord"
+        case character = "byChar"
+    }
+
+    public var morphOption: MorphOption = .object
     public var effect: Effect
     /// Seconds the effect takes.
     public var duration: Double
@@ -99,7 +109,8 @@ public struct SlideTransition: Equatable, Hashable, Sendable {
     /// because it cannot draw it.
     public var approximates: String?
 
-    public init(effect: Effect, duration: Double? = nil, approximates: String? = nil) {
+    public init(effect: Effect, duration: Double? = nil, approximates: String? = nil, morphOption: MorphOption = .object) {
+        self.morphOption = effect == .morph ? morphOption : .object
         self.effect = effect
         self.duration = duration ?? Self.defaultDuration(of: effect)
         self.approximates = approximates
@@ -173,6 +184,9 @@ extension SlideTransition {
                 .map(Self.duration(ofSpeed:))
         self.init(effect: chosen.effect.effect, duration: duration ?? Self.duration(ofSpeed: nil),
                   approximates: richest.effect.approximates)
+        if effect == .morph, let value = chosen.element.firstChild(named: "morph")?.attribute("option") {
+            morphOption = MorphOption(rawValue: value) ?? .object
+        }
     }
 
     /// One effect element: what Dazzle plays for it, and the element's name
@@ -208,9 +222,11 @@ extension SlideTransition {
         case "plus": return (pattern("plus(out)"), nil)
         case "wedge": return (pattern("wedge"), nil)
         case "wheel", "wheelReverse":
-            let spokes = Int(element.attribute("spokes") ?? "") ?? 4
+            let spokes = max(1, min(8, Int(element.attribute("spokes") ?? "") ?? 4))
             let nearest = [1, 2, 3, 4, 8].min { abs($0 - spokes) < abs($1 - spokes) } ?? 4
-            return (pattern("wheel(\(nearest))"), nil)
+            var filter = AnimationFilter("wheel(\(nearest))")!
+            filter.reverseWheel = element.name == "wheelReverse"
+            return (.pattern(filter), nil)
         case "strips":
             let name = switch direction(.leftUp) {
             case .rightUp: "strips(upRight)"
@@ -222,10 +238,6 @@ extension SlideTransition {
         case "random": return (.random, nil)
         // PowerPoint 2010's own (p14), as the nearest Dazzle draws.
         case "flash": return (.flash, nil)
-        case "reveal": return (.fade(throughBlack: true), nil)
-        case "warp", "flythrough": return (.zoom(outward: dir == "out"), nil)
-        case "pan", "prism": return (.push(side(.up)), nil)
-        // PowerPoint 2019's (p159). By word and by character are played by object.
         case "morph": return (.morph, nil)
         default:
             // A vortex, ripple, page curl and the rest, each as itself.
@@ -244,7 +256,11 @@ public struct TransitionFrame {
     public enum Content: String, Sendable {
         /// The slide being left, and the slide arriving.
         case outgoing, incoming
+        case outgoingBackground, incomingBackground
         case black, white
+
+        public var isBackground: Bool { self == .outgoingBackground || self == .incomingBackground }
+        public var isOutgoing: Bool { self == .outgoing || self == .outgoingBackground }
     }
 
     public struct Layer {
@@ -255,6 +271,15 @@ public struct TransitionFrame {
         /// What of the slide's bounds shows it, in slide points, filled even-odd;
         /// `nil` for all of it.
         public var clip: CGPath?
+        public var projection: [CGFloat]?
+        var fallback: [Layer] = []
+
+        public func projected(_ point: CGPoint) -> CGPoint {
+            guard let m = projection else { return point.applying(transform) }
+            let w = point.x * m[3] + point.y * m[7] + m[15]
+            return CGPoint(x: (point.x * m[0] + point.y * m[4] + m[12]) / w,
+                           y: (point.x * m[1] + point.y * m[5] + m[13]) / w)
+        }
 
         public init(content: Content, opacity: Double = 1, transform: CGAffineTransform = .identity, clip: CGPath? = nil) {
             self.content = content
@@ -268,6 +293,11 @@ public struct TransitionFrame {
 }
 
 extension SlideTransition {
+    public var separatesBackground: Bool {
+        if case .preset(let preset) = effect { return preset.kind == .prism && preset.separatesContent }
+        return false
+    }
+
     /// The transition `progress` of the way through (0 to 1), on a slide of
     /// `size` points. Every moment of one effect has the same layers, so a
     /// browser can animate between moments.
@@ -396,6 +426,10 @@ extension TransitionFrame {
     /// `size` of them. `draw` draws a slide filling that space.
     public func draw(in context: CGContext, size: CGSize, draw: (Content, CGContext) -> Void) {
         for layer in layers where layer.opacity > 0 {
+            if !layer.fallback.isEmpty {
+                TransitionFrame(layers: layer.fallback).draw(in: context, size: size, draw: draw)
+                continue
+            }
             if let clip = layer.clip, clip.isEmpty { continue }
             context.saveGState()
             context.clip(to: CGRect(origin: .zero, size: size))
@@ -413,7 +447,7 @@ extension TransitionFrame {
             case .black, .white:
                 context.setFillColor(layer.content == .black ? CGColor(gray: 0, alpha: 1) : CGColor(gray: 1, alpha: 1))
                 context.fill(CGRect(origin: .zero, size: size))
-            case .outgoing, .incoming:
+            case .outgoing, .incoming, .outgoingBackground, .incomingBackground:
                 draw(layer.content, context)
             }
             if layer.opacity < 1 { context.endTransparencyLayer() }
@@ -425,11 +459,42 @@ extension TransitionFrame {
 
 #if canImport(CoreGraphics)
 extension TransitionFrame {
+    #if canImport(CoreImage)
+    private static let projectionContext = CIContext(options: [.cacheIntermediates: false])
+
+    private func project(_ image: CGImage, layer: Layer, size: CGSize) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        func pixel(_ x: CGFloat, _ y: CGFloat) -> CIVector {
+            let p = layer.projected(CGPoint(x: x * size.width, y: y * size.height))
+            return CIVector(x: p.x / size.width * input.extent.width, y: (1 - p.y / size.height) * input.extent.height)
+        }
+        let output = input.applyingFilter("CIPerspectiveTransform", parameters: [
+            "inputTopLeft": pixel(0, 0), "inputTopRight": pixel(1, 0),
+            "inputBottomLeft": pixel(0, 1), "inputBottomRight": pixel(1, 1),
+        ])
+        return Self.projectionContext.createCGImage(output, from: input.extent)
+    }
+    #endif
+
     /// Draws the moment with pictures of the two slides, into a context
     /// that counts y downwards, as views do.
-    public func draw(in context: CGContext, size: CGSize, outgoing: CGImage?, incoming: CGImage?) {
-        draw(in: context, size: size) { content, context in
-            guard let image = content == .outgoing ? outgoing : incoming else { return }
+    public func draw(in context: CGContext, size: CGSize, outgoing: CGImage?, incoming: CGImage?,
+                     outgoingBackground: CGImage? = nil, incomingBackground: CGImage? = nil) {
+        var frame = self
+        var left = outgoing, right = incoming
+        #if canImport(CoreImage)
+        for i in layers.indices where layers[i].projection != nil && layers[i].opacity > 0 {
+            let layer = layers[i]
+            guard let image = layer.content.isOutgoing ? outgoing : incoming,
+                  let result = project(image, layer: layer, size: size) else { continue }
+            if layer.content.isOutgoing { left = result } else { right = result }
+            frame.layers[i].fallback = []
+        }
+        #endif
+        frame.draw(in: context, size: size) { content, context in
+            let source = content.isBackground ? (content.isOutgoing ? outgoingBackground : incomingBackground)
+                : (content.isOutgoing ? left : right)
+            guard let image = source else { return }
             context.saveGState()
             context.translateBy(x: 0, y: size.height)
             context.scaleBy(x: 1, y: -1)

@@ -78,6 +78,53 @@ struct OpaqueAnimationStepTests {
         <p14:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="2000000" cy="500000"/></p14:xfrm></p:contentPart>
         """
 
+    @Test func inkReplay() throws {
+        let ink = """
+        <ink xmlns="http://www.w3.org/2003/InkML"><definitions><brush><brushProperty name="color" value="#123456"/>
+        <brushProperty name="width" value="2" units="pt"/></brush></definitions>
+        <trace>10 20, '20 '30, 30 -10, !80 !70</trace><trace>10 20, 40 60</trace></ink>
+        """
+        let original = try deck(ink: ink)
+        let slide = original.slides[0]
+        let shape = try #require(slide.shapes.first { $0.shapeID == Self.inkID })
+        guard case .custom(let paths) = shape.geometry else { Issue.record("No ink geometry"); return }
+        #expect(paths.first?.commands == [.move(0, 0), .line(20, 30), .line(50, 20), .line(70, 50), .move(0, 0), .line(30, 40)])
+        #expect(shape.line?.width == 25400)
+        let replay = try #require(slide.animationTimeline.steps.flatMap { $0 }.first { $0.animation.shapeID == Self.inkID })
+        #expect(replay.animation.effect == .wipe(.left))
+        #expect(slide.playbackTriggers.values.joined().contains { $0.shapeID == Self.inkID })
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: original))
+        #expect(saved.data(at: "ppt/ink/ink1.xml") == Data(ink.utf8))
+    }
+
+    @Test func embeddedSound() throws {
+        var slide = try deck().slides[0]
+        let entries = slide.animationTimeline.steps.flatMap { $0 }.filter { $0.animation.sound != nil }
+        #expect(entries.count == 1)
+        let entry = try #require(entries.first)
+        #expect(entry.animation.sound?.path == "ppt/media/chime1.wav")
+        #expect(entry.animation.sound?.volume == 0.8)
+        #expect(entry.start == 0.25)
+        let index = try #require(slide.relationships.firstIndex { $0.id == "rId9" })
+        slide.relationships[index].isExternal = true
+        #expect(slide.animationTimeline.steps.flatMap { $0 }.allSatisfy { $0.animation.sound == nil })
+    }
+
+    @Test("Retiming a button effect preserves parallel ink and keeps it out of the main sequence")
+    func mixedButton() throws {
+        var deck = try deck()
+        let button = deck.slides[0].shapes[0].shapeID
+        let effect = try #require(deck.slides[0].triggeredAnimations[button]?.first)
+        let state = EditorState()
+        state.reconcile(with: deck)
+        state.selectSlide(deck.slides[0].id)
+        state.updateAnimation(effect.id, in: &deck) { $0.duration = 1.75 }
+        deck = try saved(deck)
+        #expect(deck.slides[0].triggeredAnimations[button]?.first?.duration == 1.75)
+        #expect(try interactiveSteps(of: deck) == [[.shape(effect.shapeID), .ink]])
+        #expect(deck.slides[0].opaqueAnimationSteps.count == 2)
+    }
+
     @Test("Ink and sound steps stay in place through a retimed effect, a reorder and a deleted shape")
     func keptThroughEdits() throws {
         var deck = try deck()
@@ -199,7 +246,7 @@ struct OpaqueAnimationStepTests {
     }
 
     /// A one-slide deck with shapes A, B and C, an ink drawing, and the timing above.
-    private func deck() throws -> Presentation {
+    private func deck(ink: String? = nil) throws -> Presentation {
         var blank = Presentation.blank
         var third = SlideShape(copying: blank.slides[0].shapes[1])
         third.shapeID = blank.slides[0].nextShapeID
@@ -230,7 +277,7 @@ struct OpaqueAnimationStepTests {
         relationships.append(Relationship(id: "rId8", type: "http://schemas.microsoft.com/office/2011/relationships/ink", target: "../ink/ink1.xml"))
         relationships.append(Relationship(id: "rId9", type: OOXML.RelationshipType.audio, target: "../media/chime1.wav"))
         entries[rels] = Relationship.xml(relationships)
-        entries["ppt/ink/ink1.xml"] = Data("<inkml:ink xmlns:inkml=\"http://www.w3.org/2003/InkML\"/>".utf8)
+        entries["ppt/ink/ink1.xml"] = Data((ink ?? "<inkml:ink xmlns:inkml=\"http://www.w3.org/2003/InkML\"/>").utf8)
         entries["ppt/media/chime1.wav"] = Data("RIFF-chime".utf8)
         let archive = try ZipArchive.archive(entries: entries.sorted { $0.key < $1.key }.map { ($0.key, $0.value) })
         let presentation = try PPTXReader.presentation(from: archive)

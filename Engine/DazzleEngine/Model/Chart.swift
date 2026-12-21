@@ -39,11 +39,10 @@ public struct Chart: Equatable, Hashable, Sendable {
         case boxWhisker
 
         /// The kinds a new chart can be made as, and a chart changed to.
-        public static let insertable: [Kind] = [.column, .bar, .line, .area, .pie, .doughnut, .scatter]
+        public static let insertable: [Kind] = allCases
 
-        /// The kinds to offer for a chart of this kind: those a chart can be
-        /// made as, and this one if it isn't among them.
-        public var choices: [Kind] { Self.insertable.contains(self) ? Self.insertable : Self.insertable + [self] }
+        /// Switching kinds keeps the chart's original part format.
+        public var choices: [Kind] { Self.insertable.filter { $0.isExtended == isExtended } }
 
         /// Whether the plot has axes: everything but the pies.
         public var hasAxes: Bool { !colorsByPoint && ![.funnel, .treemap, .sunburst].contains(self) }
@@ -261,6 +260,28 @@ public struct Chart: Equatable, Hashable, Sendable {
 
     /// Every series, in plot order.
     public var allSeries: [Series] { plots.flatMap(\.series) }
+
+    func xCoordinates(for series: Series) -> [Double?] {
+        if series.xValues.isEmpty { return categories.map { Double($0) } }
+        return categories.indices.map { series.xValues.indices.contains($0) ? series.xValues[$0] : nil }
+    }
+
+    var separateXColumns: [Int: Int] {
+        guard plots.contains(where: { $0.kind.isXY }) else { return [:] }
+        var result: [Int: Int] = [:]
+        let shared = categories.map { Double($0) }
+        var y = 1
+        let offset = plots.reduce(2) { $0 + $1.series.count * ($1.kind == .bubble ? 2 : 1) }
+        for plot in plots {
+            for series in plot.series {
+                if plot.kind.isXY && !series.xValues.isEmpty && xCoordinates(for: series) != shared {
+                    result[y] = offset + result.count
+                }
+                y += plot.kind == .bubble ? 2 : 1
+            }
+        }
+        return result
+    }
 }
 
 extension Chart {
@@ -296,8 +317,8 @@ extension Chart {
         }
         // An x-y chart's first column is the first series' x values.
         if plots.contains(where: { $0.kind.isXY }), categories.isEmpty,
-           let xValues = allSeries.first?.xValues, !xValues.isEmpty, xValues.allSatisfy({ $0 != nil }) {
-            categories = xValues.map { Self.number($0 ?? 0) }
+           let xValues = allSeries.first?.xValues, !xValues.isEmpty {
+            categories = xValues.map { $0.map(Self.number) ?? "" }
         }
         categoryFormat = area.children.lazy.flatMap { $0.children(named: "ser") }
             .compactMap { $0.firstChild(named: "cat")?.firstChild(named: "numRef")?.firstChild(named: "numCache") }
@@ -324,7 +345,8 @@ extension Chart {
         } else {
             hasLegend = false
         }
-        let valueAxis = area.firstChild(named: "valAx")
+        let valueAxes = area.children(named: "valAx")
+        let valueAxis = kind.isXY ? valueAxes.last : valueAxes.first
         showsGridlines = valueAxis?.firstChild(named: "majorGridlines") != nil
         minimum = valueAxis?.firstChild(named: "scaling")?.firstChild(named: "min")?.attribute("val").flatMap(Double.init)
         maximum = valueAxis?.firstChild(named: "scaling")?.firstChild(named: "max")?.attribute("val").flatMap(Double.init)
@@ -429,7 +451,7 @@ extension Chart {
     }
 
     /// A series' colour: its fill, or for a line, its outline.
-    private static func color(in properties: XMLElement?, kind: Kind) -> DrawingColor? {
+    static func color(in properties: XMLElement?, kind: Kind) -> DrawingColor? {
         guard let properties else { return nil }
         if [.line, .scatter, .radar, .stock].contains(kind), let line = properties.firstChild(named: "ln"),
            let color = DrawingColor.first(in: line.firstChild(named: "solidFill")) {
@@ -525,7 +547,7 @@ extension Chart {
 extension Chart {
     /// A new chart with the sample data PowerPoint starts one with.
     public static func sample(_ kind: Kind, path: String) -> Chart {
-        if kind.colorsByPoint {
+        if kind.colorsByPoint || kind.isExtended && kind != .boxWhisker {
             return Chart(
                 path: path,
                 plots: [Plot(kind: kind, series: [Series(name: String(localized: "Chart.Sample.Sales", bundle: .engine), values: [8.2, 3.2, 1.4, 1.2])])],

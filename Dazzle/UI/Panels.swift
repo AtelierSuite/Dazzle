@@ -777,9 +777,27 @@ struct FormatPanel: View {
                         get: { transition.travelDirection ?? .left },
                         set: { state.setTransition(choice.transition(direction: $0, duration: transition.duration), in: &presentation) }
                     )) {
-                        ForEach(TransitionChoice.directions, id: \.self) { Text($0.label).tag($0) }
+                        ForEach(choice.availableDirections, id: \.self) { Text($0.label).tag($0) }
                     }
                     .accessibilityIdentifier("transitionDirection")
+                }
+                if transition.canMirror {
+                    Toggle("Arrange.FlipHorizontal", isOn: Binding(
+                        get: { transition.mirroredHorizontally },
+                        set: { value in
+                            var changed = transition
+                            changed.mirroredHorizontally = value
+                            state.setTransition(changed, in: &presentation)
+                        }
+                    ))
+                    Toggle("Arrange.FlipVertical", isOn: Binding(
+                        get: { transition.mirroredVertically },
+                        set: { value in
+                            var changed = transition
+                            changed.mirroredVertically = value
+                            state.setTransition(changed, in: &presentation)
+                        }
+                    ))
                 }
                 LabeledContent("Animation.Duration") {
                     Stepper(

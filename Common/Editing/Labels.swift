@@ -1,6 +1,27 @@
 import DazzleEngine
 import Foundation
 
+extension DiagramOutline.Layout {
+    var label: String {
+        switch self {
+        case .list: String(localized: "Diagram.List")
+        case .process: String(localized: "Diagram.Process")
+        case .verticalList: String(localized: "Diagram.VerticalList")
+        case .horizontalList: String(localized: "Diagram.HorizontalList")
+        case .verticalProcess: String(localized: "Diagram.VerticalProcess")
+        case .continuousProcess: String(localized: "Diagram.ContinuousProcess")
+        case .chevron: String(localized: "Diagram.Chevron")
+        case .linearVenn: String(localized: "Diagram.LinearVenn")
+        case .cycle: String(localized: "Diagram.Cycle")
+        case .hierarchy: String(localized: "Diagram.Hierarchy")
+        case .pyramid: String(localized: "Diagram.Pyramid")
+        case .matrix: String(localized: "Diagram.Matrix")
+        case .radial: String(localized: "Diagram.Radial")
+        case .venn: String(localized: "Diagram.Venn")
+        }
+    }
+}
+
 extension SlideTable.StyleOption {
     var label: String {
         switch self {
@@ -47,6 +68,16 @@ extension ShapeAnimation.Category {
 }
 
 extension ShapeAnimation {
+    var actionLabel: String {
+        switch effect {
+        case .spin: String(localized: "Format.Rotation")
+        case .growShrink: String(localized: "Animation.Scale")
+        default: String(localized: "Format.Opacity")
+        }
+    }
+
+    var actionUnit: String { effect == .spin ? "°" : "%" }
+
     var label: String {
         if let colorChange {
             return switch colorChange.target {
@@ -72,12 +103,21 @@ extension ShapeAnimation.Effect {
         case .fade: String(localized: "Animation.Effect.Fade")
         case .fly: exits ? String(localized: "Animation.Effect.FlyOut") : String(localized: "Animation.Effect.FlyIn")
         case .wipe: String(localized: "Animation.Effect.Wipe")
+        case .twirl: String(localized: "Animation.Effect.Twirl")
+        case .compress: String(localized: "Animation.Effect.Compress")
+        case .pop: String(localized: "Animation.Effect.Pop")
+        case .flip: String(localized: "Animation.Effect.Flip")
         case .zoom: String(localized: "Animation.Effect.Zoom")
         case .float: exits ? String(localized: "Animation.Effect.FloatOut") : String(localized: "Animation.Effect.FloatIn")
+        case .bounce: String(localized: "Animation.Effect.Bounce")
+        case .blink: String(localized: "Animation.Effect.Blink")
         case .pulse: String(localized: "Animation.Effect.Pulse")
         case .spin: String(localized: "Animation.Effect.Spin")
         case .growShrink: String(localized: "Animation.Effect.GrowShrink")
+        case .transparency: String(localized: "Animation.Effect.Transparency")
         case .teeter: String(localized: "Animation.Effect.Teeter")
+        case .shake: String(localized: "Animation.Effect.Shake")
+        case .swing: String(localized: "Animation.Effect.Swing")
         case .path: String(localized: "Animation.Effect.Path")
         case .filter(let filter, _, _):
             switch filter.kind {
@@ -105,12 +145,21 @@ extension ShapeAnimation.Effect {
         case .fade: "circle.lefthalf.filled"
         case .fly: "arrow.up.forward"
         case .wipe: "rectangle.righthalf.inset.filled"
+        case .twirl: "arrow.triangle.2.circlepath"
+        case .compress: "arrow.right.and.line.vertical.and.arrow.left"
+        case .pop: "sparkles"
+        case .flip: "arrow.left.and.right"
         case .zoom: "plus.magnifyingglass"
         case .float: "arrow.up.and.down"
+        case .bounce: "arrow.up.and.down"
+        case .blink: "eye.slash"
         case .pulse: "dot.radiowaves.left.and.right"
         case .spin: "arrow.clockwise"
         case .growShrink: "arrow.up.left.and.arrow.down.right"
+        case .transparency: "circle.dotted"
         case .teeter: "metronome"
+        case .shake: "arrow.left.and.right"
+        case .swing: "pendulum"
         case .path: "point.topleft.down.to.point.bottomright.curvepath"
         case .preset, .filter: "sparkles"
         }
@@ -120,11 +169,55 @@ extension ShapeAnimation.Effect {
 extension ShapeAnimation.Direction {
     var label: String {
         switch self {
+        case .topLeft: String(localized: "Animation.Direction.TopLeft")
+        case .topRight: String(localized: "Animation.Direction.TopRight")
+        case .bottomLeft: String(localized: "Animation.Direction.BottomLeft")
+        case .bottomRight: String(localized: "Animation.Direction.BottomRight")
         case .top: String(localized: "Animation.Direction.Top")
         case .right: String(localized: "Animation.Direction.Right")
         case .bottom: String(localized: "Animation.Direction.Bottom")
         case .left: String(localized: "Animation.Direction.Left")
         }
+    }
+}
+
+extension ShapeAnimation {
+    static var cycleLabels: [String] {
+        let counts = cycles.map { $0 == 0 ? "∞" : "\($0)×" }
+        return counts + counts.map { $0 + " ↔" }
+    }
+    static var tableLabels: [String] {
+        [String(localized: "Animation.AllAtOnce"), String(localized: "Animation.ByRow"),
+         String(localized: "Animation.ByColumn"), String(localized: "Animation.ByCell")]
+    }
+
+    func canSplitTable(_ shape: SlideShape?) -> Bool {
+        guard case .table = shape?.kind, tableBuild == nil, effect.isMadeByDazzle else { return false }
+        return category == .entrance || category == .exit || category == .emphasis
+    }
+
+    static var deliveryLabels: [String] {
+        [String(localized: "Animation.AllAtOnce"), String(localized: "Animation.Character"), String(localized: "Animation.Word")]
+    }
+
+    var deliveryIndex: Int {
+        get {
+            switch textDelivery?.unit {
+            case nil: 0
+            case .character: 1
+            case .word: 2
+            }
+        }
+        set {
+            guard newValue != deliveryIndex, (0...2).contains(newValue), effect == .appear else { return }
+            textDelivery = newValue == 0 ? nil : .init(newValue == 1 ? .character : .word)
+            duration = newValue == 0 ? 0 : (duration > 0 ? duration : 2)
+        }
+    }
+
+    static var curveLabels: [String] {
+        [String(localized: "Animation.Linear"), String(localized: "Animation.EaseIn"),
+         String(localized: "Animation.EaseOut"), String(localized: "Animation.EaseBoth")]
     }
 }
 
@@ -142,6 +235,10 @@ extension ShapeAnimation {
     /// The shape it animates, and for text built a paragraph at a time, which.
     func targetLabel(shape: SlideShape?) -> String {
         let name = shape?.name.nilIfEmpty ?? String(localized: "Animation.UnnamedShape")
+        if let tableBuild {
+            let index = switch tableBuild.unit { case .row: 1; case .column: 2; case .cell: 3 }
+            return name + " · " + Self.tableLabels[index] + " " + String(tableBuild.index + 1)
+        }
         guard let paragraphs else { return name }
         let which = paragraphs.count == 1
             ? String(format: String(localized: "Animation.Paragraph"), paragraphs.lowerBound + 1)

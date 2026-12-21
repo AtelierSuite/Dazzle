@@ -316,7 +316,7 @@ struct SlideCanvas: View {
             options.editingCell = TableEditingCell(shapeID: id, position: position)
         }
         if let started = state.animationPreviewStartedAt {
-            options.animation = slide.animationTimeline.playingThrough(
+            options.animation = AnimationTimeline(animations: slide.editableAnimations).playingThrough(
                 at: date.timeIntervalSince(started), shapes: slide.shapes, slideSize: presentation.slideSize.points
             )
         }

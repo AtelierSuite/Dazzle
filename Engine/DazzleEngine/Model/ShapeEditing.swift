@@ -62,13 +62,17 @@ extension SlideShape {
         self = SlideShape.copy(of: shape)
     }
 
-    private static func copy(of shape: SlideShape) -> SlideShape {
+    static func copy(of shape: SlideShape, matching counterpart: SlideShape? = nil) -> SlideShape {
         var kind = shape.kind
         if case .group(var group) = kind {
-            group.children = group.children.map(copy(of:))
+            let members: [SlideShape]
+            if case .group(let other) = counterpart?.kind { members = other.children } else { members = [] }
+            group.children = group.children.enumerated().map { index, child in
+                SlideShape.copy(of: child, matching: members.indices.contains(index) ? members[index] : nil)
+            }
             kind = .group(group)
         }
-        var copy = SlideShape(id: UUID(), shapeID: shape.shapeID, name: shape.name, kind: kind, frame: shape.frame)
+        var copy = SlideShape(id: counterpart?.id ?? UUID(), shapeID: shape.shapeID, name: shape.name, kind: kind, frame: shape.frame)
         copy.isHidden = shape.isHidden
         copy.scene3D = shape.scene3D
         copy.shape3D = shape.shape3D

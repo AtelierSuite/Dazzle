@@ -23,6 +23,17 @@ struct SlideTransitionTests {
         return SlideTransition(versions: PPTXReader.transitions(in: root))
     }
 
+    @Test func reverseWheel() throws {
+        let value = try #require(try transition(alternate("<p14:wheelReverse spokes=\"1\"/>")))
+        guard case .pattern(let wheel) = value.effect else { Issue.record("Missing wheel"); return }
+        let path = wheel.path(progress: 0.25, frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        #expect(path.contains(CGPoint(x: 25, y: 25)))
+        #expect(!path.contains(CGPoint(x: 75, y: 25)))
+        let xml = try #require(TransitionXML.xml(for: value, advanceAfter: nil, advancesOnClick: true))
+        #expect(try transition(xml)?.effect == value.effect)
+        #expect(try transition("<p:transition><p:wheel spokes=\"\(Int.min)\"/></p:transition>")?.effect == .pattern(AnimationFilter("wheel(1)")!))
+    }
+
     private func alternate(_ choice: String, requires: String = "p14", fallback: String = "<p:fade/>", attributes: String = "") -> String {
         """
         <mc:AlternateContent><mc:Choice Requires="\(requires)"><p:transition spd="slow" p14:dur="2000"\(attributes)>\(choice)</p:transition>\
@@ -103,10 +114,14 @@ struct SlideTransitionTests {
         #expect(try preset("<p14:glitter pattern=\"hexagon\" dir=\"l\"/>") == Preset(.glitter, direction: .left))
         #expect(try preset("<p14:glitter pattern=\"diamond\" dir=\"d\"/>")
             == Preset(.glitter, direction: .down, isAlternatePattern: true))
+        #expect(try preset("<p14:prism dir=\"u\" isInverted=\"true\" isContent=\"1\"/>")
+            == Preset(.prism, direction: .up, isReversed: true, separatesContent: true))
         #expect(try preset("<p14:honeycomb/>") == Preset(.honeycomb))
         #expect(try preset("<p14:shred pattern=\"strip\" dir=\"in\"/>") == Preset(.shred))
         #expect(try preset("<p14:shred pattern=\"rectangle\" dir=\"out\"/>")
             == Preset(.shred, isAlternatePattern: true, isReversed: true))
+        #expect(try preset("<p14:reveal dir=\"r\" thruBlk=\"true\"/>") == Preset(.reveal, direction: .right, throughBlack: true))
+        #expect(try preset("<p14:flythrough dir=\"out\" hasBounce=\"1\"/>") == Preset(.flythrough, isReversed: true, hasBounce: true))
         #expect(try preset("<p14:ripple/>") == Preset(.ripple))
         #expect(try preset("<p14:ripple dir=\"ld\"/>") == Preset(.ripple, direction: .leftDown))
         for kind in Preset.Kind.allCases where kind.isPresetTransition {
@@ -146,10 +161,61 @@ struct SlideTransitionTests {
         }
     }
 
+    @Test("Flip turns a single face around its centre and shows the reverse after halfway")
+    func flipProjection() throws {
+        let size = CGSize(width: 640, height: 360)
+        let center = CGPoint(x: 320, y: 180)
+        for direction in [SlideTransition.Direction.left, .right, .up, .down] {
+            let vertical = direction == .up || direction == .down
+            let backward = direction == .right || direction == .down
+            let effect = SlideTransition.Effect.preset(.init(.flip, direction: direction))
+            let transition = SlideTransition(effect: effect, duration: 1)
+            for time in [0.3, 0.7] {
+                let layers = transition.frame(progress: time, size: size).layers
+                let visible = layers.filter { $0.content != .black && $0.opacity > 0 }
+                try #require(visible.count == 1)
+                let face = visible[0]
+                #expect(face.content == (time < 0.5 ? .outgoing : .incoming))
+                #expect(face.projection?.count == 16)
+                let mid = face.projected(center)
+                #expect(abs(mid.x - center.x) < 0.001 && abs(mid.y - center.y) < 0.001)
+                let a = face.projected(.zero)
+                let b = face.projected(vertical ? CGPoint(x: 0, y: 360) : CGPoint(x: 640, y: 0))
+                #expect(((vertical ? a.x - b.x : a.y - b.y) > 0) == (backward != (time < 0.5)))
+            }
+        }
+    }
+
+    @Test("Prism shares a turning edge, with an optional stationary background")
+    func prismProjection() throws {
+        let size = CGSize(width: 640, height: 360)
+        for direction in [SlideTransition.Direction.left, .right, .up, .down] {
+            let vertical = direction == .up || direction == .down
+            let reverse = direction == .down || direction == .right
+            let start = reverse ? CGFloat.zero : (vertical ? size.height : size.width)
+            let corner = vertical ? CGPoint(x: 0, y: start) : CGPoint(x: start, y: 0)
+            let next = vertical ? CGPoint(x: 0, y: size.height - start) : CGPoint(x: size.width - start, y: 0)
+            for inverted in [true, false] {
+                let transition = SlideTransition(effect: .preset(.init(.prism, direction: direction, isReversed: inverted, separatesContent: true)))
+                let layers = transition.frame(progress: 0.5, size: size).layers
+                #expect(layers.prefix(2).map(\.content) == [.outgoingBackground, .incomingBackground])
+                #expect(layers[1].opacity == 0.5 && layers[1].transform == .identity)
+                let left = try #require(layers.last { $0.content == .outgoing })
+                let right = try #require(layers.first { $0.content == .incoming })
+                let a = left.projected(corner)
+                let b = right.projected(next)
+                #expect(abs(a.x - b.x) < 0.001 && abs(a.y - b.y) < 0.001)
+                #expect(abs((vertical ? a.y : a.x) - (vertical ? size.height : size.width) / 2) < 0.001)
+                #expect(((vertical ? a.x : a.y) > 1) == inverted)
+            }
+        }
+    }
+
     @Test("Each preset starts as the old slide, ends as the new one, and shows both on the way, with the same layers throughout")
     func presetFrames() throws {
         typealias Preset = SlideTransition.Preset
         var presets = Preset.Kind.allCases.map { Preset($0) }
+        presets += [Preset(.prism, direction: .right), Preset(.prism, direction: .up, isReversed: true), Preset(.prism, direction: .down)]
         presets += Preset.Kind.allCases.filter(\.isPresetTransition).map { Preset($0, isReversed: true) }
         presets += [
             Preset(.vortex, direction: .down), Preset(.switch, direction: .right), Preset(.flip, direction: .right),
@@ -236,6 +302,9 @@ struct SlideTransitionTests {
         var effects: [SlideTransition.Effect] = Preset.Kind.allCases.filter { $0 != .vortex }.map { .preset(Preset($0)) }
         effects += Preset.Kind.allCases.filter(\.isPresetTransition).map { .preset(Preset($0, isReversed: true)) }
         effects += [
+            .preset(Preset(.prism, direction: .down, isReversed: true, separatesContent: true)),
+            .preset(Preset(.reveal, direction: .right, throughBlack: true)),
+            .preset(Preset(.flythrough, isReversed: true, hasBounce: true)),
             .preset(Preset(.flip, direction: .right)), .preset(Preset(.doors, direction: .up)),
             .preset(Preset(.glitter, direction: .up, isAlternatePattern: true)), .preset(Preset(.ripple, direction: .rightDown)),
             .preset(Preset(.shred, isAlternatePattern: true, isReversed: true)),
@@ -296,6 +365,53 @@ struct SlideTransitionTests {
         for effect in effects {
             #expect(layers(effect, 0).map(\.content) == layers(effect, 1).map(\.content))
             #expect(layers(effect, 1).last?.opacity == 1)
+        }
+    }
+
+    @Test func mirroredPresets() throws {
+        let size = CGSize(width: 800, height: 600)
+        let point = CGPoint(x: 120, y: 225)
+        for kind in SlideTransition.Preset.Kind.allCases where kind.isPresetTransition {
+            let original = SlideTransition.Preset(kind).layers(progress: 0.38, size: size)
+            for (x, y) in [(true, false), (false, true), (true, true)] {
+                func mirror(_ p: CGPoint) -> CGPoint {
+                    CGPoint(x: x ? size.width - p.x : p.x, y: y ? size.height - p.y : p.y)
+                }
+                let preset = SlideTransition.Preset(kind, isReversed: x, isMirroredVertically: y)
+                let parsed = try XMLLite.parse(Data(preset.xml.utf8))
+                #expect(SlideTransition.Preset(element: parsed) == preset)
+                let flipped = preset.layers(progress: 0.38, size: size)
+                #expect(original.count == flipped.count)
+                for (a, b) in zip(original, flipped) {
+                    let expected = mirror(point.applying(a.transform))
+                    let result = mirror(point).applying(b.transform)
+                    #expect(abs(result.x - expected.x) < 0.001 && abs(result.y - expected.y) < 0.001)
+                    if let clip = a.clip, !clip.isEmpty {
+                        let bounds = clip.boundingBoxOfPath
+                        let center = mirror(CGPoint(x: bounds.midX, y: bounds.midY))
+                        let moved = try #require(b.clip).boundingBoxOfPath
+                        #expect(abs(center.x - moved.midX) < 0.001 && abs(center.y - moved.midY) < 0.001)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func revealAndFlyThroughOptions() {
+        func layers(_ preset: SlideTransition.Preset, _ progress: Double) -> [TransitionFrame.Layer] {
+            SlideTransition(effect: .preset(preset), duration: 1).frame(progress: progress, size: CGSize(width: 800, height: 600)).layers
+        }
+        let reveal = SlideTransition.Preset(.reveal, direction: .right, throughBlack: true)
+        let middle = layers(reveal, 0.5)
+        #expect(middle.first?.content == .black)
+        #expect(middle.dropFirst().allSatisfy { $0.opacity == 0 })
+        #expect(layers(reveal, 0.25).last!.transform.tx > 0)
+        #expect(layers(reveal, 0.75)[1].transform.tx < 0)
+        for reverse in [false, true] {
+            let fly = SlideTransition.Preset(.flythrough, isReversed: reverse, hasBounce: true)
+            let scale = layers(fly, 0.84).last!.transform.a
+            #expect(reverse ? scale > 1 : scale < 1)
+            #expect(layers(fly, 1).last!.transform.isIdentity)
         }
     }
 

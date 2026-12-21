@@ -113,6 +113,9 @@ public enum PPTXReader {
         presentation.settleSections()
         presentation.customShows = readCustomShows(main.firstChild(named: "custShowLst"), slides: slides, target: target)
         presentation.properties = DocumentPropertiesXML.properties(in: parts)
+        if let project = part(of: OOXML.RelationshipType.vbaProject) {
+            SlideNavigation.translate(project, in: &presentation.slides, shows: presentation.customShows)
+        }
         presentation.resolveSlideLinks()
         presentation.resolveZoomTargets(numbers: slidesByNumber)
         return presentation
@@ -466,7 +469,17 @@ public enum PPTXReader {
         features.formUnion(parser.features)
         if let timing = root.firstChild(named: "timing") {
             (slide.animations, slide.opaqueAnimationSteps) = AnimationXML.sequence(in: timing)
-            markAutoplay(in: timing, shapes: &slide.shapes)
+            (slide.triggeredAnimations, slide.triggeredSteps) = AnimationXML.triggered(in: timing)
+            let shapes = slide.shapes
+            func normalize(_ animation: ShapeAnimation) -> ShapeAnimation {
+                guard animation.effect == .appear, animation.textDelivery?.interval != nil else { return animation }
+                var result = animation.timedText(for: shapes, writing: false)
+                result.textDelivery?.interval = nil
+                return result
+            }
+            slide.animations = slide.animations.map(normalize)
+            slide.triggeredAnimations = slide.triggeredAnimations.mapValues { $0.map(normalize) }
+            markAutoplay(in: timing, timeline: slide.animationTimeline, shapes: &slide.shapes)
             MediaXML.read(timing, into: &slide.shapes)
         }
 
@@ -480,8 +493,10 @@ public enum PPTXReader {
 
     /// Media a slide's timing plays without waiting for a tap: a play command
     /// that runs with or after the slide's start rather than on a click.
-    private static func markAutoplay(in timing: XMLElement, shapes: inout [SlideShape]) {
-        var automatic: Set<Int> = []
+    private static func markAutoplay(in timing: XMLElement, timeline: AnimationTimeline, shapes: inout [SlideShape]) {
+        let timed = Set(timeline.steps.joined().filter { $0.animation.playsMedia }.map(\.animation.shapeID))
+        var automatic = Set(timeline.steps.prefix(timeline.initiallyBegun).joined()
+            .filter { $0.start <= 0 && $0.animation.playsMedia && $0.animation.mediaPosition == 0 }.map(\.animation.shapeID))
         var narrations: Set<Int> = []
         func visit(_ element: XMLElement) {
             if element.name == "audio", ["1", "true"].contains(element.attribute("isNarration") ?? ""),
@@ -493,22 +508,31 @@ public enum PPTXReader {
                 var node = element.parent
                 var isClick = false
                 while let current = node {
-                    if current.name == "cTn", current.attribute("nodeType") == "clickEffect" { isClick = true }
+                    if current.name == "cTn", ["clickEffect", "interactiveSeq"].contains(current.attribute("nodeType") ?? "") { isClick = true }
                     node = current.parent
                 }
-                if !isClick { automatic.insert(target) }
+                if !isClick && !timed.contains(target) { automatic.insert(target) }
             }
             element.children.forEach(visit)
         }
         visit(timing)
-        for index in shapes.indices where automatic.union(narrations).contains(shapes[index].shapeID) {
-            if case .picture(var picture) = shapes[index].kind, picture.media != nil {
-                // A narration plays as its slide starts.
-                picture.media?.playsAutomatically = true
-                if narrations.contains(shapes[index].shapeID) { picture.media?.isNarration = true }
-                shapes[index].kind = .picture(picture)
+        let starting = automatic.union(narrations)
+        guard !starting.isEmpty else { return }
+        func mark(_ shapes: inout [SlideShape]) {
+            for index in shapes.indices {
+                switch shapes[index].kind {
+                case .group(var group):
+                    mark(&group.children)
+                    shapes[index].kind = .group(group)
+                case .picture(var picture) where starting.contains(shapes[index].shapeID) && picture.media != nil:
+                    picture.media?.playsAutomatically = true
+                    if narrations.contains(shapes[index].shapeID) { picture.media?.isNarration = true }
+                    shapes[index].kind = .picture(picture)
+                default: break
+                }
             }
         }
+        mark(&shapes)
     }
 
     /// A slide's `p:transition`, and each version of it PowerPoint writes

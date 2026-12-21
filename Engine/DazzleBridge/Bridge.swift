@@ -11,6 +11,8 @@ import Foundation
 @MainActor
 final class Bridge {
     static let shared = Bridge()
+    private var model: EmbeddedModel?
+    private var previewDeck: Presentation?
 
     private var session = WebSession(presentation: .blank, fileName: "Untitled.pptx", format: .pptx)
 
@@ -75,6 +77,12 @@ final class Bridge {
             let data = try (r["password"] as? String).map { try ProtectedPresentation.open(payload, password: $0) } ?? payload
             session = try WebSession(data: data, fileName: r["name"] as? String ?? "Untitled.pptx")
             return info()
+        case "protectedCopy":
+            guard let password = r["password"] as? String else { throw ProtectedPresentation.Failure.invalid }
+            let format: WebSession.Format = session.format == .key ? .pptx : session.format
+            let package = try session.data(as: format, savedBy: r["author"] as? String ?? "")
+            output = try ProtectedPresentation.protect(package, password: password)
+            return ["fileName": session.fileName(for: format), "format": format.rawValue, "mime": format.mimeType]
         case "save":
             var format = (r["format"] as? String).flatMap(WebSession.Format.init(rawValue:)) ?? session.saveFormats[0]
             if format == .key, r["draft"] as? Bool == true, !KeynoteEditor.canSave(presentation) { format = .pptx }
@@ -92,10 +100,14 @@ final class Bridge {
         case "redo":
             session.redo()
         case "scene":
-            guard let slide = slide(r["slide"]) else { throw Failure(message: "No such slide.") }
+            guard var slide = slide(r["slide"]) else { throw Failure(message: "No such slide.") }
+            if r["playback"] as? Bool == true { Self.includeButtonTargets(in: &slide) }
             var renderer = WebRenderer(presentation: presentation, slide: slide)
             renderer.options.editing = r["editing"] as? Bool ?? false
             var scene = renderer.scene()
+            if let box = slide.cameraFrame {
+                scene["camera"] = ["x": Double(box.minX), "y": Double(box.minY), "w": Double(box.width), "h": Double(box.height)]
+            }
             if renderer.options.editing {
                 // Open comment threads left at a place on the slide, as pins over it.
                 scene["pins"] = slide.comments.filter { $0.position != nil && !$0.isResolved }.map { comment -> [String: Any] in
@@ -104,9 +116,16 @@ final class Bridge {
                 }
             }
             return scene
-        case "media":
-            guard let path = r["path"] as? String, let data = presentation.data(at: path) else { throw Failure(message: "No such part.") }
+        case "media", "workbookMedia":
+            guard let path = r["path"] as? String,
+                  let data = command == "media" ? presentation.data(at: path) : previewDeck?.data(at: path) else { throw Failure(message: "No such part.") }
             if ["wmf", "emf"].contains(String(path.split(separator: ".").last ?? "").lowercased()), let metafile = Metafile(data) {
+                if r["drawing"] as? Bool == true {
+                    var pixels = Data()
+                    let drawing = metafile.drawing(pixels: &pixels)
+                    output = pixels
+                    return drawing
+                }
                 output = metafile.svg
                 return ["mime": "image/svg+xml"]
             }
@@ -263,7 +282,14 @@ final class Bridge {
         case "setTransition":
             let toAll = r["toAll"] as? Bool ?? false
             let direction = (r["direction"] as? String).flatMap(SlideTransition.Direction.init(rawValue:)) ?? .left
-            let transition = TransitionChoice(named: r["effect"] as? String)?.transition(direction: direction, duration: r["duration"] as? Double)
+            let choice = TransitionChoice(named: r["effect"] as? String)
+            let current = editor.selectedSlide(in: presentation)?.shownTransition
+            var transition = choice?.transition(direction: direction, duration: r["duration"] as? Double)
+            if transition?.canMirror == true {
+                let prior = current.flatMap(TransitionChoice.init) == choice ? current : nil
+                transition?.mirroredHorizontally = r["mirrorX"] as? Bool ?? prior?.mirroredHorizontally ?? false
+                transition?.mirroredVertically = r["mirrorY"] as? Bool ?? prior?.mirroredVertically ?? false
+            }
             edit { state, presentation in state.setTransition(transition, toAll: toAll, in: &presentation) }
         case "loop":
             edit { state, presentation in state.setLoopsSlideshow(r["on"] as? Bool ?? false, in: &presentation) }
@@ -351,7 +377,12 @@ final class Bridge {
 
         // Inserting
         case "equationPreview":
-            return ["math": MathEquation(linear: r["text"] as? String ?? "").mathML()]
+            let equation = MathEquation(linear: r["text"] as? String ?? "")
+            #if os(Windows)
+            return ["math": equation.mathML(), "equationLayout": EquationPreview(equation).drawing]
+            #else
+            return ["math": equation.mathML()]
+            #endif
         case "equation":
             edit { state, presentation in state.setEquation(r["text"] as? String ?? "", in: &presentation) }
         case "insertTextBox":
@@ -381,7 +412,7 @@ final class Bridge {
                 throw Failure(message: String(localized: "Error.UnreadableAudio"))
             }
             edit { state, presentation in
-                state.insertAudio(payload, fileExtension: ext, in: &presentation)
+                state.insertAudio(payload, fileExtension: ext, narration: r["narration"] as? Bool == true, in: &presentation)
             }
         case "insertVideo":
             guard let payload, let posterLength = r["posterLength"] as? Int, posterLength < payload.count else {
@@ -404,6 +435,75 @@ final class Bridge {
             let rows = min(max(r["rows"] as? Int ?? 3, 1), 50)
             let columns = min(max(r["columns"] as? Int ?? 3, 1), 30)
             edit { state, presentation in state.insertTable(rows: rows, columns: columns, in: &presentation) }
+        case "viewModel":
+            guard let slide = editor.selectedSlide(in: presentation), let shape = editor.selectedShape(in: presentation),
+                  let data = presentation.modelData(for: shape, on: slide), let model = EmbeddedModel(data) else {
+                throw Failure(message: String(localized: "Model.Unavailable"))
+            }
+            self.model = model
+            output = model.rgba(yaw: 0, pitch: 0)
+            return ["size": 400, "images": model.encodedImages.keys.sorted()]
+        case "modelImage":
+            guard let id = r["id"] as? Int, let bytes = model?.encodedImages[id] else { throw Failure(message: String(localized: "Model.Unavailable")) }
+            output = bytes
+            return [:]
+        case "modelPixels":
+            guard let id = r["id"] as? Int, let width = r["width"] as? Int, let height = r["height"] as? Int,
+                  let payload else { return false }
+            return model?.setImage(id, width: width, height: height, rgba: payload) ?? false
+        case "rotateModel":
+            guard let model else { throw Failure(message: String(localized: "Model.Unavailable")) }
+            output = model.rgba(yaw: r["yaw"] as? Double ?? 0, pitch: r["pitch"] as? Double ?? 0)
+            return ["size": 400]
+        case "closeModel":
+            model = nil
+            return [:]
+        case "workbook":
+            guard let book = editor.selectedWorkbook(in: presentation) else { throw Failure(message: String(localized: "Workbook.Unavailable")) }
+            return ["path": book.path, "cells": book.cells.map { cell -> [String: Any] in
+                ["id": cell.id, "sheet": cell.sheet, "address": cell.address, "value": cell.value,
+                 "displayValue": cell.displayValue, "readOnly": cell.readOnly,
+                 "acceptsFormula": cell.acceptsFormula, "cachedResult": cell.cachedResult ?? ""]
+            }]
+        case "closeWorkbookPreview":
+            previewDeck = nil
+            return [:]
+        case "workbookPreview", "updateWorkbook":
+            guard let book = editor.selectedWorkbook(in: presentation), book.path == r["path"] as? String,
+                  let entries = r["changes"] as? [[String: Any]] else { throw Failure(message: String(localized: "Workbook.Unavailable")) }
+            var changes: [Int: String] = [:]
+            for entry in entries {
+                guard let index = entry["id"] as? Int, book.cells.indices.contains(index),
+                      book.cells[index].value == entry["original"] as? String else { throw Failure(message: String(localized: "Workbook.Invalid")) }
+                changes[index] = entry["text"] as? String
+            }
+            if command == "workbookPreview" {
+                previewDeck = book.preview(after: changes, in: presentation)
+                guard let deck = previewDeck, let first = deck.slides.first else { return nil }
+                let renderer = WebRenderer(presentation: deck, slide: first)
+                return renderer.scene()
+            }
+            var saved = false
+            edit { _, presentation in saved = book.applying(changes, to: &presentation, preview: payload) }
+            if !saved { throw Failure(message: String(localized: "Workbook.Invalid")) }
+        case "diagramOutline":
+            let outline = editor.selectedDiagram(in: presentation) ?? DiagramOutline()
+            return ["layout": outline.layout.rawValue, "text": outline.text,
+                    "layouts": DiagramOutline.Layout.allCases.map { ["id": $0.rawValue, "label": $0.label] }]
+        case "moveDiagramItem", "setDiagram":
+            guard let layout = DiagramOutline.Layout(rawValue: r["layout"] as? String ?? ""),
+                  let text = r["text"] as? String else { throw Failure(message: "Invalid diagram.") }
+            var outline = DiagramOutline(layout: layout, text: text)
+            if let previous = r["previous"] as? String {
+                outline.trackChanges(from: previous, order: r["order"] as? [Int])
+            }
+            if command == "moveDiagramItem" {
+                guard let move = DiagramOutline.Move(rawValue: r["move"] as? String ?? ""),
+                      let offset = r["offset"] as? Int,
+                      let range = outline.move(move, at: offset) else { return [:] }
+                return ["text": outline.text, "order": outline.sourceOrder ?? [], "start": range.lowerBound, "end": range.upperBound]
+            }
+            edit { state, presentation in state.setDiagram(outline, in: &presentation) }
         case "insertChart":
             let kind = (r["kind"] as? String).flatMap(Chart.Kind.init(rawValue:)) ?? .column
             edit { state, presentation in state.insertChart(kind, in: &presentation) }
@@ -667,14 +767,43 @@ final class Bridge {
             guard let id = uuid(r["id"]) else { throw Failure(message: "No animation.") }
             let set = r["set"] as? [String: Any] ?? [:]
             edit { state, presentation in
+                if let raw = set["tableBuild"] as? String, let index = Int(raw) {
+                    state.splitTableAnimation(id, by: index, in: &presentation)
+                }
                 if let effect = effect(set["effect"]) { state.setEffect(effect, of: id, in: &presentation) }
+                let slide = set["points"] == nil ? nil : state.selectedSlide(in: presentation)
+                let size = presentation.slideSize.points
                 state.updateAnimation(id, in: &presentation) { animation in
-                    if let points = set["points"] as? [[Double]], case .path(var path) = animation.effect,
-                       points.allSatisfy({ $0.count == 2 }), (2...4096).contains(points.count) {
-                        path.usesSlideOrigin = true
-                        path.setPoints(points.map { CGPoint(x: $0[0], y: $0[1]) })
+                    if case .path(var path) = animation.effect {
+                        if let points = set["points"] as? [[Double]], (2...12288).contains(points.count),
+                           points.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isFinite) }) {
+                            let positions = points.map { CGPoint(x: $0[0], y: $0[1]) }
+                            guard let frame = slide?.shapes.lazy.flatMap(\.flattened).first(where: { $0.shapeID == animation.shapeID })?.frame.points,
+                                  size.width > 0, size.height > 0 else { return }
+                            let origin = CGPoint(x: frame.midX / size.width, y: frame.midY / size.height)
+                            var nodes = path.nodes
+                            if positions.count >= nodes.count && !nodes.isEmpty {
+                                for i in nodes.indices { nodes[i].point = positions[i] }
+                                nodes += positions.dropFirst(nodes.count).map(MotionPath.Node.init(lineTo:))
+                                path.edit(nodes, slideOrigin: origin)
+                            } else if positions.count <= 4096 {
+                                path.setPoints(path.usesSlideOrigin ? positions : positions.map {
+                                    CGPoint(x: $0.x - origin.x, y: $0.y - origin.y)
+                                })
+                            }
+                        } else if let index = set["removePoint"] as? Int {
+                            path.edit(path.nodes, removing: index)
+                        } else if let curve = set["curvedPath"] as? Bool {
+                            path.edit(path.nodes, curved: curve)
+                        }
+                        if let align = set["alignToPath"] as? Bool { path.alignsToPath = align }
                         animation.effect = .path(path)
                     }
+                    if let amount = set["actionAmount"] as? Double { animation.actionAmount = amount }
+                    if let value = set["cycle"] as? String { animation.cycleIndex = Int(value) }
+                    if let raw = set["delivery"] as? String, let index = Int(raw) { animation.deliveryIndex = index }
+                    if let value = set["curve"] as? String { animation.curveIndex = Int(value) }
+                    if let target = set["clickTarget"] as? String { animation.clickShapeID = Int(target) }
                     if let trigger = set["trigger"] as? String {
                         animation.trigger = switch trigger {
                         case "withPrevious": .withPrevious
@@ -696,20 +825,58 @@ final class Bridge {
             guard let id = uuid(r["id"]) else { break }
             let step = r["step"] as? Int ?? 1
             edit { state, presentation in
-                guard let slide = state.selectedSlide(in: presentation), let index = slide.animations.firstIndex(where: { $0.id == id }) else { return }
+                guard let slide = state.selectedSlide(in: presentation), let index = slide.editableAnimations.firstIndex(where: { $0.id == id }) else { return }
                 let destination = step > 0 ? index + 2 : index - 1
-                guard destination >= 0, destination <= slide.animations.count else { return }
+                guard destination >= 0, destination <= slide.editableAnimations.count else { return }
                 state.moveAnimations(from: IndexSet(integer: index), to: destination, in: &presentation)
             }
         case "timeline":
             guard let slide = slide(r["slide"]) else { throw Failure(message: "No such slide.") }
             let timeline = slide.animationTimeline
+            let groups = slide.playbackTriggers
+            let initialVisibility = slide.buttonTargets
+            let targets = slide.animationTargets
+            let byID = Dictionary(targets.map { ($0.shapeID, $0.id.uuidString) }) { first, _ in first }
+            func commands(_ sequence: AnimationTimeline) -> [[[String: Any]]] {
+                sequence.steps.map { step in
+                    step.compactMap { entry -> [String: Any]? in
+                        if let sound = entry.animation.sound, entry.start.isFinite, entry.start < 2_000_000 {
+                            return ["id": entry.animation.id.uuidString, "key": entry.animation.id.uuidString, "action": "sound",
+                                    "delay": max(0, entry.start), "path": sound.path, "volume": sound.volume]
+                        }
+                        guard entry.animation.category == .other("mediacall"), let command = entry.animation.mediaCommand,
+                              entry.start.isFinite, entry.start < 2_000_000,
+                              let id = byID[entry.animation.shapeID] else { return nil }
+                        return ["id": id, "key": entry.animation.id.uuidString,
+                                "action": command.rawValue, "delay": max(0, entry.start), "position": entry.animation.mediaPosition]
+                    }
+                }
+            }
+            func mediaIDs(_ sequence: AnimationTimeline) -> [[String]] {
+                sequence.steps.map { step in
+                    step.filter(\.animation.playsMedia).compactMap { entry in byID[entry.animation.shapeID] }
+                }
+            }
             return [
+                "clickTargets": targets.compactMap { shape -> [String: Any]? in
+                    let actions = slide.visibilityButtons[shape.shapeID] ?? [:]
+                    guard groups[shape.shapeID] != nil || !actions.isEmpty else { return nil }
+                    let group = AnimationTimeline(animations: groups[shape.shapeID] ?? [])
+                    let visibility = actions.compactMap { id, action -> [String: Any]? in
+                        guard let initial = initialVisibility[id] else { return nil }
+                        return ["key": String(id), "initial": initial, "action": action.rawValue]
+                    }
+                    let box = shape.frame.points
+                    return ["id": shape.id.uuidString, "key": String(shape.shapeID), "rot": shape.rotation,
+                            "members": shape.flattened.dropFirst().map { $0.id.uuidString },
+                            "x": Double(box.minX), "y": Double(box.minY), "w": Double(box.width), "h": Double(box.height),
+                            "media": mediaIDs(group), "commands": commands(group),
+                            "visibility": visibility,
+                            "durations": group.steps.isEmpty ? [0.0] : group.steps.indices.map { group.duration(ofStep: $0) }.map { $0.isFinite ? $0 : -1 }]
+                },
                 "steps": timeline.steps.count, "initial": timeline.initiallyBegun,
                 "durations": timeline.steps.indices.map { timeline.duration(ofStep: $0) }.map { $0.isFinite ? $0 : -1 },
-                "media": timeline.steps.map { step in
-                    step.filter(\.animation.playsMedia).compactMap { entry in slide.shapes.first { $0.shapeID == entry.animation.shapeID }?.id.uuidString }
-                },
+                "media": mediaIDs(timeline), "commands": commands(timeline),
                 "through": timeline.playingThroughDuration.isFinite ? timeline.playingThroughDuration : -1,
                 "after": slide.autoAdvanceAfter as Any, "onClick": slide.advancesOnClick, "notes": slide.notes,
                 "loop": presentation.showSettings.playsInLoop,
@@ -754,9 +921,28 @@ final class Bridge {
             guard let slide = slide(r["slide"]) else { throw Failure(message: "No such slide.") }
             let elapsed = r["elapsed"] as? Double ?? 0
             let timeline = slide.animationTimeline
-            let frame = r["through"] as? Bool == true
+            var clicks: [Int: (count: Int, elapsed: Double)] = [:]
+            for item in r["clicks"] as? [[String: Any]] ?? [] {
+                if let key = Int(item["key"] as? String ?? ""), let count = item["count"] as? Int {
+                    clicks[key] = (count, item["elapsed"] as? Double ?? 0)
+                }
+            }
+            var frame = r["through"] as? Bool == true
                 ? timeline.playingThrough(at: elapsed, shapes: slide.shapes, slideSize: presentation.slideSize.points)
-                : timeline.frame(begun: r["begun"] as? Int ?? 0, elapsed: elapsed, shapes: slide.shapes, slideSize: presentation.slideSize.points)
+                : timeline.frame(begun: r["begun"] as? Int ?? 0, elapsed: elapsed, shapes: slide.shapes, slideSize: presentation.slideSize.points,
+                                 triggered: r["animations"] as? Bool == false ? [:] : slide.playbackTriggers, clicks: clicks)
+            if !slide.visibilityButtons.isEmpty, r["animations"] as? Bool != false, r["through"] as? Bool != true {
+                var drawing = slide
+                let initial = Self.includeButtonTargets(in: &drawing)
+                let state = r["visibility"] as? [String: Bool] ?? [:]
+                var changes: [Int: Bool] = [:]
+                for (id, visible) in initial {
+                    if let value = state[String(id)] { changes[id] = value }
+                    else if !visible { changes[id] = false }
+                }
+                slide.applyingVisibility(changes, to: &frame)
+                return frameJSON(frame, slide: drawing)
+            }
             return frameJSON(frame, slide: slide)
 
         // Comments
@@ -1031,24 +1217,38 @@ final class Bridge {
         case "appear": .appear
         case "fade": .fade
         case "fly": .fly(direction)
-        case "wipe": .wipe(direction)
+        case "wipe": .wipe(.bottom).with(direction)
+        case "twirl": .twirl
+        case "compress": .compress
+        case "pop": .pop
+        case "flip": .flip
         case "zoom": .zoom
         case "float": .float
+        case "bounce": .bounce
+        case "blink": .blink
         case "pulse": .pulse
         case "spin": .spin
         case "growShrink": .growShrink
         case "path": .path(.line)
+        case "transparency": .transparency
         case "teeter": .teeter
+        case "shake": .shake
+        case "swing": .swing
         default: nil
         }
     }
 
     private func transitionJSON(of slide: Slide) -> [String: Any]? {
         guard let transition = slide.shownTransition else { return nil }
-        return [
+        var result: [String: Any] = [
             "effect": TransitionChoice(transition)?.id ?? "other", "direction": transition.travelDirection?.rawValue as Any,
             "duration": transition.duration,
         ]
+        if transition.canMirror {
+            result["mirrorX"] = transition.mirroredHorizontally
+            result["mirrorY"] = transition.mirroredVertically
+        }
+        return result
     }
 
     private func findQuery(_ r: [String: Any]) -> FindQuery {
@@ -1290,6 +1490,7 @@ final class Bridge {
             },
             "size": ["w": Double(size.width), "h": Double(size.height)],
             "sizePreset": SlideSizeConverter.Preset.matching(presentation.slideSize)?.rawValue as Any,
+            "designs": PresentationTemplate.Design.allCases.map { ["name": $0.rawValue, "font": $0.font] },
             "layouts": presentation.resources.orderedLayouts.map { ["path": $0.path, "name": $0.name] },
             "loop": presentation.loopsSlideshow,
             "canEditTheme": editor.canEditTheme(in: presentation),
@@ -1330,7 +1531,7 @@ final class Bridge {
             }
         }
         return [
-            "shapes": ShapeChoice.all.map { ["preset": $0.preset, "label": $0.label] },
+            "shapes": [["preset": "dazzleCamera", "label": String(localized: "Play.Camera")]] + ShapeChoice.all.map { ["preset": $0.preset, "label": $0.label] },
             "shadows": FormatChoices.shadows.map { ["id": $0.id, "label": $0.label] },
             "reflections": FormatChoices.reflections.map { ["id": $0.id, "label": $0.label] },
             "glowSizes": FormatChoices.glowSizes,
@@ -1344,7 +1545,9 @@ final class Bridge {
             "lineEnds": FormatChoices.lineEnds.map { ["id": $0.0, "label": $0.1] },
             "charts": Chart.Kind.insertable.map { ["kind": $0.rawValue, "label": $0.label] },
             "sizes": SlideSizeConverter.Preset.allCases.map { ["id": $0.rawValue, "label": $0.label] },
-            "transitions": TransitionChoice.all.map { ["id": $0.id, "label": $0.label, "directional": $0.hasDirection] },
+            "transitions": TransitionChoice.all.map {
+                ["id": $0.id, "label": $0.label, "directional": $0.hasDirection, "directions": $0.availableDirections.map(\.rawValue)]
+            },
             "transitionDirections": TransitionChoice.directions.map { ["id": $0.rawValue, "label": $0.label] },
             "dateFormats": DateField.allCases.map { ["id": $0.rawValue, "label": $0.string(for: Date(), locale: Locale(identifier: PortableStrings.localeIdentifier))] },
             "animations": [
@@ -1361,7 +1564,8 @@ final class Bridge {
                 }
                 return ["id": id, "label": trigger.label]
             },
-            "directions": ShapeAnimation.Direction.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+            "directions": ShapeAnimation.Direction.edges.map { ["id": $0.rawValue, "label": $0.label] },
+            "flightDirections": ShapeAnimation.Direction.allCases.map { ["id": $0.rawValue, "label": $0.label] },
             "groupings": Chart.Grouping.allCases.map { ["id": $0.rawValue, "label": Self.groupingLabel($0)] },
         ]
     }
@@ -1380,12 +1584,21 @@ final class Bridge {
         case .fade: "fade"
         case .fly: "fly"
         case .wipe: "wipe"
+        case .twirl: "twirl"
+        case .compress: "compress"
+        case .pop: "pop"
+        case .flip: "flip"
         case .zoom: "zoom"
         case .float: "float"
+        case .bounce: "bounce"
+        case .blink: "blink"
         case .pulse: "pulse"
         case .spin: "spin"
         case .growShrink: "growShrink"
+        case .transparency: "transparency"
         case .teeter: "teeter"
+        case .shake: "shake"
+        case .swing: "swing"
         case .path: "path"
         case .filter: "filter"
         case .preset: "preset"
@@ -1404,7 +1617,7 @@ final class Bridge {
             "baseline": run.baseline ?? 0,
             "align": paragraph.effectiveAlignment.rawValue,
         ]
-        json["equation"] = editor.selectedEquation(in: presentation)?.linearText
+        json["equation"] = editor.selectedEquation(in: presentation)?.editingText
         json["list"] = switch editor.listStyle(in: presentation) {
         case .bullets: "bullets"
         case .numbers: "numbers"
@@ -1464,19 +1677,36 @@ final class Bridge {
             ("accent4", "Color.Theme.Accent4"), ("accent5", "Color.Theme.Accent5"), ("accent6", "Color.Theme.Accent6"),
         ].map { slot, key in ["slot": slot, "label": String(localized: String.LocalizationValue(key)), "color": inspectorColor(style.color(.scheme(slot)))] }
         json["comments"] = slide.comments.map(commentJSON)
-        json["animations"] = slide.animations.map { animation -> [String: Any] in
-            let shape = slide.shapes.flatMap(\.flattened).first { $0.shapeID == animation.shapeID }
+        let animationTargets = slide.animationTargets
+        let choices = animationTargets.map { ["id": String($0.shapeID), "name": $0.name + " #"+String($0.shapeID)] }
+        json["animations"] = slide.editableAnimations.map { animation -> [String: Any] in
+            let shape = animationTargets.first { $0.shapeID == animation.shapeID }
             let trigger = switch animation.trigger {
             case .onClick: "onClick"
             case .withPrevious: "withPrevious"
             case .afterPrevious: "afterPrevious"
             }
-            var points: [[Double]] = []
+            var nodes: [MotionPath.Node] = []
+            var align = false
             if case .path(let path) = animation.effect, let shape {
-                points = path.onSlide(frame: shape.frame.points, size: presentation.slideSize.points).map { [Double($0.x), Double($0.y)] }
+                align = path.alignsToPath
+                nodes = path.nodes(frame: shape.frame.points, size: presentation.slideSize.points)
             }
+            let points = nodes.map { [Double($0.point.x), Double($0.point.y)] }
+            let commands = nodes.map { $0.kind + ($0.closes ? "Z" : "") }
             return [
-                "points": points,
+                "action": animation.actionAmount.map { amount in
+                    ["amount": amount, "unit": animation.actionUnit, "label": animation.actionLabel,
+                     "min": animation.actionRange.lowerBound, "max": animation.actionRange.upperBound] as [String: Any]
+                } as Any,
+                "points": points, "pointKinds": commands, "alignToPath": align,
+                "tableBuildLabels": animation.canSplitTable(shape) ? ShapeAnimation.tableLabels : [],
+                "delivery": String(animation.deliveryIndex), "deliveryLabels": ShapeAnimation.deliveryLabels,
+                "canDeliver": animation.effect == .appear && shape?.text != nil,
+                "cycle": animation.cycleIndex.map(String.init) as Any, "cycleLabels": ShapeAnimation.cycleLabels,
+                "curve": animation.curveIndex.map(String.init) as Any, "curveLabels": ShapeAnimation.curveLabels,
+                "clickTarget": animation.clickShapeID.map(String.init) ?? "",
+                "targets": choices,
                 "id": animation.id.uuidString, "shape": shape?.id.uuidString as Any, "target": animation.targetLabel(shape: shape),
                 "category": animation.category.presetClass, "categoryLabel": animation.category.label,
                 "effect": Self.effectName(animation.effect), "effectLabel": animation.effect.label(in: animation.category),
@@ -1642,18 +1872,20 @@ final class Bridge {
             let rounded = (Double(value) * 1_000).rounded() / 1_000
             return rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)
         }
-        let layers = (frames.first?.layers.indices ?? 0..<0).map { index -> [String: Any] in
+        let layers = frames[0].layers.indices.map { index -> [String: Any] in
             [
                 "content": frames[0].layers[index].content.rawValue,
                 "keyframes": frames.enumerated().map { offset, frame -> [String: Any] in
                     let layer = frame.layers[index]
                     let t = layer.transform
-                    return [
+                    var key: [String: Any] = [
                         "offset": Double(offset) / Double(count),
                         "opacity": layer.opacity,
                         "transform": "matrix(\(n(t.a)), \(n(t.b)), \(n(t.c)), \(n(t.d)), \(n(t.tx)), \(n(t.ty)))",
                         "clipPath": layer.clip.map { $0.isEmpty ? "polygon(0 0, 0 0, 0 0)" : "path(evenodd, \"\($0.svgData)\")" } ?? "none",
                     ]
+                    if let projection = layer.projection { key["projection"] = projection.map { Double($0) } }
+                    return key
                 },
             ]
         }
@@ -1674,6 +1906,9 @@ final class Bridge {
         }
         return morph.pairs.map { pair in
             [
+                "textMatches": pair.matches.map {
+                    [$0.from.paragraph, $0.from.start, $0.from.length, $0.to.paragraph, $0.to.start, $0.to.length]
+                },
                 "from": pair.outgoing.id.uuidString,
                 "to": pair.incoming.id.uuidString,
                 "keyframes": (0...count).map { index -> [String: Any] in
@@ -1685,11 +1920,26 @@ final class Bridge {
         }
     }
 
+    @discardableResult
+    private static func includeButtonTargets(in slide: inout Slide) -> [Int: Bool] {
+        let targets = slide.buttonTargets
+        if !targets.isEmpty {
+            for i in slide.shapes.indices where targets[slide.shapes[i].shapeID] == false {
+                slide.shapes[i].isHidden = false
+            }
+        }
+        return targets
+    }
+
     private func frameJSON(_ frame: AnimationFrame, slide: Slide) -> [String: Any] {
         let style = SlideStyleContext(presentation: presentation, slide: slide)
-        let ids = Dictionary(slide.shapes.map { ($0.shapeID, $0) }) { first, _ in first }
-        func appearance(_ appearance: AnimatedAppearance, shape: SlideShape?) -> [String: Any] {
+        let ids = Dictionary(slide.animationTargets.map { ($0.shapeID, $0) }) { first, _ in first }
+        func appearance(_ appearance: AnimatedAppearance, shape: SlideShape?, size: CGSize? = nil) -> [String: Any] {
             var json: [String: Any] = [:]
+            if let hidden = appearance.hiddenText {
+                json["hideStart"] = hidden.lowerBound
+                json["hideEnd"] = hidden.upperBound
+            }
             if appearance.opacity != 1 { json["o"] = appearance.opacity }
             if appearance.offset != .zero { json["dx"] = Double(appearance.offset.width); json["dy"] = Double(appearance.offset.height) }
             if appearance.scale != 1 { json["s"] = appearance.scale }
@@ -1700,8 +1950,8 @@ final class Bridge {
             if appearance.rotation != 0 { json["r"] = appearance.rotation }
             if let reveal = appearance.reveal {
                 let edge = switch reveal.edge {
-                case .top: "t"
-                case .bottom: "b"
+                case .top, .topLeft, .topRight: "t"
+                case .bottom, .bottomLeft, .bottomRight: "b"
                 case .left: "l"
                 case .right: "r"
                 }
@@ -1709,7 +1959,7 @@ final class Bridge {
             }
             if let mask = appearance.mask, let shape {
                 let frame = shape.frame.points
-                json["mask"] = mask.filter.path(progress: mask.progress, frame: CGRect(origin: .zero, size: frame.size)).svgData
+                json["mask"] = mask.filter.path(progress: mask.progress, frame: CGRect(origin: .zero, size: size ?? frame.size)).svgData
             }
             // Colour changes, worked out from what the shape is drawn in.
             for (target, changes) in appearance.colors where !changes.isEmpty {
@@ -1740,7 +1990,23 @@ final class Bridge {
             guard let shape = ids[shapeID] else { continue }
             paragraphs[shape.id.uuidString] = Dictionary(uniqueKeysWithValues: values.map { (String($0.key), appearance($0.value, shape: shape)) })
         }
-        return ["shapes": shapes, "paras": paragraphs]
+        var cells: [String: Any] = [:]
+        for (shapeID, values) in frame.cells {
+            guard let shape = ids[shapeID], case .table(let table) = shape.kind else { continue }
+            var looks: [String: Any] = [:]
+            for (position, look) in values {
+                var size: CGSize?
+                if look.mask != nil, let cell = table.cell(at: position) {
+                    let widths = table.columnWidths.dropFirst(position.column).prefix(max(1, cell.columnSpan))
+                    let rows = table.rows.dropFirst(position.row).prefix(max(1, cell.rowSpan))
+                    size = CGSize(width: widths.reduce(0.0) { $0 + CGFloat($1) / 12700 },
+                                  height: rows.reduce(0.0) { $0 + CGFloat($1.height) / 12700 })
+                }
+                looks["\(position.row):\(position.column)"] = appearance(look, shape: shape, size: size)
+            }
+            cells[shape.id.uuidString] = looks
+        }
+        return ["shapes": shapes, "paras": paragraphs, "cells": cells]
     }
 
     private static func mimeType(of data: Data, path: String) -> String {

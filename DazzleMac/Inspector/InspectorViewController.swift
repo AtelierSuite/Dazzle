@@ -169,8 +169,10 @@ final class InspectorViewController: NSViewController {
         case .comments:
             key += [slide?.comments.map { [$0.id, $0.isResolved, $0.replies.map(\.id)] as [AnyHashable] }]
         case .animate:
-            let animation = slide?.animations.first { $0.id == selectedAnimationID }
-            key += [selectedAnimationID, animation?.category, animation?.effect.direction != nil, animation?.effect.isMadeByDazzle]
+            let animations = slide?.editableAnimations ?? []
+            let animation = animations.first { $0.id == selectedAnimationID }
+            key += [animations.isEmpty, selectedAnimationID, animation?.category, animation?.effect, animation?.textDelivery != nil]
+            key.append(slide?.shapes.first { $0.shapeID == animation?.shapeID }?.text != nil)
         }
         return key
     }

@@ -65,6 +65,10 @@ export class Inspector extends EventTarget {
   async refresh({ force = false } = {}) {
     if (this.element.hidden || !this.engine.state) return;
     const data = await this.engine.call("inspect").catch(() => null);
+    if (!force && this.draggingMotion?.()) {
+      this.motionRefreshPending = true;
+      return;
+    }
     this.data = data;
     if (!force && this.element.contains(document.activeElement) && document.activeElement.matches("input[type=text], input:not([type]), textarea, input[type=number]")) {
       this.stale = true;
@@ -213,11 +217,13 @@ export class Inspector extends EventTarget {
     const transition = slide.transition;
     const effects = [["none", t("Effect.None")], ...(info.choices?.transitions ?? []).map((choice) => [choice.id, choice.label])];
     if (transition?.effect === "other") effects.push(["other", t("Transition.Other")]);
-    const directional = (info.choices?.transitions ?? []).find((choice) => choice.id === transition?.effect)?.directional;
-    const directions = (info.choices?.transitionDirections ?? []).map((direction) => [direction.id, direction.label]);
+    const allowed = info.choices?.transitions?.find((choice) => choice.id === transition?.effect)?.directions ?? [];
+    const directions = (info.choices?.transitionDirections ?? []).filter(({ id }) => allowed.includes(id)).map(({ id, label }) => [id, label]);
     html += this.section(t("Transition.Title"),
       this.row(t("Animation.Effect"), this.popup("transitionEffect", t("Animation.Effect"), effects, transition?.effect ?? "none"))
-      + (directional ? this.row(t("Animation.Direction"), this.popup("transitionDirection", t("Animation.Direction"), directions, transition.direction ?? "l")) : "")
+      + (directions.length ? this.row(t("Animation.Direction"), this.popup("transitionDirection", t("Animation.Direction"), directions, transition.direction ?? "l")) : "")
+      + (transition?.mirrorX != null ? this.row("", this.check("transitionMirrorX", t("Arrange.FlipHorizontal"), transition.mirrorX))
+        + this.row("", this.check("transitionMirrorY", t("Arrange.FlipVertical"), transition.mirrorY)) : "")
       + (transition && transition.effect !== "other" ? this.row(t("Animation.Duration"), this.stepper("transitionDuration", t("Animation.Duration"), transition.duration, { step: 0.25, min: 0.1, max: 60, unit: t("Advance.Seconds") })) : "")
       + (transition?.effect !== "other" ? this.row("", this.buttons([["transitionToAll", t("Advance.ApplyToAll")]])) : ""));
     const sizes = (info.choices?.sizes ?? []).map((size) => [size.id, size.label]);
@@ -525,13 +531,24 @@ export class Inspector extends EventTarget {
         ? this.row(t("Animation.Effect"), this.popup("animationEffect", t("Animation.Effect"), effects, selected.effect))
         : this.row(t("Animation.Effect"), `<span class="ds-caption">${escapeHTML(selected.effectLabel)}</span>`) + (selected.editable ? "" : this.note(t("Animation.Custom.Footer")));
       if (selected.points?.length && canEdit) {
-        body = '<canvas class="ds-form__wide" data-motion width="640" height="360" style="width:100%;background:#8882;touch-action:none"></canvas>';
+        body = this.row("", this.check("curvedPath", t("Animation.CurvedPath"), selected.pointKinds.includes("1")))
+          + this.row("", this.check("alignToPath", t("Animation.AlignToPath"), selected.alignToPath))
+          + '<canvas class="ds-form__wide" data-motion width="640" height="360" style="width:100%;background:#8882;touch-action:none"></canvas>';
       }
       if (directional) {
-        body += this.row(t("Animation.Direction"), this.popup("animationDirection", t("Animation.Direction"), (choices.directions ?? []).map((direction) => [direction.id, direction.label]), selected.direction));
+        body += this.row(t("Animation.Direction"), this.popup("animationDirection", t("Animation.Direction"), ((selected.effect === "fly" ? choices.flightDirections : choices.directions) ?? []).map((direction) => [direction.id, direction.label]), selected.direction));
       }
+      if (selected.action) {
+        const { label, amount, min, max, unit } = selected.action;
+        body += this.row(label, this.stepper("animationAmount", label, amount, { step: 1, min, max, unit }));
+      }
+      body += this.row(t("Animation.Repeat"), this.popup("animationRepeat", t("Animation.Repeat"), selected.cycleLabels.map((item, i) => [String(i), item]), selected.cycle));
+      body += this.row(t("Animation.Curve"), this.popup("animationCurve", t("Animation.Curve"), selected.curveLabels.map((item, i) => [String(i), item]), selected.curve));
+      body += this.row(t("Animation.ClickTarget"), this.popup("animationTarget", t("Animation.ClickTarget"), [["", t("Animation.Anywhere")], ...selected.targets.map((item) => [item.id, item.name])], selected.clickTarget));
       body += this.row(t("Animation.Start"), this.popup("animationTrigger", t("Animation.Start"), (choices.triggers ?? []).map((trigger) => [trigger.id, trigger.label]), selected.trigger));
-      if (selected.effect !== "appear") body += this.row(t("Animation.Duration"), this.stepper("animationDuration", t("Animation.Duration"), selected.duration, { step: 0.25, min: 0.1, max: 60, unit: t("Advance.Seconds") }));
+      if (selected.tableBuildLabels?.length) body += this.row(t("Animation.Table"), this.popup("animationTable", t("Animation.Table"), selected.tableBuildLabels.map((item, i) => [String(i), item]), "0"));
+      if (selected.canDeliver) body += this.row(t("Animation.Delivery"), this.popup("animationDelivery", t("Animation.Delivery"), selected.deliveryLabels.map((item, i) => [String(i), item]), selected.delivery));
+      if (selected.effect !== "appear" || selected.delivery !== "0") body += this.row(t("Animation.Duration"), this.stepper("animationDuration", t("Animation.Duration"), selected.duration, { step: 0.25, min: 0.1, max: 60, unit: t("Advance.Seconds") }));
       body += this.row(t("Animation.Delay"), this.stepper("animationDelay", t("Animation.Delay"), selected.delay, { step: 0.25, min: 0, max: 60, unit: t("Advance.Seconds") }));
       body += this.row("", this.buttons([["animationEarlier", t("Animation.MoveEarlier")], ["animationLater", t("Animation.MoveLater")], ["animationDelete", t("Animation.Delete")]]));
       html += this.section(selected.target, body);
@@ -543,6 +560,8 @@ export class Inspector extends EventTarget {
     this.motionObserver?.disconnect();
     this.motionLayer?.remove();
     this.motionLayer = null;
+    this.draggingMotion = null;
+    this.motionRefreshPending = false;
   }
 
   bindMotion(canvas, animation) {
@@ -551,7 +570,10 @@ export class Inspector extends EventTarget {
     const layer = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     layer.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible";
     layer.setAttribute("aria-hidden", "true");
-    const line = document.createElementNS(layer.namespaceURI, "polyline");
+    const line = document.createElementNS(layer.namespaceURI, "path");
+    const guides = document.createElementNS(layer.namespaceURI, "path");
+    guides.style.cssText = "fill:none;stroke:#ed8b27;stroke-width:1;vector-effect:non-scaling-stroke";
+    layer.append(guides);
     line.style.cssText = "fill:none;stroke:#3478f6;stroke-width:2;stroke-dasharray:5 3;vector-effect:non-scaling-stroke";
     layer.setAttribute("viewBox", "0 0 1 1");
     layer.setAttribute("preserveAspectRatio", "none");
@@ -560,10 +582,13 @@ export class Inspector extends EventTarget {
     this.stage.append(layer);
     const ctx = canvas.getContext("2d");
     const points = animation.points.map((p) => p.slice());
+    const kinds = animation.pointKinds;
+    const control = (i) => kinds[i] === "1" || kinds[i] === "2";
+    const color = (i) => control(i) ? "#ed8b27" : i ? "#3478f6" : "#32b765";
     const handles = points.map((_, index) => {
       const handle = document.createElementNS(layer.namespaceURI, "ellipse");
       handle.style.cssText = "pointer-events:all;touch-action:none;cursor:move;stroke:white;stroke-width:2;vector-effect:non-scaling-stroke";
-      handle.setAttribute("fill", index ? "#3478f6" : "#32b765");
+      handle.setAttribute("fill", color(index));
       handle.onpointerdown = (event) => {
         event.stopPropagation();
         if (event.button !== 0 || active >= 0) return;
@@ -580,17 +605,29 @@ export class Inspector extends EventTarget {
         if (handle.hasPointerCapture(event.pointerId)) canvas.onpointerup();
       };
       handle.onpointercancel = () => canvas.onpointercancel();
+      handle.onlostpointercapture = () => { if (active === index) canvas.onpointercancel(); };
       handle.ondblclick = (event) => {
         event.stopPropagation();
         if (points.length > 2) {
-          this.engine.call("updateAnimation", { id: animation.id, set: { points: points.filter((_, i) => i !== index) } });
+          this.engine.call("updateAnimation", { id: animation.id, set: { removePoint: index } });
         }
       };
       layer.append(handle);
       return handle;
     });
     const paint = () => {
-      line.setAttribute("points", points.map((p) => p.join(",")).join(" "));
+      let path = "", links = "";
+      points.forEach((point, i) => {
+        const kind = kinds[i] ?? "L";
+        if (control(i)) {
+          links += "M" + point + "L" + points[kind === "1" ? i - 1 : i + 1];
+        } else {
+          path += kind.startsWith("C") ? "C" + points[i - 2] + " " + points[i - 1] + " " + point : kind[0] + point;
+          if (kind.endsWith("Z")) path += "Z";
+        }
+      });
+      line.setAttribute("d", path);
+      guides.setAttribute("d", links);
       handles.forEach((handle, i) => {
         handle.setAttribute("cx", Math.max(0, Math.min(1, points[i][0])));
         handle.setAttribute("cy", Math.max(0, Math.min(1, points[i][1])));
@@ -598,19 +635,23 @@ export class Inspector extends EventTarget {
         handle.setAttribute("ry", 8 / Math.max(1, this.stage.clientHeight));
       });
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.beginPath();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "#3478f6";
-      for (const [x, y] of points) ctx.lineTo(x * canvas.width, y * canvas.height);
-      ctx.stroke();
+      const transform = new DOMMatrix().scale(canvas.width, canvas.height);
+      for (const [source, width, stroke] of [[links, 2, "#ed8b27"], [path, 4, "#3478f6"]]) {
+        const scaled = new Path2D();
+        scaled.addPath(new Path2D(source), transform);
+        ctx.lineWidth = width;
+        ctx.strokeStyle = stroke;
+        ctx.stroke(scaled);
+      }
       points.forEach(([x, y], i) => {
         ctx.beginPath();
-        ctx.fillStyle = i ? "#3478f6" : "#32b765";
+        ctx.fillStyle = color(i);
         ctx.arc(Math.max(10, Math.min(canvas.width - 10, x * canvas.width)), Math.max(10, Math.min(canvas.height - 10, y * canvas.height)), 13, 0, Math.PI * 2);
         ctx.fill();
       });
     };
     let active = -1;
+    this.draggingMotion = () => active >= 0;
     paint();
     this.motionObserver = new ResizeObserver(paint);
     this.motionObserver.observe(this.stage);
@@ -631,10 +672,19 @@ export class Inspector extends EventTarget {
     canvas.onpointerup = () => {
       if (active < 0) return;
       active = -1;
-      if (points.length === animation.points.length && points.every(([x, y], i) => x === animation.points[i][0] && y === animation.points[i][1])) return;
+      if (points.length === animation.points.length && points.every(([x, y], i) => x === animation.points[i][0] && y === animation.points[i][1])) {
+        if (this.motionRefreshPending) this.refresh();
+        return;
+      }
       this.engine.call("updateAnimation", { id: animation.id, set: { points } });
     };
-    canvas.onpointercancel = () => { active = -1; points.splice(0, points.length, ...animation.points); paint(); };
+    canvas.onpointercancel = () => {
+      active = -1;
+      points.splice(0, points.length, ...animation.points);
+      paint();
+      if (this.motionRefreshPending) this.refresh();
+    };
+    canvas.onlostpointercapture = () => { if (active >= 0) canvas.onpointercancel(); };
   }
 
   commentsPane(data) {
@@ -929,6 +979,12 @@ export class Inspector extends EventTarget {
         const transition = data.slide.transition;
         return engine.call("setTransition", { effect: transition.effect, direction: value, duration: transition.duration });
       }
+      case "transitionMirrorX":
+      case "transitionMirrorY": {
+        const transition = data.slide.transition;
+        const axis = name === "transitionMirrorX" ? "mirrorX" : "mirrorY";
+        return engine.call("setTransition", { effect: transition.effect, duration: transition.duration, [axis]: value });
+      }
       case "transitionDuration": {
         const transition = data.slide.transition;
         return Number(value) > 0 && engine.call("setTransition", { effect: transition.effect, direction: transition.direction, duration: Number(value) });
@@ -959,7 +1015,15 @@ export class Inspector extends EventTarget {
       }
       case "animationEffect": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { effect: { name: value, direction: Number(this.data.animations.find((a) => a.id === this.selectedAnimation)?.direction ?? 4) } } });
       case "animationDirection": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { direction: Number(value) } });
+      case "animationRepeat": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { cycle: value } });
+      case "animationTable": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { tableBuild: value } });
+      case "animationDelivery": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { delivery: value } });
+      case "alignToPath": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { alignToPath: value } });
+      case "curvedPath": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { curvedPath: value } });
+      case "animationCurve": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { curve: value } });
+      case "animationTarget": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { clickTarget: value } });
       case "animationTrigger": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { trigger: value } });
+      case "animationAmount": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { actionAmount: Number(value) } });
       case "animationDuration": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { duration: Number(value) } });
       case "animationDelay": return engine.call("updateAnimation", { id: this.selectedAnimation, set: { delay: Number(value) } });
       // Comments

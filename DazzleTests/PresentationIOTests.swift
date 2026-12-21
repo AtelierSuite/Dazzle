@@ -10,6 +10,38 @@ private final class ProtectedFixtureBundle {}
 
 @Suite("Protected presentations")
 struct ProtectedImportTests {
+    @Test func protectedCopy() throws {
+        let package = try PPTXWriter.data(from: .blank)
+        let password = "青空🔒abc"
+        let encrypted = try ProtectedPresentation.protect(package, password: password)
+        let streams = try CompoundDocument(encrypted, readingAllStreams: true).streams
+        let map = try #require(streams["DataSpaceMap"])
+        #expect(map.count == 112)
+        #expect(map.prefix(12) == Data([8, 0, 0, 0, 1, 0, 0, 0, 104, 0, 0, 0]))
+        #expect(String(decoding: map[24..<56].enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }, as: UTF8.self) == "EncryptedPackage")
+        #expect(ProtectedPresentation.requiresPassword(encrypted))
+        #expect(try ProtectedPresentation.open(encrypted, password: password) == package)
+        #expect(try ProtectedPresentation.protect(package, password: password) != encrypted)
+        #expect(throws: ProtectedPresentation.Failure.self) {
+            try ProtectedPresentation.open(encrypted, password: "wrong")
+        }
+        var corrupt = encrypted
+        corrupt[530] ^= 1
+        #expect(throws: ProtectedPresentation.Failure.self) {
+            try ProtectedPresentation.open(corrupt, password: password)
+        }
+    }
+
+    @Test("Compound streams span mini sectors, regular sectors and extra FAT sectors", arguments: [24, 4096, 8_000_008])
+    func compound(size: Int) throws {
+        let payload = Data(repeating: 0x7a, count: size)
+        let info = Data(repeating: 0x81, count: 1325)
+        let file = try CompoundDocument.encryptedPackage(payload, info: info)
+        let streams = try CompoundDocument(file).streams
+        #expect(streams["EncryptedPackage"] == payload)
+        #expect(streams["EncryptionInfo"] == info)
+    }
+
     @Test func openCopy() throws {
         let url = try #require(Bundle(for: ProtectedFixtureBundle.self).url(forResource: "Protected", withExtension: "pptx"))
         let bytes = try Data(contentsOf: url)
@@ -218,6 +250,9 @@ struct PackagePathTests {
 struct TemplateTests {
     @Test("Each design retains its palette, fonts and layouts at both slide sizes")
     func designs() throws {
+        #expect(PresentationTemplate.Design.allCases.count >= 12)
+        #expect(PresentationTemplate.Design.midnight.background.hexValue == 0x111D38)
+        #expect(PresentationTemplate.Design.paper.font == "Georgia")
         for design in PresentationTemplate.Design.allCases {
             for standard in [false, true] {
                 let original = try design.make(standard: standard)
@@ -225,8 +260,8 @@ struct TemplateTests {
                 let style = SlideStyleContext(presentation: deck, slide: deck.slides[0])
                 #expect(deck.slideSize == (standard ? SlideSizeConverter.Preset.standard.size : .widescreen))
                 #expect(deck.resources.orderedLayouts.count == 5)
-                #expect(style.color(.scheme("bg1")).hexValue == (design == .classic ? 0xFFFFFF : design == .paper ? 0xFCF4E5 : 0x111D38))
-                #expect(style.theme.minorFont == (design == .classic ? "Arial" : design == .paper ? "Georgia" : "Avenir Next"))
+                #expect(style.color(.scheme("bg1")).hexValue == design.background.hexValue)
+                #expect(style.theme.minorFont == design.font)
             }
         }
     }

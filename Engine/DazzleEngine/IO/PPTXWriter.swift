@@ -220,10 +220,12 @@ private struct PackageBuilder {
         slide.relationships = writer.relationships
         if slide.areAnimationsModified || slide.hasRemovedShapes {
             // Animations name shapes by id; with one gone, some point at nothing.
-            AnimationXML.write(slide.animations, opaqueSteps: slide.opaqueAnimationSteps, shapes: slide.shapes, into: root)
+            AnimationXML.write(slide.animations, opaqueSteps: slide.opaqueAnimationSteps,
+                               triggered: slide.triggeredAnimations, triggeredSteps: slide.triggeredSteps,
+                               changedTriggers: slide.changedTriggers, shapes: slide.shapes, slideSize: presentation.slideSize.points, into: root)
         }
-        let mediaEdited = Set(slide.shapes.filter { $0.edits.contains(.media) }.map(\.shapeID))
-        if !mediaEdited.isEmpty { MediaXML.write(slide.shapes, changed: mediaEdited, into: root) }
+        let mediaEdited = slide.shapes.flatMap(\.flattened).filter { $0.edits.contains(.media) }
+        if !mediaEdited.isEmpty { MediaXML.write(mediaEdited, changed: Set(mediaEdited.map(\.shapeID)), into: root) }
         guard let xml = XMLLite.serialize(root) else { throw PresentationWriteError.unwritablePart(path) }
         return Data((PackagePath.declaration + xml).utf8)
     }

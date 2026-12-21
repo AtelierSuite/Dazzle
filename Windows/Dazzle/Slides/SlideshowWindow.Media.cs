@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
@@ -24,10 +25,14 @@ public sealed partial class SlideshowWindow
     readonly Canvas overlay = new() { IsHitTestVisible = false };
     readonly Dictionary<string, Player> players = new();
     readonly HashSet<string> loading = new();
+    readonly Dictionary<string, CancellationTokenSource> mediaTimers = new();
+    readonly HashSet<string> cancelledMedia = new();
     readonly string folder = Path.Combine(Path.GetTempPath(), "Dazzle", "show-" + Guid.NewGuid().ToString("N"));
     MediaPlayer? sound;
+    readonly Dictionary<string, MediaPlayer> effects = new();
+    int mediaGeneration;
 
-    static IEnumerable<JsonElement> MediaNodes(JsonElement slide) => slide.Items("shapes").Where(node => node.Has("media"));
+    static IEnumerable<JsonElement> MediaNodes(JsonElement slide) => slide.Items("players");
 
     /// A part of the presentation as a file a player can open.
     async Task<Uri?> PartFile(string part)
@@ -48,26 +53,89 @@ public sealed partial class SlideshowWindow
     {
         if (scene is not JsonElement slide) return;
         var ids = new HashSet<string>();
-        var steps = timeline.ValueKind == JsonValueKind.Object ? timeline.Items("media").ToList() : [];
-        for (var step = 0; step < Math.Min(builds, steps.Count); step++)
-        {
-            foreach (var id in steps[step].EnumerateArray()) ids.Add(id.GetString() ?? "");
-        }
         foreach (var node in MediaNodes(slide))
         {
-            if (node.Get("media")?.Flag("auto") == true) ids.Add(node.Str("id") ?? "");
+            if (node.Get("media")?.Flag("auto") == true && NarrationAllowed(node)) ids.Add(node.Str("id") ?? "");
         }
         foreach (var id in ids) _ = PlayMedia(id, true);
+        for (var step = 0; step < builds; step++) StartStepMedia(timeline, step, ids);
     }
 
-    void StartStepMedia(JsonElement timeline, int step)
+    async Task RunMediaCommand(string id, string key, string action, double delay, double position, string? path, double volume)
     {
+        if (mediaTimers.Remove(key, out var pending)) pending.Cancel();
+        if (delay > 0)
+        {
+            using var timer = new CancellationTokenSource();
+            mediaTimers[key] = timer;
+            try { await Task.Delay(TimeSpan.FromSeconds(delay), timer.Token); }
+            catch (OperationCanceledException) { return; }
+            if (timer.IsCancellationRequested) return;
+            mediaTimers.Remove(key);
+        }
+        if (action == "sound" && path != null)
+        {
+            var generation = mediaGeneration;
+            var file = await PartFile(path);
+            if (file == null || closed || generation != mediaGeneration) return;
+            if (effects.Remove(key, out var previous)) previous.Dispose();
+            if (effects.Count >= 32) return;
+            var effect = new MediaPlayer { Source = MediaSource.CreateFromUri(file), Volume = Math.Clamp(volume, 0, 1) };
+            effects[key] = effect;
+            void Finished() => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (effects.TryGetValue(key, out var current) && current == effect)
+                {
+                    effects.Remove(key);
+                    effect.Dispose();
+                }
+            });
+            effect.MediaEnded += (_, _) => Finished();
+            effect.MediaFailed += (_, _) => Finished();
+            effect.Play();
+            return;
+        }
+        if (action == "play")
+        {
+            cancelledMedia.Remove(id);
+            await PlayMedia(id, true, position);
+            return;
+        }
+        if (loading.Contains(id)) { cancelledMedia.Add(id); return; }
+        if (action == "togglePause") { await PlayMedia(id); return; }
+        if (!players.TryGetValue(id, out var player)) return;
+        player.Media.Pause();
+        if (action == "stop")
+        {
+            player.Media.PlaybackSession.Position = TimeSpan.FromSeconds(player.Start);
+            if (player.View != null) player.View.Visibility = Visibility.Collapsed;
+        }
+        canvas.Invalidate();
+    }
+
+    void StartStepMedia(JsonElement timeline, int step, HashSet<string>? automatic = null)
+    {
+        var commands = timeline.ValueKind == JsonValueKind.Object ? timeline.Items("commands").ToList() : [];
+        if (step >= 0 && step < commands.Count)
+        {
+            foreach (var item in commands[step].EnumerateArray())
+            {
+                if (item.Str("id") is not string id || item.Str("key") is not string key || item.Str("action") is not string action) continue;
+                var delay = item.Num("delay");
+                if (delay <= 0 && item.Num("position") <= 0 && action == "play" && automatic?.Contains(id) == true) continue;
+                _ = RunMediaCommand(id, key, action, delay, item.Num("position"), item.Str("path"), item.Num("volume", 1));
+            }
+            return;
+        }
         var steps = timeline.ValueKind == JsonValueKind.Object ? timeline.Items("media").ToList() : [];
         if (step < 0 || step >= steps.Count) return;
         foreach (var id in steps[step].EnumerateArray()) _ = PlayMedia(id.GetString() ?? "", true);
     }
 
-    async Task PlayMedia(string id, bool? play = null)
+    bool NarrationAllowed(JsonElement node) =>
+        node.Get("media")?.Flag("narration") != true || engine.Info.Get("show")?.Get("narration")?.ValueKind != JsonValueKind.False;
+
+    async Task PlayMedia(string id, bool? play = null, double position = 0)
     {
         if (scene is not JsonElement slide || shown is not string showing) return;
         if (players.TryGetValue(id, out var known))
@@ -76,6 +144,7 @@ public sealed partial class SlideshowWindow
             if (play ?? !running)
             {
                 if (known.View != null) known.View.Visibility = Visibility.Visible;
+                if (position > 0) known.Media.PlaybackSession.Position = TimeSpan.FromSeconds(Math.Max(known.Start, position));
                 known.Media.Play();
             }
             else known.Media.Pause();
@@ -84,14 +153,14 @@ public sealed partial class SlideshowWindow
         }
         if (play == false || !loading.Add(id)) return;
         var node = MediaNodes(slide).FirstOrDefault(found => found.Str("id") == id);
-        if (node.ValueKind != JsonValueKind.Object || node.Get("media") is not JsonElement media || media.Str("path") is not string part)
+        if (node.ValueKind != JsonValueKind.Object || !NarrationAllowed(node) || node.Get("media") is not JsonElement media || media.Str("path") is not string part)
         {
             loading.Remove(id);
             return;
         }
         var file = await PartFile(part);
         loading.Remove(id);
-        if (file == null || closed || shown != showing) return;
+        if (cancelledMedia.Remove(id) || file == null || closed || shown != showing) return;
 
         var trim = media.Items("trim").Select(value => value.GetDouble()).ToList();
         var fade = media.Items("fade").Select(value => value.GetDouble()).ToList();
@@ -113,7 +182,7 @@ public sealed partial class SlideshowWindow
         }
         players[id] = player;
         PlaceMedia();
-        if (player.Start > 0) player.Media.PlaybackSession.Position = TimeSpan.FromSeconds(player.Start);
+        if (player.Start > 0 || position > 0) player.Media.PlaybackSession.Position = TimeSpan.FromSeconds(Math.Max(player.Start, position));
         player.Media.Play();
         canvas.Invalidate();
     }
@@ -127,6 +196,22 @@ public sealed partial class SlideshowWindow
         var scale = Math.Min(across / width, down / height);
         var left = (across - width * scale) / 2;
         var top = (down - height * scale) / 2;
+        if (slide.TryGetProperty("camera", out var box))
+        {
+            cameraView.HorizontalAlignment = HorizontalAlignment.Left;
+            cameraView.VerticalAlignment = VerticalAlignment.Top;
+            cameraView.Margin = new Thickness(left + box.Num("x") * scale, top + box.Num("y") * scale, 0, 0);
+            cameraView.Width = Math.Max(1, box.Num("w") * scale);
+            cameraView.Height = Math.Max(1, box.Num("h") * scale);
+        }
+        else
+        {
+            cameraView.HorizontalAlignment = HorizontalAlignment.Right;
+            cameraView.VerticalAlignment = VerticalAlignment.Bottom;
+            cameraView.Margin = new Thickness(20);
+            cameraView.Width = 280;
+            cameraView.Height = 180;
+        }
         foreach (var player in players.Values)
         {
             if (player.View is not MediaPlayerElement view) continue;
@@ -138,7 +223,12 @@ public sealed partial class SlideshowWindow
             view.Width = Math.Max(frame.Width, 1);
             view.Height = Math.Max(frame.Height, 1);
             view.RenderTransformOrigin = new Point(0.5, 0.5);
-            view.RenderTransform = player.Full || player.Node.Num("rot") == 0 ? null : new RotateTransform { Angle = player.Node.Num("rot") };
+            view.RenderTransform = player.Full ? null : new CompositeTransform
+            {
+                Rotation = player.Node.Num("rot"),
+                ScaleX = player.Node.Flag("fh") ? -1 : 1,
+                ScaleY = player.Node.Flag("fv") ? -1 : 1,
+            };
         }
     }
 
@@ -196,12 +286,18 @@ public sealed partial class SlideshowWindow
 
     void StopMedia()
     {
+        mediaGeneration++;
+        foreach (var effect in effects.Values) effect.Dispose();
+        effects.Clear();
         foreach (var player in players.Values)
         {
             player.Media.Pause();
             player.View?.SetMediaPlayer(null);
             player.Media.Dispose();
         }
+        foreach (var timer in mediaTimers.Values.ToArray()) timer.Cancel();
+        mediaTimers.Clear();
+        cancelledMedia.Clear();
         players.Clear();
         loading.Clear();
         overlay.Children.Clear();
@@ -220,7 +316,9 @@ public sealed partial class SlideshowWindow
         foreach (var node in MediaNodes(slide).Reverse())
         {
             if (node.Str("id") is not string id || hidden?.Contains(id) == true || node.Get("media")?.Str("path") == null) continue;
-            if (x >= node.Num("x") && y >= node.Num("y") && x <= node.Num("x") + node.Num("w") && y <= node.Num("y") + node.Num("h")) return id;
+            if (!NarrationAllowed(node) || !Matrix3x2.Invert(ScenePainter.Turn(node), out var inverse)) continue;
+            var local = Vector2.Transform(new Vector2((float)x, (float)y), inverse);
+            if (node.Box().Contains(new Point(local.X, local.Y))) return id;
         }
         return null;
     }

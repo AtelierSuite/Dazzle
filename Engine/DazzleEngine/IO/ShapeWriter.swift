@@ -112,6 +112,13 @@ public struct ShapeWriter {
                 <a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm>\
                 </p:grpSpPr>\(members)</p:grpSp>
                 """
+        case .chart(let chart?) where chart.kind.isExtended:
+            let reference = relationshipID(for: chart.path, type: ChartWriter.extendedRelationship)
+            return """
+                <p:graphicFrame><p:nvGraphicFramePr>\(identity)<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+                <p:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></p:xfrm><a:graphic><a:graphicData uri="\(ChartWriter.extendedNamespace)">\
+                <cx:chart xmlns:cx="\(ChartWriter.extendedNamespace)" r:id="\(reference)"/></a:graphicData></a:graphic></p:graphicFrame>
+                """
         case .chart(let chart?) where !chart.kind.isExtended:
             let reference = relationshipID(for: chart.path, type: OOXML.RelationshipType.chart)
             return """
@@ -145,6 +152,9 @@ public struct ShapeWriter {
                     + "xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" r:embed=\"\(embed)\"/>"
                     + "</p:ext></p:extLst>"
                 action = "<a:hlinkClick r:id=\"\" action=\"ppaction://media\"/>"
+            }
+            if let model = picture.usdzPath {
+                media = SlideShape.Picture.modelXML(relationshipID(for: model, type: OOXML.RelationshipType.usdz))
             }
             let common = action.isEmpty ? identity
                 : "<p:cNvPr id=\"\(shape.shapeID)\" name=\"\(name)\"\(hidden)>\(action)</p:cNvPr>"

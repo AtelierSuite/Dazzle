@@ -10,11 +10,11 @@ import Foundation
 /// layouts — lists, processes, cycles, hierarchies, pyramids, radials, Venns
 /// and matrices — is drawn here by hand, and anything else as a block list.
 ///
-/// The shapes are made when the file is read and are never written: the
-/// SmartArt's parts are saved back as they were read.
+/// Editing writes the data model separately from these display shapes.
 struct DiagramLayout {
     /// A point of the data model, with the points below it.
     struct Node {
+        var modelID: String?
         /// `dgm:t`: the point's text.
         var text: XMLElement?
         /// `dgm:spPr`: what the point's own formatting says, if anything.
@@ -42,11 +42,11 @@ struct DiagramLayout {
             if name.contains("hierarchy") || name.contains("orgchart") || name.contains("organizationchart")
                 || name.contains("organizationalchart") {
                 self = .hierarchy
-            } else if name.hasPrefix("pyramid") {
+            } else if name.contains("pyramid") {
                 self = .pyramid
             } else if name.contains("venn") {
                 self = .venn(linear: name == "venn3")
-            } else if name.hasPrefix("radial") {
+            } else if name.contains("radial") {
                 self = .radial
             } else if name.contains("matrix") {
                 self = .matrix
@@ -136,7 +136,7 @@ struct DiagramLayout {
         func node(_ id: String, depth: Int) -> Node? {
             guard depth < 16, let point = byID[id], isContent(point), visited.insert(id).inserted else { return nil }
             return Node(
-                text: point.firstChild(named: "t"), properties: point.firstChild(named: "spPr"),
+                modelID: id, text: point.firstChild(named: "t"), properties: point.firstChild(named: "spPr"),
                 children: below(id, depth: depth + 1)
             )
         }
@@ -333,7 +333,11 @@ struct DiagramLayout {
     /// A line of text's width in ems, roughly.
     private static func width(of text: Substring) -> Double {
         text.unicodeScalars.reduce(0) { total, scalar in
-            total + (scalar.value >= 0x2E80 ? 1 : scalar.properties.isUppercase ? 0.65 : 0.52)
+            switch scalar {
+            case "M", "W", "m", "w", "@", "%": total + 0.94
+            case "i", "l", "I", "j", ".", ",", " ": total + 0.34
+            default: total + (scalar.value >= 0x2E80 ? 1.05 : scalar.properties.isUppercase ? 0.76 : 0.6)
+            }
         }
     }
 

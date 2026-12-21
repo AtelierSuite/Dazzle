@@ -48,6 +48,8 @@ struct MediaOverlay: View {
                 ZStack {
                     if media.kind == .video, let player = playback.players[shape.id] {
                         PlayerLayerView(player: player)
+                            .scaleEffect(x: shape.flipsHorizontally ? -1 : 1, y: shape.flipsVertically ? -1 : 1)
+                            .rotationEffect(.degrees(shape.rotation))
                             .opacity(playback.opacity(of: shape.id))
                     }
                     if showsControls, !playback.isPlaying(shape.id), !media.hidesWhenNotPlaying {

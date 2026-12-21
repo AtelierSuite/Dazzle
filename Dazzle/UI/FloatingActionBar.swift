@@ -49,11 +49,29 @@ struct FloatingActionBar: View {
             }
         }
         .frame(height: 60)
+        .sheet(isPresented: $menu.viewingModel) {
+            ModelViewer(data: state.selectedModel(in: presentation), close: { menu.viewingModel = false })
+        }
+        .sheet(isPresented: $menu.recordingNarration) {
+            NarrationRecorder(save: { data in
+                state.insertAudio(data, fileExtension: "m4a", narration: true, in: &presentation)
+            }, close: { menu.recordingNarration = false })
+        }
+        .sheet(isPresented: $menu.editingWorkbook, onDismiss: { menu.workbook = nil }) {
+            WorkbookEditor(workbook: menu.workbook, save: { changes in
+                menu.workbook?.applying(changes, to: &presentation) == true
+            }, close: { menu.editingWorkbook = false })
+        }
+        .sheet(isPresented: $menu.editingDiagram) {
+            DiagramOutlineEditor(draft: menu.diagram, save: { state.setDiagram($0, in: &presentation) },
+                                 close: { menu.editingDiagram = false })
+        }
         .sheet(isPresented: $menu.editingEquation) {
             NavigationStack {
                 VStack {
                     TextField("a^2 + b^2 = c^2", text: $menu.equation).textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text(verbatim: "sum(i=1,n,i^2)    int(0,1,x)    matrix(a,b;c,d)    root(3,x)    frac(x,y)    vec(v)").font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                     EquationPreview(input: menu.equation)
                 }
                 .padding()
@@ -108,8 +126,18 @@ struct FloatingActionBar: View {
                 state.insertTextBox(in: &presentation)
             }
             .accessibilityIdentifier("insertTextBox")
+            action("cube", label: "Model.View") { menu.viewingModel = true }
+            action("mic", label: "Record.Narration") { menu.recordingNarration = true }
+            action("tablecells", label: "Workbook.Title") {
+                menu.workbook = state.selectedWorkbook(in: presentation)
+                menu.editingWorkbook = true
+            }
+            action("point.3.connected.trianglepath.dotted", label: "Insert.Diagram") {
+                menu.diagram = state.selectedDiagram(in: presentation) ?? DiagramOutline()
+                menu.editingDiagram = true
+            }
             action("function", label: "Insert.Equation") {
-                menu.equation = state.selectedEquation(in: presentation)?.linearText ?? ""
+                menu.equation = state.selectedEquation(in: presentation)?.editingText ?? ""
                 menu.editingEquation = true
             }
             shapeMenu
@@ -221,6 +249,7 @@ struct FloatingActionBar: View {
 
     private var shapeMenu: some View {
         Menu {
+            Button("Play.Camera", systemImage: "video") { state.insertShape("dazzleCamera", in: &presentation) }
             ForEach(ShapeChoice.all) { choice in
                 Button(choice.label, systemImage: choice.symbol) {
                     state.insertShape(choice.preset, in: &presentation)

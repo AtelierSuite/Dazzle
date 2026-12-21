@@ -863,14 +863,28 @@ public struct ChartPainter {
         }
     }
 
-    func xValue(_ series: Chart.Series, at index: Int) -> Double {
-        series.xValues.isEmpty ? Double(index + 1) : (series.xValues.indices.contains(index) ? series.xValues[index] ?? 0 : 0)
+    func xValue(_ series: Chart.Series, at index: Int) -> Double? {
+        if !series.xValues.isEmpty {
+            return series.xValues.indices.contains(index) ? series.xValues[index] : nil
+        }
+        guard chart.categories.indices.contains(index) else { return Double(index + 1) }
+        let label = chart.categories[index]
+        guard !label.isEmpty else { return nil }
+        if let number = Double(label), number.isFinite { return number }
+        return Double(index + 1)
     }
 
     private func xyAxes(in area: CGRect, canvas: ChartCanvas) -> XYPlot? {
         let series = chart.allSeries
-        let xs = series.flatMap { series in series.values.indices.map { xValue(series, at: $0) } }
-        let ys = series.flatMap { $0.values.compactMap(\.self) }
+        var xs = [Double]()
+        var ys = [Double]()
+        for item in series {
+            for (index, value) in item.values.enumerated() {
+                guard let value, let x = xValue(item, at: index) else { continue }
+                xs.append(x)
+                ys.append(value)
+            }
+        }
         let xReach = errorBarReach(series, along: .x)
         let yReach = errorBarReach(series, along: .y)
         let xScale = Scale.nice(low: min(xs.min() ?? 0, xReach?.lowerBound ?? .infinity), high: max(xs.max() ?? 1, xReach?.upperBound ?? -.infinity))
@@ -882,6 +896,10 @@ public struct ChartPainter {
         rect.size.width -= labelWidth
         rect.size.height -= fontSize * 1.6
         guard rect.width > 4, rect.height > 4 else { return nil }
+        if chart.kind == .bubble {
+            let margin = min(rect.width, rect.height) * 0.1
+            rect = rect.insetBy(dx: margin, dy: margin)
+        }
         let plot = XYPlot(rect: rect, x: xScale, y: yScale)
         for tick in yScale.ticks {
             let at = plot.point(xScale.minimum, tick).y
@@ -905,8 +923,8 @@ public struct ChartPainter {
         for (index, series) in chart.allSeries.enumerated() {
             let color = seriesColor(series, index: index)
             for (pointIndex, value) in series.values.enumerated() {
-                guard let value else { continue }
-                let at = plot.point(xValue(series, at: pointIndex), value)
+                guard let value, let x = xValue(series, at: pointIndex) else { continue }
+                let at = plot.point(x, value)
                 let dot = CGMutablePath()
                 dot.addEllipse(in: CGRect(x: at.x - marker / 2, y: at.y - marker / 2, width: marker, height: marker))
                 canvas.draw(dot, fill: color, stroke: nil, lineWidth: 0, round: false)
@@ -923,7 +941,8 @@ public struct ChartPainter {
         let frame = AnalysisFrame(rect: plot.rect, xRange: plot.x.minimum...plot.x.maximum, yRange: plot.y.minimum...plot.y.maximum, place: plot.point)
         for (index, series) in chart.allSeries.enumerated() where !series.trendlines.isEmpty || !series.errorBars.isEmpty {
             let points = series.values.enumerated().compactMap { pointIndex, value -> (index: Int, x: Double, y: Double)? in
-                value.map { (pointIndex, xValue(series, at: pointIndex), $0) }
+                guard let value, let x = xValue(series, at: pointIndex) else { return nil }
+                return (pointIndex, x, value)
             }
             analysis(series, color: seriesColor(series, index: index), points: points, values: series.values,
                      xValues: series.values.indices.map { xValue(series, at: $0) }, frame: frame, canvas: canvas)
@@ -935,19 +954,26 @@ public struct ChartPainter {
     private func bubbles(in area: CGRect, canvas: ChartCanvas) {
         guard let plot = xyAxes(in: area, canvas: canvas) else { return }
         let settings = chart.plots.first { $0.kind == .bubble } ?? Chart.Plot(kind: .bubble, series: [])
-        let largest = chart.allSeries.flatMap { $0.sizes.compactMap { $0.map(abs) } }.max() ?? 0
+        var largest = 0.0
+        for series in chart.allSeries {
+            for (index, size) in series.sizes.enumerated() {
+                guard let size, size > 0 || settings.showsNegativeBubbles,
+                      series.values.indices.contains(index), series.values[index] != nil, xValue(series, at: index) != nil else { continue }
+                largest = max(largest, abs(size))
+            }
+        }
         guard largest > 0 else { return }
         let fullSize = min(plot.rect.width, plot.rect.height) * 0.25 * CGFloat(min(max(settings.bubbleScale, 0), 300)) / 100
         var bubbles: [(center: CGPoint, diameter: CGFloat, color: RGBAColor, negative: Bool, label: String?)] = []
         for (index, series) in chart.allSeries.enumerated() {
             let color = seriesColor(series, index: index)
             for (pointIndex, value) in series.values.enumerated() {
-                guard let value, series.sizes.indices.contains(pointIndex), let size = series.sizes[pointIndex], size != 0 else { continue }
+                guard let value, let x = xValue(series, at: pointIndex), series.sizes.indices.contains(pointIndex), let size = series.sizes[pointIndex], size != 0 else { continue }
                 if size < 0, !settings.showsNegativeBubbles { continue }
                 let share = abs(size) / largest
                 let diameter = fullSize * CGFloat(settings.sizeIsWidth ? share : share.squareRoot())
                 let text = chart.hasDataLabels ? label(value, series: series, category: pointIndex) : nil
-                bubbles.append((plot.point(xValue(series, at: pointIndex), value), diameter, color, size < 0, text))
+                bubbles.append((plot.point(x, value), diameter, color, size < 0, text))
             }
         }
         // The largest first, so the smaller ones show in front of them.

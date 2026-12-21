@@ -20,6 +20,7 @@ public struct KeynoteSlideWriter {
     public private(set) var skipped: Set<UInt32> = []
     /// Whether a chart Dazzle can't read was written as a stand-in.
     public private(set) var hasChartStandIns = false
+    public private(set) var hasApproximatedCharts = false
     /// Whether a table Dazzle can't read was written as a stand-in.
     public private(set) var hasTableStandIns = false
     private var nextShapeID = 2
@@ -49,12 +50,16 @@ public struct KeynoteSlideWriter {
     /// A relationship to the picture, adding one the first time it is asked for.
     public mutating func imageRelationship(_ data: UInt64) -> String? {
         guard let path = media.path(for: data) else { return nil }
+        return relationship(path, type: OOXML.RelationshipType.image)
+    }
+
+    private mutating func relationship(_ path: String, type: String) -> String {
         let target = PackagePath.relativeTarget(to: path, from: partName)
-        if let existing = relationships.first(where: { $0.type == OOXML.RelationshipType.image && $0.target == target }) {
+        if let existing = relationships.first(where: { $0.type == type && $0.target == target }) {
             return existing.id
         }
         let id = Relationship.unusedID(in: relationships)
-        relationships.append(Relationship(id: id, type: OOXML.RelationshipType.image, target: target))
+        relationships.append(Relationship(id: id, type: type, target: target))
         return id
     }
 
@@ -115,6 +120,19 @@ public struct KeynoteSlideWriter {
             let inherited = object.message.int(2).flatMap { templatePlaceholders[$0] }?.message(1)
             return shapeInfo(info, placeholder: type, inherited: inherited)
         case KeynoteType.image:
+            if let equation = MathEquation.keynote(object.message),
+               let frame = Frame(object.message.message(1)?.message(1)) {
+                let label = String(localized: "Object.Equation", bundle: .engine)
+                let props = nonVisual(object.message.message(1), name: label)
+                let size = object.message.message(101)?.float(3) ?? 24
+                let points = size.isFinite && size > 0 ? min(size, 400) : 24
+                let math = equation.officeMath { _ in "<a:rPr sz=\"\(Int((points * 100).rounded()))\"/>" }
+                return """
+                <p:sp><p:nvSpPr>\(props)<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>\
+                <p:spPr>\(frame.xml())<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>\
+                <p:txBody><a:bodyPr anchor="ctr" wrap="none"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>\(math)</a:p></p:txBody></p:sp>
+                """
+            }
             if let image = image(object.message) { return image }
             // An equation keeps its place when its picture can't be shown.
             if Self.isEquation(object.message),
@@ -146,7 +164,7 @@ public struct KeynoteSlideWriter {
             skipped.insert(object.type)
             return nil
         case KeynoteType.olderChart:
-            // Charts from before 2013 are kept in their place as stand-ins.
+            if let chart = chart(object.message) { return chart }
             if let standIn = chartStandIn(object.message) {
                 hasChartStandIns = true
                 return standIn
@@ -254,7 +272,8 @@ public struct KeynoteSlideWriter {
 
     private mutating func nonVisual(_ drawable: ProtoMessage?, name: String, playsMedia: Bool = false) -> String {
         let id = takeShapeID()
-        var attributes = " id=\"\(id)\" name=\"\(XMLLite.escape(name)) \(id - 1)\""
+        let title = name == "Dazzle.LiveCamera" ? name : "\(name) \(id - 1)"
+        var attributes = " id=\"\(id)\" name=\"\(XMLLite.escape(title))\""
         if let description = drawable?.string(8), !description.isEmpty {
             attributes += " descr=\"\(XMLLite.escape(description))\""
         }
@@ -369,9 +388,10 @@ public struct KeynoteSlideWriter {
     /// `media` is what a movie's `p:nvPr` says about the file it plays; a
     /// movie may have no picture to show until it does.
     private mutating func picture(
-        drawable: ProtoMessage?, data: UInt64?, style: UInt64?, mask: KeynoteArchive.Object?, media: String? = nil
+        drawable: ProtoMessage?, data: UInt64?, style: UInt64?, mask: KeynoteArchive.Object?, media: String? = nil,
+        model: KeynoteMedia.ModelParts? = nil
     ) -> String? {
-        let relationship = data.flatMap { imageRelationship($0) }
+        let relationship = data.flatMap { imageRelationship($0) } ?? model.map { self.relationship($0.poster, type: OOXML.RelationshipType.image) }
         guard var frame = Frame(drawable?.message(1)), relationship != nil || media != nil else { return nil }
         var sourceRect = ""
         var geometry = "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>"
@@ -396,14 +416,43 @@ public struct KeynoteSlideWriter {
         let effects = KeynoteStyles.effects(
             styles.drawingProperty(style, .shadow), reflection: styles.drawingProperty(style, .reflection), opacity: opacity
         ) ?? ""
-        let nonVisual = nonVisual(drawable, name: media == nil ? "Picture" : "Movie", playsMedia: media != nil)
+        let name = model != nil ? "3D Model" : media == nil ? "Picture" : "Movie"
+        let nonVisual = nonVisual(drawable, name: name, playsMedia: media != nil)
+        let properties = model.map { SlideShape.Picture.modelXML(self.relationship($0.original, type: OOXML.RelationshipType.usdz)) } ?? media
         let blip = relationship.map { "<a:blip r:embed=\"\($0)\">\(alpha)</a:blip>" } ?? ""
-        return """
+        let picture = """
             <p:pic><p:nvPicPr>\(nonVisual)<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>\
-            <p:nvPr\(media.map { ">\($0)</p:nvPr>" } ?? "/>")</p:nvPicPr><p:blipFill>\(blip)\(sourceRect)\
+            <p:nvPr\(properties.map { ">\($0)</p:nvPr>" } ?? "/>")</p:nvPicPr><p:blipFill>\(blip)\(sourceRect)\
             <a:stretch><a:fillRect/></a:stretch></p:blipFill>\
             <p:spPr>\(frame.xml())\(geometry)\(line)\(effects)</p:spPr></p:pic>
             """
+        guard let glb = model?.glb, let relationship else { return picture }
+        let embed = self.relationship(glb, type: OOXML.RelationshipType.model3D)
+        return Self.modelXML(embed: embed, poster: relationship, frame: frame, identity: nonVisual, fallback: picture)
+    }
+
+    private static func modelXML(embed: String, poster: String, frame: Frame, identity: String, fallback: String) -> String {
+        let namespace = "http://schemas.microsoft.com/office/drawing/2017/model3d"
+        let width = max(1, KeynoteUnits.emu(frame.size.width)), height = max(1, KeynoteUnits.emu(frame.size.height))
+        let position = frame.xml().replacingOccurrences(of: "a:xfrm", with: "p:xfrm")
+        return """
+        <mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+        <mc:Choice xmlns:am3d="\(namespace)" Requires="am3d">
+        <p:graphicFrame><p:nvGraphicFramePr>\(identity)<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        \(position)<a:graphic><a:graphicData uri="\(namespace)"><am3d:model3d r:embed="\(embed)">
+        <am3d:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="\(width)" cy="\(height)"/></a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom></am3d:spPr>
+        <am3d:camera><am3d:pos x="0" y="0" z="48000000"/><am3d:up dx="0" dy="36000000" dz="0"/>
+        <am3d:lookAt x="0" y="0" z="0"/><am3d:perspective fov="2700000"/></am3d:camera>
+        <am3d:trans><am3d:meterPerModelUnit n="1" d="1"/><am3d:preTrans dx="0" dy="0" dz="0"/>
+        <am3d:scale><am3d:sx n="1" d="1"/><am3d:sy n="1" d="1"/><am3d:sz n="1" d="1"/></am3d:scale>
+        <am3d:rot ax="0" ay="0" az="0"/><am3d:postTrans dx="0" dy="0" dz="0"/></am3d:trans>
+        <am3d:raster rName="Dazzle" rVer="2.0"><am3d:blip r:embed="\(poster)"/></am3d:raster>
+        <am3d:objViewport viewportSz="\(min(width, height))"/>
+        <am3d:ambientLight enabled="1"><am3d:clr><a:srgbClr val="FFFFFF"/></am3d:clr><am3d:illuminance n="1" d="1"/></am3d:ambientLight>
+        </am3d:model3d></a:graphicData></a:graphic></p:graphicFrame></mc:Choice>
+        <mc:Fallback>\(fallback)</mc:Fallback></mc:AlternateContent>
+        """
     }
 
     /// A `TSD.MovieArchive`: its poster frame, or for a sound its icon,
@@ -412,12 +461,20 @@ public struct KeynoteSlideWriter {
     /// A movie with neither shows its poster frame and nothing more.
     private mutating func movie(_ object: KeynoteArchive.Object) -> String? {
         let movie = object.message
-        // A 3D object, a `TSA.Object3DInfo` extending the movie, can't turn
-        // here; it shows the still picture it keeps of itself, or a stand-in.
+        if movie.bool(30) == true, let drawable = movie.message(1), let frame = Frame(drawable.message(1)) {
+            let props = nonVisual(drawable, name: "Dazzle.LiveCamera")
+            let label = XMLLite.escape(drawable.string(8) ?? "Camera")
+            return """
+                <p:sp><p:nvSpPr>\(props)<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>\(frame.xml())\
+                <a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></p:spPr>\
+                <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:t>\(label)</a:t></a:r></a:p></p:txBody></p:sp>
+                """
+        }
         if let object3D = movie.message(200) {
-            has3DObjects = true
+            let model = object3D.reference(1).flatMap { media.modelParts($0) }
+            if model?.glb == nil { has3DObjects = true }
             let still = [object3D.reference(5), movie.reference(15)].compactMap { $0 }.first { media.path(for: $0) != nil }
-            if let still, let xml = picture(drawable: movie.message(1), data: still, style: movie.reference(19), mask: nil) {
+            if let xml = picture(drawable: movie.message(1), data: still, style: movie.reference(19), mask: nil, model: model) {
                 return xml
             }
             return standIn(movie.message(1), label: String(localized: "Object.3D", bundle: .engine))
@@ -431,9 +488,11 @@ public struct KeynoteSlideWriter {
             let target = PackagePath.relativeTarget(to: path, from: partName)
             let link = addRelationship(type: linkType, target: target)
             let embed = addRelationship(type: OOXML.RelationshipType.media, target: target)
+            let start = movie.float(3) ?? 0
+            let trim = start > 0 && start <= 2_000_000 ? "<p14:trim st=\"\(Int((start * 1000).rounded()))\"/>" : ""
             nvPr = """
                 <a:\(file) r:link="\(link)"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}">\
-                <p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="\(embed)"/>\
+                <p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="\(embed)">\(trim)</p14:media>\
                 </p:ext></p:extLst>
                 """
         } else if let url = movie.string(17), let scheme = URL(string: url)?.scheme?.lowercased(), ["http", "https"].contains(scheme) {
@@ -452,7 +511,10 @@ public struct KeynoteSlideWriter {
         // Keynote's volume runs from 0 to 1; PowerPoint's in thousandths of a percent.
         let volume = Int((min(max(Double(movie.float(7) ?? 1), 0), 1) * 100_000).rounded())
         let loops = (movie.int(24) ?? movie.int(6) ?? 0) != 0
-        mediaNodes.append((shapeID: shapeID, isAudio: isAudio, volume: volume, loops: loops))
+        let frame = Frame(movie.message(1)?.message(1))
+        let voice = isAudio && movie.bool(27) == true && movie.bool(8) == true
+            && frame.map { $0.origin.x + $0.size.width <= 0 } == true
+        mediaNodes.append((shapeID: shapeID, isAudio: isAudio, volume: volume, loops: loops, across: movie.bool(28) == true, voice: voice))
         return xml
     }
 
@@ -465,7 +527,7 @@ public struct KeynoteSlideWriter {
     /// The movies and sounds that play, as PowerPoint's timing keeps each:
     /// how loud, and whether it starts over when it ends. Keynote's back and
     /// forth plays as a loop.
-    public private(set) var mediaNodes: [(shapeID: Int, isAudio: Bool, volume: Int, loops: Bool)] = []
+    public private(set) var mediaNodes: [(shapeID: Int, isAudio: Bool, volume: Int, loops: Bool, across: Bool, voice: Bool)] = []
     /// The movies brought across as media, which builds can start.
     public private(set) var mediaDrawables: Set<UInt64> = []
 
@@ -477,7 +539,7 @@ public struct KeynoteSlideWriter {
             defer { nextID += 1 }
             let element = node.isAudio ? "audio" : "video"
             return """
-                <p:\(element)><p:cMediaNode vol="\(node.volume)"><p:cTn id="\(nextID)" fill="hold" display="0"\
+                <p:\(element)\(node.voice ? " isNarration=\"1\"" : "")><p:cMediaNode\(node.voice ? " showWhenStopped=\"0\"" : "") vol="\(node.volume)"\(node.across ? " numSld=\"999\"" : "")><p:cTn id="\(nextID)" fill="hold" display="0"\
                 \(node.loops ? " repeatCount=\"indefinite\"" : "")><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>\
                 </p:cTn><p:tgtEl><p:spTgt spid="\(node.shapeID)"/></p:tgtEl></p:cMediaNode></p:\(element)>
                 """
@@ -521,9 +583,11 @@ public struct KeynoteSlideWriter {
 
     private mutating func chart(_ drawable: ProtoMessage) -> String? {
         guard let frame = Frame(drawable.message(1)?.message(1)),
-              let chart = KeynoteChart(archive: archive, styles: styles).chart(drawable, path: media.nextChartPath),
-              let data = ChartWriter.data(for: chart, original: nil) else { return nil }
-        let path = media.addChart(data)
+              let chart = KeynoteChart(archive: archive, styles: styles).chart(drawable, path: media.nextChartPath) else { return nil }
+        let workbook = ChartWriter.workbook(for: chart)
+        guard let data = ChartWriter.data(for: chart, original: nil, workbookRelationship: workbook == nil ? nil : "rId1") else { return nil }
+        if KeynoteChart.needsApproximation(KeynoteChart.type(of: drawable)) { hasApproximatedCharts = true }
+        let path = media.addChart(data, workbook: workbook)
         let relationship = Relationship.unusedID(in: relationships)
         relationships.append(Relationship(
             id: relationship, type: OOXML.RelationshipType.chart, target: PackagePath.relativeTarget(to: path, from: partName)

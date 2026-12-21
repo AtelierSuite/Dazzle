@@ -6,6 +6,7 @@ import Foundation
 /// Office's named object transitions. Store the spelling so subtype and
 /// direction survive import rather than guessing from a preset number.
 public struct AnimationFilter: Equatable, Hashable, Sendable {
+    var reverseWheel = false
     public var name: String
     public var kind: String { String(name.prefix { $0 != "(" }) }
     public var subtype: String { name.split(separator: "(").dropFirst().first.map { String($0.dropLast()) } ?? "" }
@@ -96,8 +97,9 @@ public struct AnimationFilter: Equatable, Hashable, Sendable {
             let radius = hypot(frame.width, frame.height)/2
             for i in 0..<spokes {
                 let angle = -.pi/2 + CGFloat(i)*2 * .pi/CGFloat(spokes)
-                let start = kind == "wedge" ? angle - .pi*p : angle
-                let end = kind == "wedge" ? angle + .pi*p : angle + 2 * .pi*p/CGFloat(spokes)
+                let sweep = 2 * CGFloat.pi * p / CGFloat(spokes)
+                let start = kind == "wedge" ? angle - .pi*p : (reverseWheel ? angle - sweep : angle)
+                let end = kind == "wedge" ? angle + .pi*p : (reverseWheel ? angle : angle + sweep)
                 path.move(to: center)
                 path.addArc(center: center, radius: radius, startAngle: start, endAngle: end, clockwise: false)
                 path.closeSubpath()

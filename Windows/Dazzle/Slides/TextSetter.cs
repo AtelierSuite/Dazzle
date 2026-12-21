@@ -30,6 +30,9 @@ sealed class TextSetter : IDisposable
         public string Text = "";
         public List<(int Start, int Length, JsonElement Run)> Runs = new();
         public CanvasTextFormat? Format;
+        public JsonElement? Equation;
+        public float EquationSize;
+        public float Height => Equation?.Num("h") * EquationSize ?? (float)Layout.LayoutBounds.Height;
     }
 
     /// One piece of a paragraph's text and the run it came from.
@@ -72,9 +75,10 @@ sealed class TextSetter : IDisposable
             var paragraph = Set(creator, media, json, wraps ? width : 0, scale, reduce, prompt);
             top += paragraph.Before;
             paragraph.Top = top;
-            var bounds = paragraph.Layout.LayoutBounds;
-            top += (float)bounds.Height + paragraph.After;
-            Width = Math.Max(Width, paragraph.Left + (float)(wraps ? bounds.Width : paragraph.Layout.LayoutBoundsIncludingTrailingWhitespace.Width));
+            top += paragraph.Height + paragraph.After;
+            var measured = paragraph.Equation?.Num("w") * paragraph.EquationSize
+                ?? (float)(wraps ? paragraph.Layout.LayoutBounds.Width : paragraph.Layout.LayoutBoundsIncludingTrailingWhitespace.Width);
+            Width = Math.Max(Width, paragraph.Left + measured);
             paragraphs.Add(paragraph);
         }
         Height = top;
@@ -148,6 +152,11 @@ sealed class TextSetter : IDisposable
             Layout = layout, Left = left, BulletLeft = firstLeft,
             Before = json.Num("sb") * scale, After = json.Num("sa") * scale,
         };
+        if (runs.Count == 1 && runs[0].Run.Get("equationLayout") is JsonElement equation)
+        {
+            paragraph.Equation = equation;
+            paragraph.EquationSize = Math.Max(runs[0].Run.Num("sz", 18) * scale, 1);
+        }
         foreach (var (start, length, run) in runs)
         {
             if (length == 0) continue;
@@ -212,6 +221,49 @@ sealed class TextSetter : IDisposable
     public static string Family(string? name, bool bold = false, bool italic = false) =>
         string.IsNullOrEmpty(name) ? "Segoe UI" : EmbeddedFonts.Address(name, bold, italic) ?? name;
 
+    public Rect? TextBounds(Rect box, string? anchor, string? alignment, int index, int start, int length)
+    {
+        var paragraph = paragraphs.FirstOrDefault(p => p.Index == index);
+        if (paragraph == null || start < 0 || length <= 0 || start > paragraph.Text.Length - length) return null;
+        var regions = paragraph.Layout.GetCharacterRegions(start, length);
+        if (regions.Length == 0) return null;
+        var origin = Origin(box, anchor, alignment);
+        var left = regions.Min(r => r.LayoutBounds.Left);
+        var top = regions.Min(r => r.LayoutBounds.Top);
+        var right = regions.Max(r => r.LayoutBounds.Right);
+        var bottom = regions.Max(r => r.LayoutBounds.Bottom);
+        if (right <= left || bottom <= top || regions.Any(r => Math.Abs(r.LayoutBounds.Top - top) > 0.5)) return null;
+        return new Rect(origin.X + paragraph.Left + left, origin.Y + paragraph.Top + top, right - left, bottom - top);
+    }
+
+    public void DrawMoving(CanvasDrawingSession session, Rect box, string? anchor, string? alignment,
+                           List<(Rect Bounds, Vector2 Delta)> moves, float progress)
+    {
+        using var text = new CanvasCommandList(session);
+        using (var recording = text.CreateDrawingSession()) Draw(recording, box, anchor, alignment);
+        using var path = new CanvasPathBuilder(session);
+        path.SetFilledRegionDetermination(CanvasFilledRegionDetermination.Alternate);
+        void Rectangle(Rect r)
+        {
+            path.BeginFigure((float)r.Left, (float)r.Top);
+            path.AddLine((float)r.Right, (float)r.Top);
+            path.AddLine((float)r.Right, (float)r.Bottom);
+            path.AddLine((float)r.Left, (float)r.Bottom);
+            path.EndFigure(CanvasFigureLoop.Closed);
+        }
+        Rectangle(text.GetBounds(session));
+        foreach (var move in moves) Rectangle(move.Bounds);
+        using var rest = CanvasGeometry.CreatePath(path);
+        using (session.CreateLayer(1, rest)) session.DrawImage(text);
+        var saved = session.Transform;
+        foreach (var move in moves)
+        {
+            session.Transform = Matrix3x2.CreateTranslation(move.Delta * progress) * saved;
+            using (session.CreateLayer(1, move.Bounds)) session.DrawImage(text);
+        }
+        session.Transform = saved;
+    }
+
     /// Draws the text in `box`, anchored to its top, middle or bottom.
     public void Draw(CanvasDrawingSession session, Rect box, string? anchor, string? flowAlignment = null)
     {
@@ -221,17 +273,37 @@ sealed class TextSetter : IDisposable
             var x = origin.X + paragraph.Left;
             var y = origin.Y + paragraph.Top;
             var saved = session.Transform;
-            var size = paragraph.Layout.LayoutBounds;
-            if (!Begin(session, paragraph, new Rect(origin.X, y, Math.Max(Width, box.Width), size.Height), out var layer)) continue;
+            if (!Begin(session, paragraph, new Rect(origin.X, y, Math.Max(Width, box.Width), paragraph.Height), out var layer)) continue;
+            var look = Looks?.Get(paragraph.Index.ToString());
             foreach (var (start, length, color) in paragraph.Highlights)
             {
-                foreach (var region in paragraph.Layout.GetCharacterRegions(start, length))
+                var from = start;
+                var to = start + length;
+                if (look is JsonElement range && range.Has("hideEnd"))
+                {
+                    if (range.Num("hideStart") == 0) from = Math.Max(from, (int)range.Num("hideEnd"));
+                    else to = Math.Min(to, (int)range.Num("hideStart"));
+                }
+                if (from >= to) continue;
+                foreach (var region in paragraph.Layout.GetCharacterRegions(from, to - from))
                 {
                     var bounds = region.LayoutBounds;
                     session.FillRectangle(new Rect(x + bounds.X, y + bounds.Y, bounds.Width, bounds.Height), color);
                 }
             }
-            session.DrawTextLayout(paragraph.Layout, x, y, Microsoft.UI.Colors.Black);
+            if (paragraph.Equation is JsonElement math)
+            {
+                var available = (float)paragraph.Layout.RequestedSize.Width;
+                var spare = available - math.Num("w") * paragraph.EquationSize;
+                var inset = paragraph.Format?.HorizontalAlignment switch
+                {
+                    CanvasHorizontalAlignment.Center => spare / 2,
+                    CanvasHorizontalAlignment.Right => spare,
+                    _ => 0,
+                };
+                DrawEquation(creator, session, math, x + inset, y, paragraph.EquationSize, Json.Color(paragraph.Runs[0].Run.Str("c")));
+            }
+            else session.DrawTextLayout(paragraph.Layout, x, y, Microsoft.UI.Colors.Black);
             var lines = paragraph.Layout.LineMetrics;
             var baseline = lines.Length > 0 ? lines[0].Baseline : 0;
             if (paragraph.Bullet != null)
@@ -253,12 +325,53 @@ sealed class TextSetter : IDisposable
     }
 
     /// Starts a paragraph's animated look over the area it takes up; false when it isn't showing at all.
+    public static void DrawEquation(ICanvasResourceCreator creator, CanvasDrawingSession session, JsonElement math, float x, float y, float size, Color color)
+    {
+        using var format = new CanvasTextFormat { FontFamily = "Cambria Math", WordWrapping = CanvasWordWrapping.NoWrap };
+        foreach (var mark in math.Items("marks"))
+        {
+            var left = x + size * mark.Num("x");
+            var top = y + size * mark.Num("y");
+            var width = size * mark.Num("w");
+            var height = size * mark.Num("h");
+            if (mark.Has("stroke"))
+            {
+                var stroke = size * mark.Num("stroke");
+                session.DrawLine(left, top, left + width, top + height, color, stroke);
+                session.FillCircle(left, top, stroke / 2, color);
+                continue;
+            }
+            if (width <= 0 || height <= 0) continue;
+            if (mark.Str("t") is not string text)
+            {
+                session.FillRectangle(new Rect(left, top, width, height), color);
+                continue;
+            }
+            format.FontSize = height;
+            using var layout = new CanvasTextLayout(creator, text, format, 100000, 0);
+            var natural = (float)layout.LayoutBoundsIncludingTrailingWhitespace.Width;
+            var lines = layout.LineMetrics;
+            if (natural <= 0 || lines.Length == 0) continue;
+            var saved = session.Transform;
+            session.Transform = Matrix3x2.CreateScale(width / natural, 1) * Matrix3x2.CreateTranslation(left, top) * saved;
+            session.DrawTextLayout(layout, 0, -lines[0].Baseline, color);
+            session.Transform = saved;
+        }
+    }
+
     bool Begin(CanvasDrawingSession session, Paragraph paragraph, Rect area, out CanvasActiveLayer? layer)
     {
         layer = null;
         if (Looks?.Get(paragraph.Index.ToString()) is not JsonElement look || look.ValueKind != JsonValueKind.Object) return true;
         var opacity = look.Has("o") ? Math.Clamp(look.Num("o"), 0, 1) : 1;
         if (opacity <= 0) return false;
+        if (look.Has("hideEnd"))
+        {
+            var start = Math.Clamp((int)look.Num("hideStart"), 0, paragraph.Text.Length);
+            var end = Math.Clamp((int)look.Num("hideEnd"), start, paragraph.Text.Length);
+            if (paragraph.Equation != null && start == 0 && end > 0) return false;
+            if (start < end) paragraph.Layout.SetColor(start, end - start, Microsoft.UI.Colors.Transparent);
+        }
         var middle = new Vector2((float)(area.X + area.Width / 2), (float)(area.Y + area.Height / 2));
         if (look.Get("reveal") is JsonElement reveal)
         {
@@ -289,6 +402,7 @@ sealed class TextSetter : IDisposable
         var lines = new List<(List<(float Left, float Right, float Size, CanvasGeometry? Ink, Color Color)> Letters, float Baseline, float Top, float Bottom)>();
         foreach (var paragraph in paragraphs)
         {
+            var look = Looks?.Get(paragraph.Index.ToString());
             var clusters = paragraph.Layout.ClusterMetrics;
             int cluster = 0, offset = 0;
             var top = paragraph.Top;
@@ -325,6 +439,8 @@ sealed class TextSetter : IDisposable
                         highest = Math.Min(highest, baseline + (float)reach.Top - rise);
                         lowest = Math.Max(lowest, baseline + (float)reach.Bottom - rise);
                         colour = Json.Color(run.Str("c"));
+                        if (look is JsonElement range && (range.Num("o", 1) == 0 ||
+                            (at >= range.Num("hideStart") && at < range.Num("hideEnd")))) colour = Microsoft.UI.Colors.Transparent;
                     }
                     letters.Add((paragraph.Left + (float)region.Left, paragraph.Left + (float)region.Right, size, ink, colour));
                 }

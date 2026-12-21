@@ -1191,6 +1191,41 @@
         }
       }
     },
+    "Notice.Omission.ApproximatedCharts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some chart types, shown using their data and the closest available chart style"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のデータを使い、近いスタイルで表示される一部のグラフ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원본 데이터를 사용해 가장 유사한 스타일로 표시되는 일부 차트"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用原始数据和最接近的样式显示的部分图表"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用原始資料和最接近的樣式顯示的部分圖表"
+          }
+        }
+      }
+    },
     "Notice.Omission.ChartStandIns" : {
       "extractionState" : "manual",
       "localizations" : {

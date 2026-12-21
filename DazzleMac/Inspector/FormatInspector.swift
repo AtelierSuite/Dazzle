@@ -1008,13 +1008,26 @@ extension InspectorViewController {
         form.row(String(localized: "Animation.Effect"), effectPopup)
         if let choice = slide.shownTransition.flatMap(TransitionChoice.init) {
             if choice.hasDirection {
-                let directions = TransitionChoice.directions
+                let directions = choice.availableDirections
                 form.row(String(localized: "Animation.Direction"), form.popup(directions.map(\.label), get: {
                     directions.firstIndex(of: shown()?.travelDirection ?? .left)
                 }, set: { [unowned self] index in
                     guard directions.indices.contains(index) else { return }
                     edit { state.setTransition(choice.transition(direction: directions[index], duration: shown()?.duration), in: &$0) }
                 }))
+            }
+            if shown()?.canMirror == true {
+                let axes: [(String, WritableKeyPath<SlideTransition, Bool>)] = [
+                    (String(localized: "Arrange.FlipHorizontal"), \.mirroredHorizontally),
+                    (String(localized: "Arrange.FlipVertical"), \.mirroredVertically),
+                ]
+                for (label, axis) in axes {
+                    form.row(nil, form.checkbox(label, get: { shown()?[keyPath: axis] ?? false }, set: { [unowned self] value in
+                        guard var transition = shown() else { return }
+                        transition[keyPath: axis] = value
+                        edit { state.setTransition(transition, in: &$0) }
+                    }))
+                }
             }
             form.row(String(localized: "Animation.Duration"), form.number(get: {
                 shown()?.duration ?? 1
