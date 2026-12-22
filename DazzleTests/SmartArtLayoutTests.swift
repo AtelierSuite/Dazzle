@@ -1,3 +1,4 @@
+@testable import Dazzle
 @testable import DazzleEngine
 import Foundation
 import Testing
@@ -6,6 +7,27 @@ import Testing
 /// files leave it, laid out from its data.
 @Suite("SmartArt layout")
 struct SmartArtLayoutTests {
+    @Test @MainActor func author() throws {
+        for kind in DiagramOutline.Layout.allCases {
+            var deck = Presentation.blank
+            let editor = EditorState()
+            editor.selectedSlideID = deck.slides[0].id
+            var outline = DiagramOutline(layout: kind, text: "North & West\n  <Team>\nEast")
+            editor.setDiagram(outline, in: &deck)
+            #expect(editor.selectedDiagram(in: deck) == outline)
+            var saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+            editor.selectedSlideID = saved.slides[0].id
+            editor.selectedShapeID = saved.slides[0].shapes.last?.id
+            #expect(editor.selectedDiagram(in: saved) == outline)
+            outline.text = "A\nB\nC"
+            editor.setDiagram(outline, in: &saved)
+            let external = try PPTXReader.presentation(from: PPTXWriter.data(from: saved))
+            #expect(external.slides[0].shapes.count == saved.slides[0].shapes.count)
+            let shape = try #require(external.slides[0].shapes.last)
+            #expect(DiagramOutline(shape: shape, slide: external.slides[0], presentation: external) == outline)
+        }
+    }
+
     private static let diagramNamespace = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
     private static let frame = EMURect(x: 838_200, y: 1_143_000, width: 10_515_600, height: 5_257_800)
 
@@ -202,6 +224,161 @@ struct SmartArtLayoutTests {
         let arrows = cycle.filter { $0.geometry.presetName == "rightArrow" }
         #expect(arrows.count == 3)
         #expect(arrows.map { Int($0.rotation.rounded()) } == [60, 180, 300])
+    }
+
+    @Test func moveBranches() throws {
+        var outline = DiagramOutline(layout: .hierarchy, text: "🗂\r\n  A\r\n    Child\r\n  B\r\nRoot")
+        let selectionRange = outline.move(.down, at: 6)
+        let selection = try #require(selectionRange)
+        #expect(outline.text == "🗂\n  B\n  A\n    Child\nRoot")
+        #expect(outline.sourceOrder == [0, 3, 1, 2, 4])
+        #expect(selection == 9..<10)
+        let promotedRange = outline.move(.outdent, at: 5)
+        let promoted = try #require(promotedRange)
+        #expect(outline.text == "🗂\n  A\n    Child\nB\nRoot")
+        #expect(outline.sourceOrder == [0, 1, 2, 3, 4])
+        let backRange = outline.move(.indent, at: promoted.lowerBound)
+        let back = try #require(backRange)
+        #expect(outline.text == "🗂\n  A\n    Child\n  B\nRoot")
+        #expect(outline.move(.down, at: back.lowerBound) == nil)
+        #expect(outline.move(.outdent, at: 0) == nil)
+        #expect(outline.move(.up, at: 0) == nil)
+        #expect(outline.move(.up, at: -1) == nil)
+        let previous = outline.text
+        outline.text = "🗂\n  A\n    Child\n  Inserted\n  B\nRoot"
+        outline.trackChanges(from: previous, order: outline.sourceOrder)
+        #expect(outline.sourceOrder == [0, 1, 2, -1, 3, 4])
+    }
+
+    @Test @MainActor func moveIdenticalLabels() throws {
+        let parts = Self.parts("default", [Point(text: "Team"), Point(text: "Team")],
+                               nodeFills: ["accent2", "accent3"], ownFill: "FF0000")
+        let editor = EditorState()
+        for rename in [true, false] {
+            var deck = try PPTXReader.presentation(fromParts: parts)
+            editor.selectedSlideID = deck.slides[0].id
+            editor.selectedShapeID = deck.slides[0].shapes.last?.id
+            var outline = try #require(editor.selectedDiagram(in: deck))
+            let selectedRange = outline.move(.up, at: 5)
+            let selected = try #require(selectedRange)
+            #expect(selected == 0..<4)
+            if rename {
+                let old = outline.text
+                outline.text = "East\nWest"
+                outline.trackChanges(from: old, order: outline.sourceOrder)
+            }
+            editor.setDiagram(outline, in: &deck)
+            let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+            let members = try Self.members(saved)
+            #expect(members.map(\.fill) == [.solid(.scheme("accent2")), .solid(.rgb(0xFF0000))])
+            #expect(members.compactMap { $0.text?.plainText }.joined(separator: "\n") == outline.text)
+        }
+    }
+
+    @Test @MainActor func restructureImportedDiagram() throws {
+        let parts = Self.parts("default", [Point(text: "First"), Point(text: "Second"), Point(text: "Last")],
+                               nodeFills: ["accent2", "accent3"], drawing: true, ownFill: "FF0000")
+        var deck = try PPTXReader.presentation(fromParts: parts)
+        let editor = EditorState()
+        func update(_ outline: DiagramOutline) throws -> XMLElement {
+            editor.selectedSlideID = deck.slides[0].id
+            editor.selectedShapeID = deck.slides[0].shapes.last?.id
+            editor.setDiagram(outline, in: &deck)
+            deck = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+            let slide = deck.slides[0]
+            let shape = try #require(slide.shapes.last)
+            #expect(DiagramOutline(shape: shape, slide: slide, presentation: deck) == outline)
+            let source = try #require(shape.source)
+            let frame = try #require(XMLLite.fragment(source, namespaces: OOXML.namespaces))
+            let ids = try #require(frame.firstDescendant(atPath: "graphic/graphicData/relIds"))
+            #expect(ids.attribute("cs") == "rIdCs")
+            #expect(ids.attribute("qs") == "rIdQs")
+            let link = try #require(slide.relationships.first { $0.id == ids.attribute("dm") })
+            let path = PackagePath.resolve(link.target, from: "ppt/slides/slide1.xml")
+            let model = try XMLLite.parse(#require(deck.data(at: path)))
+            let points = try #require(model.firstChild(named: "ptLst")).children(named: "pt")
+            let edges = try #require(model.firstChild(named: "cxnLst")).children(named: "cxn")
+            let keys = Set(points.compactMap { $0.attribute("modelId") })
+            #expect(keys.count == points.count)
+            for edge in edges {
+                for name in ["srcId", "destId", "parTransId", "sibTransId"] {
+                    if let key = edge.attribute(name) { #expect(keys.contains(key)) }
+                }
+            }
+            #expect(model.firstDescendant(atPath: "extLst/ext/dataModelExt") == nil)
+            let first = try #require(points.first { $0.attribute("modelId") == "{n1}" })
+            #expect(first.firstDescendant(atPath: "spPr/solidFill/srgbClr")?.attribute("val") == "FF0000")
+            #expect(first.firstDescendant(atPath: "t/p/r/rPr")?.attribute("lang") == "en-US")
+            return model
+        }
+        _ = try update(DiagramOutline(layout: .list, text: "Second\nFirst\nLast"))
+        let reordered = try Self.members(deck)
+        #expect(reordered[0].fill == .solid(.scheme("accent2")))
+        #expect(reordered[1].fill == .solid(.rgb(0xFF0000)))
+        let hierarchy = try update(DiagramOutline(layout: .hierarchy, text: "Second\n  First\n  Added\nLast"))
+        let parent = hierarchy.firstChild(named: "cxnLst")?.children.first { $0.attribute("destId") == "{n1}" }
+        #expect(parent?.attribute("srcId") == "{n2}")
+        #expect(parent?.attribute("modelId") == "{c1}")
+        let trimmed = try update(DiagramOutline(layout: .hierarchy, text: "First\n  Added"))
+        let kept = try #require(trimmed.firstChild(named: "ptLst")).children.compactMap { $0.attribute("modelId") }
+        #expect(!kept.contains("{n2}"))
+        #expect(!kept.contains("{p2}"))
+        #expect(!kept.contains("{s2}"))
+        #expect(!kept.contains("{pres2}"))
+        #expect(kept.count == 7)
+    }
+
+    #if canImport(CoreText)
+    @Test(arguments: ["basicCycle", "basicRadial"])
+    func wholeWordsInCircles(_ layout: String) throws {
+        let nodes = [Point(text: "Check", children: [Point(text: "Plan"), Point(text: "Review")]), Point(text: "Deliver")]
+        let deck = try PPTXReader.presentation(fromParts: Self.parts(layout, nodes))
+        let renderer = TextRenderer(style: SlideStyleContext(presentation: deck, slide: deck.slides[0]), slideNumber: 1, presentation: deck)
+        var words = 0
+        for member in try Self.members(deck) {
+            guard let text = member.text else { continue }
+            let parts = text.paragraphs.enumerated().map { index, paragraph in
+                SlideMorph.TextPart(paragraph: index, start: 0, length: paragraph.plainText.utf16.count)
+            }
+            words += renderer.morphBounds(parts, shape: member).count
+        }
+        #expect(words == 4)
+    }
+    #endif
+
+    @Test @MainActor func preserveFormattedSuffix() throws {
+        var parts = Self.parts("default", [Point(text: "A team"), Point(text: "B")])
+        let path = "ppt/diagrams/data1.xml"
+        let xml = String(decoding: try #require(parts[path]), as: UTF8.self)
+        parts[path] = Data(xml.replacingOccurrences(of: "<a:t>A team</a:t>",
+            with: "<a:t>A</a:t></a:r><a:r><a:rPr b=\"1\"/><a:t> team</a:t>").utf8)
+        var deck = try PPTXReader.presentation(fromParts: parts)
+        let editor = EditorState()
+        editor.selectedSlideID = deck.slides[0].id
+        editor.selectedShapeID = deck.slides[0].shapes.last?.id
+        editor.setDiagram(DiagramOutline(layout: .verticalList, text: "North team\nB"), in: &deck)
+        let reopened = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let items = try Self.members(reopened)
+        let label = try #require(items.compactMap(\.text).first { $0.plainText == "North team" })
+        let runs = try #require(label.paragraphs.first?.runs)
+        #expect(runs.map(\.text) == ["North", " team"])
+        #expect(runs.last?.properties.isBold == true)
+    }
+
+    @Test @MainActor func preserveColorsOnRelabel() throws {
+        let parts = Self.parts("default", [Point(text: "A"), Point(text: "B")], nodeFills: ["accent2", "accent3"], ownFill: "FF0000")
+        var deck = try PPTXReader.presentation(fromParts: parts)
+        let editor = EditorState()
+        editor.selectedSlideID = deck.slides[0].id
+        editor.selectedShapeID = deck.slides[0].shapes.last?.id
+        var outline = try #require(editor.selectedDiagram(in: deck))
+        outline.text = "East & West\n東京"
+        editor.setDiagram(outline, in: &deck)
+        let reopened = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let members = try Self.members(reopened)
+        #expect(members.map(\.fill) == [.solid(.rgb(0xFF0000)), .solid(.scheme("accent3"))])
+        let shape = try #require(reopened.slides[0].shapes.last)
+        #expect(DiagramOutline(shape: shape, slide: reopened.slides[0], presentation: reopened) == outline)
     }
 
     @Test("A colourful colour set paints points in turn, and a point's own fill wins")

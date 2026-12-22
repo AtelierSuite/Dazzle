@@ -158,12 +158,21 @@ final class InspectorViewController: NSViewController {
         case .format:
             key += [slide?.autoAdvanceAfter != nil, SlideSizeConverter.Preset.matching(presentation.slideSize)]
             key += [slide?.shownTransition.map { TransitionChoice($0)?.id ?? "other" }]
-            if case .pattern? = deck.selectedShape?.fill { key.append("pattern") }
+            let fill: Fill? = if let shape = deck.selectedShape { shape.fill }
+                else if case .fill(let value)? = slide?.background { value } else { nil }
+            switch fill {
+            case .pattern?: key.append("pattern")
+            case .gradient(let gradient)?: key.append(gradient.stops.map(\.position))
+            case .picture?, .tiledPicture?: key.append("picture")
+            default: break
+            }
         case .comments:
             key += [slide?.comments.map { [$0.id, $0.isResolved, $0.replies.map(\.id)] as [AnyHashable] }]
         case .animate:
-            let animation = slide?.animations.first { $0.id == selectedAnimationID }
-            key += [selectedAnimationID, animation?.category, animation?.effect.direction != nil, animation?.effect.isMadeByDazzle]
+            let animations = slide?.editableAnimations ?? []
+            let animation = animations.first { $0.id == selectedAnimationID }
+            key += [animations.isEmpty, selectedAnimationID, animation?.category, animation?.effect, animation?.textDelivery != nil]
+            key.append(slide?.shapes.first { $0.shapeID == animation?.shapeID }?.text != nil)
         }
         return key
     }

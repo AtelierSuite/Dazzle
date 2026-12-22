@@ -9,6 +9,19 @@ import UIKit
 @MainActor
 @Suite("Quick paste", .serialized)
 struct QuickPasteTests {
+    @Test("Attributed text imports independent runs, paragraphs and links")
+    func importedText() throws {
+        let content = NSMutableAttributedString(string: "Hello", attributes: [.font: UIFont.boldSystemFont(ofSize: 20), .foregroundColor: UIColor.red])
+        content.append(NSAttributedString(string: "\nLink", attributes: [.link: "https://example.org"]))
+        let body = DeckClipboard.importedText(content)
+        #expect(body.paragraphs.count == 2)
+        let first = try #require(body.paragraphs.first?.runs.first)
+        #expect(first.properties.isBold == true)
+        #expect(first.properties.size == 2_000)
+        #expect(first.properties.color == .rgb(0xFF0000))
+        #expect(body.paragraphs.last?.runs.last?.properties.link == .url("https://example.org"))
+    }
+
     @Test("Dazzle's own content comes before a picture, a picture before text, text before a link")
     func precedence() {
         let presentation = Presentation.blank

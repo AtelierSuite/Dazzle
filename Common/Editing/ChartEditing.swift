@@ -5,11 +5,17 @@ extension EditorState {
     /// Makes the selected chart another kind, keeping its data.
     func setChartKind(_ kind: Chart.Kind, in presentation: inout Presentation) {
         updateChart(in: &presentation) { chart in
+            guard kind.isExtended == chart.kind.isExtended else { return }
             let grouping = kind.hasGrouping ? chart.plots.first?.grouping ?? .standard : .standard
             // A 3D chart stays 3D as another kind that can be.
             let isThreeD = kind.hasThreeD && chart.plots.first?.isThreeD == true
             chart.plots = [Chart.Plot(kind: kind, grouping: grouping, series: chart.allSeries, isThreeD: isThreeD)]
             // A scatter chart's first column is numbers along the x axis.
+            if kind == .bubble {
+                for i in chart.plots[0].series.indices where chart.plots[0].series[i].sizes.isEmpty {
+                    chart.plots[0].series[i].sizes = Array(repeating: 1, count: chart.categories.count)
+                }
+            }
             if kind.isXY, chart.categories.contains(where: { Double($0) == nil }) {
                 chart.categories = chart.categories.indices.map { String($0 + 1) }
             }
@@ -72,6 +78,9 @@ extension Chart {
         for plot in plots.indices {
             for series in plots[plot].series.indices {
                 plots[plot].series[series].values.append(nil)
+                if plots[plot].kind.isXY, !plots[plot].series[series].xValues.isEmpty {
+                    plots[plot].series[series].xValues = plots[plot].series[series].xValues.paddedTo(categories.count - 1) + [Double(next)]
+                }
                 // A new bubble is as big as the series' others are on average.
                 if plots[plot].kind == .bubble {
                     let sizes = plots[plot].series[series].sizes.compactMap(\.self)
@@ -88,6 +97,7 @@ extension Chart {
         for plot in plots.indices {
             for series in plots[plot].series.indices where plots[plot].series[series].values.indices.contains(index) {
                 plots[plot].series[series].values.remove(at: index)
+                if plots[plot].series[series].xValues.indices.contains(index) { plots[plot].series[series].xValues.remove(at: index) }
                 if plots[plot].series[series].sizes.indices.contains(index) { plots[plot].series[series].sizes.remove(at: index) }
                 // A slice's own colour belongs to the slice, which moves up.
                 plots[plot].series[series].pointColors = Dictionary(uniqueKeysWithValues:

@@ -5,6 +5,10 @@ The offline, installable web version of Dazzle: the same Swift engine the Apple 
 - [PLAN.md](PLAN.md): the porting plan and where it stands.
 - [design/](design/): the design system. Rules are in `design/DESIGN.md`.
 
+## Shared engine tests
+
+Run `./test-wasi.sh` from the web directory with Node and the Swift WebAssembly SDK installed. The test target links the portable suites from `DazzleTests`. The runner loads the same English strings as the app. Apple framework and UI tests run in Xcode.
+
 ## Layout
 
 | Folder | What's in it |
@@ -74,3 +78,7 @@ With more than one display (`screen.isExtended`), Play opens the slideshow as Ke
 - **One display, or no popups.** The slideshow plays full screen in this window, and Play › Play in This Window always does. If the browser blocks the popup, the show plays here and says how to allow it.
 
 In Safari and Firefox, which have neither the Window Management API nor fullscreen popups, the audience window opens as an ordinary popup to drag to the projector, and a click on it fills that screen.
+
+## Acknowledgments
+
+Dazzle uses [CryptoSwift](https://github.com/krzyzanowskim/CryptoSwift) for password-protected imports. See the [license](../Web/CryptoSwift-LICENSE.txt).

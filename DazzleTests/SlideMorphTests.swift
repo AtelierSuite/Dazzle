@@ -142,6 +142,76 @@ struct SlideMorphTests {
         #expect(morph.placement(of: pair, progress: 0.75).mix > 0.75)
     }
 
+    @Test func textOptions() throws {
+        for name in ["morphWord", "morphCharacter"] {
+            let choice = try #require(TransitionChoice(named: name))
+            let transition = choice.transition(duration: 1.5)
+            var presentation = Presentation.blank
+            presentation.slides[0].transition = transition
+            presentation.slides[0].isTransitionModified = true
+            presentation.slides[0].isTransitionEffectModified = true
+            presentation.slides[0].isModified = true
+            let pptx = try PPTXWriter.data(from: presentation)
+            let xml = try #require(ZipArchive.entries(in: pptx)["ppt/slides/slide1.xml"])
+            #expect(String(decoding: xml, as: UTF8.self).contains("option=\"\(name == "morphWord" ? "byWord" : "byChar")\""))
+            let key = try #require(KeynoteWriter.fileWrapper(for: presentation).regularFileContents)
+            for copy in [try PPTXReader.presentation(from: pptx), try KeynoteImporter.presentation(from: key)] {
+                let saved = try #require(copy.slides[0].transition)
+                #expect(saved == transition)
+                #expect(TransitionChoice(saved)?.id == name)
+                #expect(saved.played(reduceMotion: true).effect == .fade(throughBlack: false))
+            }
+        }
+    }
+
+    @Test func textMovement() throws {
+        func label(_ text: String) -> SlideShape {
+            var item = shape(2, "Label", width: 360, height: 90)
+            item.fill = Fill.none
+            item.line = LineStyle(fill: Fill.none, width: 0)
+            var run = TextRun(text: text)
+            run.properties.size = 2400
+            item.text = TextBody(paragraphs: [Paragraph(runs: [run])])
+            return item
+        }
+        var presentation = deck([label("AA 👩‍💻 AA")], [label("👩‍💻 AA AA")])
+        func matches(_ mode: SlideTransition.MorphOption) throws -> [SlideMorph.Match] {
+            presentation.slides[1].transition?.morphOption = mode
+            let morph = SlideMorph(from: presentation.slides[0], to: presentation.slides[1])
+            return try #require(morph.pairs.first).matches
+        }
+        let words = try matches(.word)
+        #expect(words.map(\.from.start) == [3, 0, 9])
+        #expect(words.map(\.to.start) == [0, 6, 9])
+        let letters = try matches(.character)
+        #expect(letters.map(\.from.start) == [3, 0, 1, 9, 10])
+        #expect(letters.first?.from.length == 5)
+        var other = label("AA")
+        other.name = "Other"
+        other.shapeID = 3
+        presentation = deck([label("AA")], [other, label("AA")])
+        presentation.slides[1].transition?.morphOption = .word
+        let reserved = SlideMorph(from: presentation.slides[0], to: presentation.slides[1])
+        #expect(reserved.pairs.map { $0.incoming.name } == ["Label"])
+        presentation = deck([label("MMMM          ")], [label("          MMMM")])
+        presentation.slides[1].transition?.morphOption = .word
+        let morph = SlideMorph(from: presentation.slides[0], to: presentation.slides[1])
+        func centre(_ progress: Double) throws -> Double {
+            let context = try #require(CGContext(data: nil, width: 360, height: 90, bitsPerComponent: 8, bytesPerRow: 1440,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.translateBy(x: 0, y: 90)
+            context.scaleBy(x: 1, y: -1)
+            morph.draw(progress: progress, in: context, size: presentation.slideSize.points, presentation: presentation)
+            let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+            let xs = (0..<(360 * 90)).filter { bytes[$0 * 4 + 3] > 180 }.map { $0 % 360 }
+            try #require(xs.count > 100)
+            return Double(xs.reduce(0, +)) / Double(xs.count)
+        }
+        let start = try centre(0), end = try centre(1), middle = try centre(0.5)
+        #expect(end > start + 30)
+        #expect(abs(middle - (start + end) / 2) < 2)
+    }
+
     @Test("A pair is drawn solid on its way, in a colour between its two")
     func drawing() throws {
         let presentation = deck(

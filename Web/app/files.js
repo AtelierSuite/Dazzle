@@ -31,8 +31,8 @@ export const canSaveInPlace = typeof window.showSaveFilePicker === "function";
  * Asks the user for a file to open, or a picture to put in.
  * @returns {Promise<{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle } | null>}
  */
-export async function pickFile({ pictures = false, movies = false } = {}) {
-  const types = pictures ? pictureTypes() : movies ? movieTypes() : openTypes();
+export async function pickFile({ pictures = false, movies = false, audio = false } = {}) {
+  const types = audio ? [{ accept: { "audio/mpeg": [".mp3"], "audio/mp4": [".m4a"], "audio/wav": [".wav"] } }] : pictures ? pictureTypes() : movies ? movieTypes() : openTypes();
   if (typeof window.showOpenFilePicker === "function") {
     try {
       const [handle] = await window.showOpenFilePicker({ types, excludeAcceptAllOption: false, multiple: false });

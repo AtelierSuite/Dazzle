@@ -75,6 +75,27 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        if let document = presentationDocument, document.needsDesign, let window {
+            document.needsDesign = false
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Panel.Theme.Title")
+            let design = NSPopUpButton()
+            design.addItems(withTitles: PresentationTemplate.Design.allCases.map(\.rawValue))
+            let size = NSPopUpButton()
+            size.addItems(withTitles: [String(localized: "SlideSize.Widescreen"), String(localized: "SlideSize.Standard")])
+            let controls = NSStackView(views: [design, size])
+            controls.orientation = .vertical
+            controls.frame.size = controls.fittingSize
+            alert.accessoryView = controls
+            alert.addButton(withTitle: String(localized: "Common.Done"))
+            alert.beginSheetModal(for: window) { [weak self] _ in
+                guard let self, let choice = design.titleOfSelectedItem.flatMap(PresentationTemplate.Design.init(rawValue:)) else { return }
+                do {
+                    let presentation = try choice.make(standard: size.indexOfSelectedItem == 1)
+                    deck.edit { $0 = presentation }
+                } catch { deck.state.errorMessage = error.localizedDescription }
+            }
+        }
         guard let url = presentationDocument?.fileURL else { return }
         identify(url)
         PresentationLibrary.makeCurrent(url, showing: currentSlide)
@@ -122,8 +143,25 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Alert.Error.Title")
         alert.informativeText = message
-        alert.addButton(withTitle: String(localized: "Common.OK"))
-        alert.beginSheetModal(for: window) { [weak self] _ in
+        let copy = deck.conversion
+        if copy != nil {
+            alert.addButton(withTitle: String(localized: "Keynote.Copy"))
+            alert.addButton(withTitle: String(localized: "Common.Cancel"))
+        } else {
+            alert.addButton(withTitle: String(localized: "Common.OK"))
+        }
+        alert.beginSheetModal(for: window) { [weak self] result in
+            self?.deck.conversion = nil
+            if let copy, result == .alertFirstButtonReturn {
+                let document = PresentationDocument()
+                document.needsDesign = false
+                document.deck.presentation = copy
+                document.deck.state.reconcile(with: copy)
+                NSDocumentController.shared.addDocument(document)
+                document.makeWindowControllers()
+                document.showWindows()
+                document.updateChangeCount(.changeDone)
+            }
             self?.isShowingError = false
             self?.deck.state.errorMessage = nil
         }
@@ -181,6 +219,7 @@ extension NSToolbarItem.Identifier {
     static let newSlide = Self("newSlide")
     static let play = Self("play")
     static let insertTextBox = Self("insertTextBox")
+    static let sharePresentation = Self("sharePresentation")
     static let insertShape = Self("insertShape")
     static let insertTable = Self("insertTable")
     static let insertChart = Self("insertChart")
@@ -195,7 +234,7 @@ extension DocumentWindowController: NSToolbarDelegate {
         [
             .toggleSidebar, .sidebarTrackingSeparator, .newSlide, .play, .flexibleSpace,
             .insertTextBox, .insertShape, .insertTable, .insertChart, .insertMedia, .flexibleSpace,
-            .unsupportedFeatures, .notes, .inspectorTrackingSeparator, .toggleInspector,
+            .sharePresentation, .unsupportedFeatures, .notes, .inspectorTrackingSeparator, .toggleInspector,
         ]
     }
 
@@ -219,6 +258,8 @@ extension DocumentWindowController: NSToolbarDelegate {
                                          keyEquivalent: ""))
             item.menu.addItem(CustomShowMenuFiller.item())
             return item
+        case .sharePresentation:
+            return button(identifier, "Toolbar.Share", "square.and.arrow.up", #selector(sharePresentation(_:)))
         case .insertTextBox:
             return button(identifier, "Menu.Insert.TextBox", "character.textbox", #selector(insertTextBox(_:)))
         case .insertShape:

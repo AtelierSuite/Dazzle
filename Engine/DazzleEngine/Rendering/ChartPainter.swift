@@ -185,6 +185,22 @@ public struct ChartPainter {
         public var minimum: Double
         public var maximum: Double
         public var step: Double
+        public var logBase: Double?
+        public var reversed = false
+
+        func configured(for chart: Chart, values: [Double]) -> Scale {
+            var scale = self
+            scale.reversed = chart.reversedValues
+            guard let base = chart.logBase, base >= 2, base <= 1000 else { return scale }
+            let positive = values.filter { $0.isFinite && $0 > 0 }
+            let low = chart.minimum.flatMap { $0 > 0 ? $0 : nil } ?? pow(base, floor(log(positive.min() ?? 1) / log(base)))
+            let high = chart.maximum.flatMap { $0 > low ? $0 : nil } ?? max(low * base, pow(base, ceil(log(positive.max() ?? base) / log(base))))
+            guard low > 0, high.isFinite, high > low else { return scale }
+            scale.minimum = low
+            scale.maximum = high
+            scale.logBase = base
+            return scale
+        }
 
         /// A range from `low` to `high` rounded out to steps of 1, 2 or 5
         /// times a power of ten, about five of them. It takes in zero unless
@@ -208,11 +224,21 @@ public struct ChartPainter {
 
         public var ticks: [Double] {
             guard step > 0, maximum > minimum else { return [minimum] }
+            if let base = logBase, base >= 2, minimum > 0 {
+                let first = ceil(log(minimum) / log(base) - 1e-10)
+                let last = floor(log(maximum) / log(base) + 1e-10)
+                let interval = max(1, ceil((last - first) / 12))
+                return stride(from: first, through: last, by: interval).map { pow(base, $0) }
+            }
             return Array(stride(from: minimum, through: maximum + step / 1_000, by: step))
         }
 
         /// How far along the axis `value` is, from 0 to 1.
-        public func fraction(_ value: Double) -> Double { (value - minimum) / (maximum - minimum) }
+        public func fraction(_ value: Double) -> Double {
+            let t = logBase == nil ? (value - minimum) / (maximum - minimum)
+                : (log(max(value, minimum)) - log(minimum)) / (log(maximum) - log(minimum))
+            return reversed ? 1 - t : t
+        }
     }
 
     /// Whether a plot is drawn against an axis of its own, on the right: a
@@ -250,9 +276,11 @@ public struct ChartPainter {
         if !high.isFinite { high = 0 }
         // Prices all well above zero start from near the lowest, as Office's axes do.
         let fromZero = !(plots.allSatisfy { $0.kind == .stock } && low > 0 && low > high * 5 / 6)
-        return .nice(
+        let scale = Scale.nice(
             low: low, high: high, fixedMinimum: fixed ? chart.minimum : nil, fixedMaximum: fixed ? chart.maximum : nil, fromZero: fromZero
         )
+        guard fixed else { return scale }
+        return scale.configured(for: chart, values: chart.logBase == nil ? [] : plots.flatMap { $0.series.flatMap { $0.values.compactMap(\.self) } })
     }
 
     // MARK: - Columns, bars, lines, areas and stock
@@ -267,6 +295,10 @@ public struct ChartPainter {
         return CGSize(width: depth * 0.8 * side, height: -depth * 0.55 * tilt)
     }
 
+    private func categoryIndex(_ index: Int) -> CGFloat {
+        CGFloat(chart.reversedCategories ? chart.categories.count - 1 - index : index)
+    }
+
     private func categoryPlots(in area: CGRect, canvas: ChartCanvas) {
         let horizontal = chart.kind == .bar
         let primaryPlots = chart.plots.filter { !isSecondary($0) }
@@ -274,12 +306,12 @@ public struct ChartPainter {
         let scale = valueScale(primaryPlots.isEmpty ? chart.plots : primaryPlots, fixed: true)
         let secondary = secondaryPlots.isEmpty ? nil : valueScale(secondaryPlots, fixed: false)
         let isPercent = chart.plots.first?.grouping == .percentStacked && chart.kind.hasGrouping
-        let labels = scale.ticks.map { format($0, percent: isPercent) }
+        let labels = scale.ticks.map { formatted($0, code: chart.valueFormat, percent: isPercent) }
         let labelWidth = (labels.map { canvas.measure($0, size: fontSize) }.max() ?? 0) + fontSize * 0.5
         let secondaryLabels = secondary?.ticks.map { format($0, percent: false) } ?? []
         let secondaryWidth = secondary == nil ? 0 : (secondaryLabels.map { canvas.measure($0, size: fontSize) }.max() ?? 0) + fontSize * 0.5
         let categoryHeight = fontSize * 1.6
-        let categoryNames = chart.categories.map(formatCategory)
+        let categoryNames = chart.categories.indices.map { categoryName($0) }
         var plot = area
         if horizontal {
             let widest = (categoryNames.map { canvas.measure($0, size: fontSize) }.max() ?? 0) + fontSize * 0.6
@@ -345,7 +377,7 @@ public struct ChartPainter {
         let every = horizontal ? 1 : max(Int(ceil((widest + fontSize) / max(band, 1))), 1)
         for (index, name) in categoryNames.enumerated() where index % every == 0 {
             // Bars list their categories from the bottom up, as PowerPoint does.
-            let center = horizontal ? plot.maxY - band * (CGFloat(index) + 0.5) : plot.minX + band * (CGFloat(index) + 0.5)
+            let center = horizontal ? plot.maxY - band * (categoryIndex(index) + 0.5) : plot.minX + band * (categoryIndex(index) + 0.5)
             if horizontal {
                 text(name, in: CGRect(x: area.minX, y: center - fontSize * 0.7, width: plot.minX - area.minX - fontSize * 0.3, height: fontSize * 1.4),
                      size: fontSize, alignment: .right, canvas: canvas)
@@ -430,6 +462,39 @@ public struct ChartPainter {
         return range
     }
 
+    static func barLabelRect(from: CGFloat, to: CGFloat, middle: CGFloat, horizontal: Bool,
+                             position: String?, size: CGSize, depth: CGSize? = nil) -> CGRect {
+        let direction: CGFloat = to < from ? -1 : 1
+        let half = (horizontal ? size.width : size.height) / 2
+        let midpoint = (from + to) / 2
+        let along: CGFloat
+        switch position {
+        case "ctr": along = midpoint
+        case "inBase": along = from + direction * min(abs(to - from) / 2, half + 2)
+        case "inEnd": along = to - direction * min(abs(to - from) / 2, half + 2)
+        default:
+            let shift = horizontal ? depth?.width : depth?.height
+            along = to + direction * (half + 2 + max(0, direction * (shift ?? 0)))
+        }
+        return CGRect(x: (horizontal ? along : middle) - size.width / 2,
+                      y: (horizontal ? middle : along) - size.height / 2, width: size.width, height: size.height)
+    }
+
+    private func pointLabel(_ string: String, at point: CGPoint, radius: CGFloat, centered: Bool = false, canvas: ChartCanvas) {
+        let width = canvas.measure(string, size: fontSize * 0.85) + 2
+        let height = fontSize * 1.2
+        var center = point
+        switch chart.labelPosition ?? (centered ? "ctr" : "t") {
+        case "ctr": break
+        case "l": center.x -= radius + width / 2 + 2
+        case "r": center.x += radius + width / 2 + 2
+        case "b": center.y += radius + height / 2 + 2
+        default: center.y -= radius + height / 2 + 2
+        }
+        text(string, in: CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height),
+             size: fontSize * 0.85, alignment: .center, canvas: canvas)
+    }
+
     private func bars(
         _ plot: Chart.Plot, firstIndex: Int, band: CGFloat, plot rect: CGRect, horizontal: Bool, depth: CGSize?,
         position: (Double) -> CGFloat, canvas: ChartCanvas
@@ -442,8 +507,8 @@ public struct ChartPainter {
         var labels: [(String, CGRect)] = []
         for category in 0..<chart.categories.count {
             let start = horizontal
-                ? rect.maxY - band * CGFloat(category + 1) + barWidth * 0.75
-                : rect.minX + band * CGFloat(category) + barWidth * 0.75
+                ? rect.maxY - band * (categoryIndex(category) + 1) + barWidth * 0.75
+                : rect.minX + band * categoryIndex(category) + barWidth * 0.75
             for (index, series) in plot.series.enumerated() {
                 guard let range = stackedRange(plot, series: index, category: category) else { continue }
                 // Within a category too, the first series is lowest.
@@ -455,12 +520,12 @@ public struct ChartPainter {
                     : CGRect(x: start + barWidth * CGFloat(slot), y: min(from, to), width: barWidth, height: abs(to - from))
                 let color = series.pointColors[category].map { style.color($0) } ?? seriesColor(series, index: firstIndex + index)
                 prisms.append((bar, color))
-                if chart.showsValueLabels, series.values.indices.contains(category), let value = series.values[category] {
-                    let lift = depth.map { min($0.height, 0) } ?? 0
-                    let labelRect = horizontal
-                        ? CGRect(x: bar.maxX + 2 + max(depth?.width ?? 0, 0), y: bar.midY - fontSize * 0.6, width: 80, height: fontSize * 1.2)
-                        : CGRect(x: bar.midX - 40, y: bar.minY - fontSize * 1.3 + lift, width: 80, height: fontSize * 1.2)
-                    labels.append((format(value, percent: false), labelRect))
+                if chart.hasDataLabels, series.values.indices.contains(category), let value = series.values[category] {
+                    let string = label(value, series: series, category: category)
+                    let size = CGSize(width: canvas.measure(string, size: fontSize * 0.85) + 2, height: fontSize * 1.2)
+                    let frame = Self.barLabelRect(from: from, to: to, middle: horizontal ? bar.midY : bar.midX,
+                                                  horizontal: horizontal, position: chart.labelPosition, size: size, depth: depth)
+                    labels.append((string, frame))
                 }
             }
         }
@@ -476,7 +541,7 @@ public struct ChartPainter {
             for prism in prisms { canvas.fill(prism.rect, color: prism.color) }
         }
         for (label, rect) in labels {
-            text(label, in: rect, size: fontSize * 0.85, alignment: horizontal ? .left : .center, canvas: canvas)
+            text(label, in: rect, size: fontSize * 0.85, alignment: .center, canvas: canvas)
         }
     }
 
@@ -508,12 +573,12 @@ public struct ChartPainter {
         for index in order {
             let series = plot.series[index]
             let color = seriesColor(series, index: firstIndex + index)
-            var points: [(CGPoint, Double)] = []
+            var points: [(CGPoint, Double, Int)] = []
             var baseline: [CGPoint] = []
             for category in 0..<chart.categories.count {
                 guard let range = stackedRange(plot, series: index, category: category) else { continue }
-                let x = rect.minX + band * (CGFloat(category) + 0.5)
-                points.append((CGPoint(x: x, y: position(range.to)), series.values[category] ?? 0))
+                let x = rect.minX + band * (categoryIndex(category) + 0.5)
+                points.append((CGPoint(x: x, y: position(range.to)), series.values[category] ?? 0, category))
                 baseline.append(CGPoint(x: x, y: position(range.from)))
             }
             guard !points.isEmpty else { continue }
@@ -545,10 +610,9 @@ public struct ChartPainter {
                 polyline(points.map(\.0), color: color, canvas: canvas)
                 markers(points.map(\.0), color: color, canvas: canvas)
             }
-            if chart.showsValueLabels {
+            if chart.hasDataLabels {
                 for point in points {
-                    text(format(point.1, percent: false), in: CGRect(x: point.0.x - 40, y: point.0.y - fontSize * 1.5, width: 80, height: fontSize * 1.2),
-                         size: fontSize * 0.85, alignment: .center, canvas: canvas)
+                    pointLabel(label(point.1, series: series, category: point.2), at: point.0, radius: fontSize * 0.3, canvas: canvas)
                 }
             }
         }
@@ -584,7 +648,7 @@ public struct ChartPainter {
         // Lines the series draw themselves, which a stock chart's usually don't.
         for (index, series) in plot.series.enumerated() where series.hasLine == true {
             let points = (0..<chart.categories.count).compactMap { category in
-                value(index, category).map { CGPoint(x: rect.minX + band * (CGFloat(category) + 0.5), y: position($0)) }
+                value(index, category).map { CGPoint(x: rect.minX + band * (categoryIndex(category) + 0.5), y: position($0)) }
             }
             polyline(points, color: seriesColor(series, index: firstIndex + index), canvas: canvas)
         }
@@ -592,7 +656,7 @@ public struct ChartPainter {
         let tick = min(band * 0.22, fontSize * 0.8)
         let hasBars = plot.hasUpDownBars && count >= 4
         for category in 0..<chart.categories.count {
-            let x = rect.minX + band * (CGFloat(category) + 0.5)
+            let x = rect.minX + band * (categoryIndex(category) + 0.5)
             let values = (0..<count).compactMap { value($0, category) }
             if plot.hasHighLowLines, let high = values.max(), let low = values.min() {
                 line(from: CGPoint(x: x, y: position(high)), to: CGPoint(x: x, y: position(low)), color: lineColor, width: 1, canvas: canvas)
@@ -632,7 +696,7 @@ public struct ChartPainter {
     private func pie(in area: CGRect, canvas: ChartCanvas) {
         guard let plot = chart.plots.first, let series = plot.series.first else { return }
         let values = series.values.map { max($0 ?? 0, 0) }
-        let radius = min(area.width, area.height) / 2 * 0.92
+        let radius = min(area.width, area.height) / 2 * (chart.labelPosition == "outEnd" ? 0.68 : 0.92)
         let hole = plot.kind == .doughnut ? radius * CGFloat(min(max(plot.holeSize, 10), 90)) / 100 : 0
         slices(values.enumerated().map { ($0, $1) }, center: CGPoint(x: area.midX, y: area.midY), radius: radius, hole: hole,
                start: -.pi / 2, series: series, canvas: canvas)
@@ -661,12 +725,13 @@ public struct ChartPainter {
             slice.closeSubpath()
             // A thin line of the background between slices.
             canvas.draw(slice, fill: colors[index] ?? pointColor(series, at: index), stroke: background, lineWidth: 1, round: false)
-            if chart.showsValueLabels {
+            if chart.hasDataLabels {
+                let outside = chart.labelPosition == "outEnd"
                 let middle = angle + sweep / 2
-                let distance = hole > 0 ? (radius + hole) / 2 : radius * 0.65
+                let distance = outside ? radius * 1.18 : hole > 0 ? (radius + hole) / 2 : radius * 0.65
                 let at = CGPoint(x: center.x + cos(middle) * distance, y: center.y + sin(middle) * distance)
-                text(format(value, percent: false), in: CGRect(x: at.x - 40, y: at.y - fontSize * 0.6, width: 80, height: fontSize * 1.2),
-                     size: fontSize * 0.9, alignment: .center, canvas: canvas, color: .white)
+                text(label(value, series: series, category: index, total: total), in: CGRect(x: at.x - 70, y: at.y - fontSize * 0.6, width: 140, height: fontSize * 1.2),
+                     size: fontSize * 0.9, alignment: .center, canvas: canvas, color: outside ? textColor : .white)
             }
             angle += sweep
         }
@@ -713,10 +778,10 @@ public struct ChartPainter {
         for range in ranges {
             let top = [center] + arc(range.from, range.to)
             canvas.draw(polygon(top), fill: pointColor(series, at: range.index), stroke: background, lineWidth: 1, round: false)
-            if chart.showsValueLabels {
+            if chart.hasDataLabels {
                 let at = CGPoint(x: center.x + cos((range.from + range.to) / 2) * radius * 0.65,
                                  y: center.y + sin((range.from + range.to) / 2) * radius * squash * 0.65)
-                text(format(values[range.index], percent: false), in: CGRect(x: at.x - 40, y: at.y - fontSize * 0.6, width: 80, height: fontSize * 1.2),
+                text(label(values[range.index], series: series, category: range.index, total: total), in: CGRect(x: at.x - 40, y: at.y - fontSize * 0.6, width: 80, height: fontSize * 1.2),
                      size: fontSize * 0.9, alignment: .center, canvas: canvas, color: .white)
             }
         }
@@ -798,32 +863,50 @@ public struct ChartPainter {
         }
     }
 
-    func xValue(_ series: Chart.Series, at index: Int) -> Double {
-        series.xValues.isEmpty ? Double(index + 1) : (series.xValues.indices.contains(index) ? series.xValues[index] ?? 0 : 0)
+    func xValue(_ series: Chart.Series, at index: Int) -> Double? {
+        if !series.xValues.isEmpty {
+            return series.xValues.indices.contains(index) ? series.xValues[index] : nil
+        }
+        guard chart.categories.indices.contains(index) else { return Double(index + 1) }
+        let label = chart.categories[index]
+        guard !label.isEmpty else { return nil }
+        if let number = Double(label), number.isFinite { return number }
+        return Double(index + 1)
     }
 
     private func xyAxes(in area: CGRect, canvas: ChartCanvas) -> XYPlot? {
         let series = chart.allSeries
-        let xs = series.flatMap { series in series.values.indices.map { xValue(series, at: $0) } }
-        let ys = series.flatMap { $0.values.compactMap(\.self) }
+        var xs = [Double]()
+        var ys = [Double]()
+        for item in series {
+            for (index, value) in item.values.enumerated() {
+                guard let value, let x = xValue(item, at: index) else { continue }
+                xs.append(x)
+                ys.append(value)
+            }
+        }
         let xReach = errorBarReach(series, along: .x)
         let yReach = errorBarReach(series, along: .y)
         let xScale = Scale.nice(low: min(xs.min() ?? 0, xReach?.lowerBound ?? .infinity), high: max(xs.max() ?? 1, xReach?.upperBound ?? -.infinity))
         let yScale = Scale.nice(low: min(ys.min() ?? 0, yReach?.lowerBound ?? .infinity), high: max(ys.max() ?? 1, yReach?.upperBound ?? -.infinity),
-                                fixedMinimum: chart.minimum, fixedMaximum: chart.maximum)
-        let labelWidth = (yScale.ticks.map { canvas.measure(format($0, percent: false), size: fontSize) }.max() ?? 0) + fontSize * 0.5
+                                fixedMinimum: chart.minimum, fixedMaximum: chart.maximum).configured(for: chart, values: ys)
+        let labelWidth = (yScale.ticks.map { canvas.measure(formatted($0, code: chart.valueFormat), size: fontSize) }.max() ?? 0) + fontSize * 0.5
         var rect = area
         rect.origin.x += labelWidth
         rect.size.width -= labelWidth
         rect.size.height -= fontSize * 1.6
         guard rect.width > 4, rect.height > 4 else { return nil }
+        if chart.kind == .bubble {
+            let margin = min(rect.width, rect.height) * 0.1
+            rect = rect.insetBy(dx: margin, dy: margin)
+        }
         let plot = XYPlot(rect: rect, x: xScale, y: yScale)
         for tick in yScale.ticks {
             let at = plot.point(xScale.minimum, tick).y
             if chart.showsGridlines {
                 line(from: CGPoint(x: rect.minX, y: at), to: CGPoint(x: rect.maxX, y: at), color: gridColor, width: 0.75, canvas: canvas)
             }
-            text(format(tick, percent: false), in: CGRect(x: area.minX, y: at - fontSize * 0.7, width: labelWidth - fontSize * 0.4, height: fontSize * 1.4),
+            text(formatted(tick, code: chart.valueFormat), in: CGRect(x: area.minX, y: at - fontSize * 0.7, width: labelWidth - fontSize * 0.4, height: fontSize * 1.4),
                  size: fontSize, alignment: .right, canvas: canvas)
         }
         for tick in xScale.ticks {
@@ -840,11 +923,14 @@ public struct ChartPainter {
         for (index, series) in chart.allSeries.enumerated() {
             let color = seriesColor(series, index: index)
             for (pointIndex, value) in series.values.enumerated() {
-                guard let value else { continue }
-                let at = plot.point(xValue(series, at: pointIndex), value)
+                guard let value, let x = xValue(series, at: pointIndex) else { continue }
+                let at = plot.point(x, value)
                 let dot = CGMutablePath()
                 dot.addEllipse(in: CGRect(x: at.x - marker / 2, y: at.y - marker / 2, width: marker, height: marker))
                 canvas.draw(dot, fill: color, stroke: nil, lineWidth: 0, round: false)
+                if chart.hasDataLabels {
+                    pointLabel(label(value, series: series, category: pointIndex), at: at, radius: marker / 2, canvas: canvas)
+                }
             }
         }
         xyAnalysis(plot, canvas: canvas)
@@ -855,7 +941,8 @@ public struct ChartPainter {
         let frame = AnalysisFrame(rect: plot.rect, xRange: plot.x.minimum...plot.x.maximum, yRange: plot.y.minimum...plot.y.maximum, place: plot.point)
         for (index, series) in chart.allSeries.enumerated() where !series.trendlines.isEmpty || !series.errorBars.isEmpty {
             let points = series.values.enumerated().compactMap { pointIndex, value -> (index: Int, x: Double, y: Double)? in
-                value.map { (pointIndex, xValue(series, at: pointIndex), $0) }
+                guard let value, let x = xValue(series, at: pointIndex) else { return nil }
+                return (pointIndex, x, value)
             }
             analysis(series, color: seriesColor(series, index: index), points: points, values: series.values,
                      xValues: series.values.indices.map { xValue(series, at: $0) }, frame: frame, canvas: canvas)
@@ -867,18 +954,26 @@ public struct ChartPainter {
     private func bubbles(in area: CGRect, canvas: ChartCanvas) {
         guard let plot = xyAxes(in: area, canvas: canvas) else { return }
         let settings = chart.plots.first { $0.kind == .bubble } ?? Chart.Plot(kind: .bubble, series: [])
-        let largest = chart.allSeries.flatMap { $0.sizes.compactMap { $0.map(abs) } }.max() ?? 0
+        var largest = 0.0
+        for series in chart.allSeries {
+            for (index, size) in series.sizes.enumerated() {
+                guard let size, size > 0 || settings.showsNegativeBubbles,
+                      series.values.indices.contains(index), series.values[index] != nil, xValue(series, at: index) != nil else { continue }
+                largest = max(largest, abs(size))
+            }
+        }
         guard largest > 0 else { return }
         let fullSize = min(plot.rect.width, plot.rect.height) * 0.25 * CGFloat(min(max(settings.bubbleScale, 0), 300)) / 100
-        var bubbles: [(center: CGPoint, diameter: CGFloat, color: RGBAColor, negative: Bool, value: Double)] = []
+        var bubbles: [(center: CGPoint, diameter: CGFloat, color: RGBAColor, negative: Bool, label: String?)] = []
         for (index, series) in chart.allSeries.enumerated() {
             let color = seriesColor(series, index: index)
             for (pointIndex, value) in series.values.enumerated() {
-                guard let value, series.sizes.indices.contains(pointIndex), let size = series.sizes[pointIndex], size != 0 else { continue }
+                guard let value, let x = xValue(series, at: pointIndex), series.sizes.indices.contains(pointIndex), let size = series.sizes[pointIndex], size != 0 else { continue }
                 if size < 0, !settings.showsNegativeBubbles { continue }
                 let share = abs(size) / largest
                 let diameter = fullSize * CGFloat(settings.sizeIsWidth ? share : share.squareRoot())
-                bubbles.append((plot.point(xValue(series, at: pointIndex), value), diameter, color, size < 0, value))
+                let text = chart.hasDataLabels ? label(value, series: series, category: pointIndex) : nil
+                bubbles.append((plot.point(x, value), diameter, color, size < 0, text))
             }
         }
         // The largest first, so the smaller ones show in front of them.
@@ -891,9 +986,8 @@ public struct ChartPainter {
             } else {
                 canvas.draw(circle, fill: bubble.color, stroke: background, lineWidth: 0.75, round: false)
             }
-            if chart.showsValueLabels {
-                text(format(bubble.value, percent: false), in: CGRect(x: bubble.center.x - 40, y: bubble.center.y - fontSize * 0.6, width: 80, height: fontSize * 1.2),
-                     size: fontSize * 0.85, alignment: .center, canvas: canvas)
+            if let label = bubble.label {
+                pointLabel(label, at: bubble.center, radius: bubble.diameter / 2, centered: true, canvas: canvas)
             }
         }
         xyAnalysis(plot, canvas: canvas)
@@ -1113,6 +1207,41 @@ public struct ChartPainter {
     }
 
     // MARK: - Text
+
+    func formatted(_ value: Double, code: String?, percent: Bool = false) -> String {
+        guard let code, code.lowercased() != "general" else { return format(value, percent: percent) }
+        let pattern = String(code.prefix { $0 != ";" })
+        if let date = Self.date(value, format: pattern) { return date }
+        let percentage = pattern.contains("%")
+        let digits = pattern.firstIndex(of: ".").map { pattern[pattern.index(after: $0)...].prefix { $0 == "0" || $0 == "#" }.count } ?? 0
+        let number = percentage ? value * 100 : value
+        let result = number.formatted(.number.precision(.fractionLength(min(10, digits))))
+        return (pattern.contains("$") ? "$" : "") + result + (percentage ? "%" : "")
+    }
+
+    private func categoryName(_ index: Int) -> String {
+        guard chart.categories.indices.contains(index) else { return "" }
+        let parents = chart.categoryLevels.dropLast().compactMap { level -> String? in
+            level.prefix(index + 1).last { !$0.isEmpty }
+        }
+        return (parents + [formatCategory(chart.categories[index])]).joined(separator: " / ")
+    }
+
+    func label(_ value: Double, series: Chart.Series, category: Int, total: Double? = nil) -> String {
+        var parts: [String] = []
+        if chart.showsSeries { parts.append(series.name) }
+        if chart.showsCategory {
+            if series.xValues.indices.contains(category), let x = series.xValues[category] {
+                parts.append(formatted(x, code: chart.categoryFormat))
+            } else { parts.append(categoryName(category)) }
+        }
+        if chart.showsValueLabels { parts.append(formatted(value, code: chart.labelFormat)) }
+        if chart.showsPercent {
+            let sum = total ?? chart.allSeries.reduce(0.0) { $0 + ($1.values.indices.contains(category) ? ($1.values[category] ?? 0) : 0) }
+            parts.append(formatted(sum == 0 ? 0 : value / sum, code: chart.labelFormat, percent: true))
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: chart.labelSeparator ?? ", ")
+    }
 
     func format(_ value: Double, percent: Bool) -> String {
         if percent { return (value * 100).formatted(.number.precision(.fractionLength(0))) + "%" }

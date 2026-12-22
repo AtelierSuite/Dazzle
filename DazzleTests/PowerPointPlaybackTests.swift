@@ -6,6 +6,149 @@ import Testing
 
 @Suite("Broader PowerPoint playback")
 struct PowerPointPlaybackTests {
+    @Test @MainActor func visibilityButtons() throws {
+        var deck = Presentation.blank
+        let frame = EMURect(x: 0, y: 0, width: 1_270_000, height: 635_000)
+        var button = SlideShape(shapeID: 2, name: "Reveal", kind: .shape, frame: frame)
+        button.link = .other
+        button.source = #"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Reveal"><a:hlinkClick action="ppaction://macro?name=Reveal"/></p:cNvPr></p:nvSpPr></p:sp>"#
+        var answer = SlideShape(shapeID: 3, name: "Answer", kind: .shape, frame: frame)
+        answer.isHidden = true
+        answer.link = .lastSlide
+        let hint = SlideShape(shapeID: 4, name: "Hint", kind: .shape, frame: frame)
+        deck.slides[0].shapes = [button, answer, hint]
+        let body = """
+            With SlideShowWindows(1).View.Slide.Shapes("Answer")
+                .Visible = Not .Visible
+            End With
+            ActivePresentation.Slides(1).Shapes("Hint").Visible = msoFalse
+        """
+        for extra in ["OtherAction", "ActivePresentation.Slides(2).Shapes(\"Hint\").Visible = True",
+                      "SlideShowWindows(1).View.Slide.Shapes(\"Missing\").Visible = True"] {
+            SlideNavigation.apply(SlideNavigation.routines("Sub Reveal()\n\(body)\n\(extra)\nEnd Sub"), in: &deck.slides)
+            #expect(deck.slides[0].visibilityButtons.isEmpty)
+        }
+        SlideNavigation.apply(SlideNavigation.routines("Sub Reveal()\n\(body)\nEnd Sub"), in: &deck.slides)
+        #expect(deck.slides[0].visibilityButtons[2] == [3: .toggle, 4: .hide])
+        #expect(deck.slides[0].editableAnimations.isEmpty)
+        let session = PresentationSession()
+        session.start(deck, title: "Quiz", fromSlide: 0, owner: UUID())
+        defer { session.end() }
+        #expect(!session.trigger(at: CGPoint(x: 200, y: 30)))
+        #expect(session.trigger(at: CGPoint(x: 50, y: 30)))
+        let first = try #require(session.animationFrame(at: Date()))
+        #expect(first.revealed == [3])
+        #expect(session.link(at: CGPoint(x: 50, y: 30)) == .lastSlide)
+        #expect(first.shapes[4]?.opacity == 0)
+        #expect(session.trigger(at: CGPoint(x: 50, y: 30)))
+        let second = try #require(session.animationFrame(at: Date()))
+        #expect(second.shapes[3]?.opacity == 0)
+        #expect(session.link(at: CGPoint(x: 50, y: 30)) != .lastSlide)
+        #expect(second.shapes[4]?.opacity == 0)
+        #expect(session.currentSlide?.shapes[1].isHidden == true)
+        #expect(session.currentSlide?.shapes[2].isHidden == false)
+    }
+
+    @Test @MainActor func macrosAskAndUndoFailures() async throws {
+        let url = try #require(Bundle(for: MacroFixtureBundle.self).url(forResource: "Macros", withExtension: "pptm"))
+        let deck = try PPTXReader.presentation(from: Data(contentsOf: url))
+        let session = PresentationSession()
+        session.start(deck, title: "Quiz.pptm", fromSlide: 0, owner: UUID())
+        defer { session.end() }
+        func click(_ index: Int) throws {
+            let frame = try #require(session.currentSlide?.shapes[index].frame)
+            #expect(session.trigger(at: CGPoint(x: frame.points.midX, y: frame.points.midY)))
+        }
+        func wait(_ condition: () -> Bool) async throws {
+            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(condition())
+        }
+
+        try click(0)
+        try await wait { session.macroPrompt != nil }
+        #expect(session.macroPrompt?.defaultText == "Me")
+        session.answerMacro(button: 1, text: "Neon")
+        try await wait { session.macroPrompt != nil }
+        #expect(session.macroPrompt?.text == "Hi Neon")
+        session.answerMacro(button: 6)
+        try await wait { session.currentSlide?.shapes[0].text?.plainText == "Hello, Neon" }
+        #expect(session.macroPrompt == nil && session.macroFailure == nil)
+
+        try click(1)
+        try await wait { session.macroFailure != nil }
+        #expect(session.currentSlide?.shapes[0].text?.plainText == "Hello, Neon")
+        #expect(deck.slides[0].shapes[0].text?.plainText != "Hello, Neon")
+    }
+
+    @Test func navigationOnly() {
+        let source = """
+        Public Sub Forward()
+        SlideShowWindows(1).View.Next
+        End Sub
+        Sub Home()
+        ActivePresentation.SlideShowWindow.View.GotoSlide 1
+        End Sub
+        Sub Mixed()
+        OtherAction
+        SlideShowWindows(1).View.Exit
+        End Sub
+        """
+        let slides = Presentation.blank.slides
+        let links = SlideNavigation.links(source, slides: slides)
+        #expect(links["forward"] == .nextSlide)
+        #expect(links["home"] == .slide(slides[0].id))
+        #expect(links["mixed"] == nil)
+        let bytes: [UInt8] = [1, 5, 0xb0, 8, 65, 66, 67, 0, 32]
+        #expect(SlideNavigation.expand(bytes[...], limit: 6) == Array("ABCABC".utf8))
+        #expect(SlideNavigation.expand(bytes[...], limit: 5) == nil)
+        #expect(SlideNavigation.expand(bytes.dropLast(), limit: 10) == nil)
+    }
+
+    @Test func groupedNavigationButton() throws {
+        let space = EMURect(points: CGRect(x: 0, y: 0, width: 100, height: 50))
+        var button = SlideShape(shapeID: 3, name: "Next", kind: .shape, frame: space)
+        button.link = .other
+        button.source = #"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Next"><a:hlinkClick action="ppaction://macro?name=Module1.Forward"/></p:cNvPr></p:nvSpPr></p:sp>"#
+        let box = EMURect(points: CGRect(x: 25, y: 40, width: 200, height: 100))
+        var group = SlideShape(shapeID: 2, name: "Controls", kind: .group(.init(childFrame: space, children: [button])), frame: box)
+        group.link = .lastSlide
+        var deck = Presentation.blank
+        deck.slides[0].shapes = [group]
+        SlideNavigation.resolve(["module1.forward": .nextSlide], in: &deck.slides[0].shapes)
+        let areas = SlideRenderer(presentation: deck, slide: deck.slides[0]).linkAreas()
+        #expect(areas.map { $0.1 } == [.nextSlide, .lastSlide])
+        #expect(areas.first?.0 == box.points)
+    }
+
+    @Test func navigationForms() {
+        let slides = Presentation.blank.slides
+        let shows = [CustomShow(id: 7, name: "What's Next", slideIDs: slides.map(\.id))]
+        let source = """
+        Public Sub BeginShow()
+            With Application.SlideShowWindows(1).View
+                .GotoSlide Index:=1, _
+                    ResetSlide:=msoTrue
+            End With
+        End Sub
+        Sub Section()
+            Call ActivePresentation.SlideShowWindow.View.GotoNamedShow("What's Next") ' open section
+        End Sub
+        Sub Finish()
+            Application.SlideShowWindows(1).View.GotoSlide ActivePresentation.Slides.Count
+        End Sub
+        Sub More()
+            With SlideShowWindows(1).View
+                .Next
+                .Last
+            End With
+        End Sub
+        Sub Incomplete()
+            SlideShowWindows(1).View.First
+        """
+        let links = SlideNavigation.links(source, slides: slides, shows: shows)
+        #expect(links == ["beginshow": .slide(slides[0].id), "section": .customShow(7, returns: false), "finish": .lastSlide])
+    }
+
     private func imported(_ behavior: String, category: String = "emph", attributes: String = "", preset: Int = 999) throws -> ShapeAnimation {
         let timing = try XMLLite.parse(Data("""
             <p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
@@ -29,6 +172,158 @@ struct PowerPointPlaybackTests {
     }
     private func appearance(_ animation: ShapeAnimation, time: Double) -> AnimatedAppearance {
         AnimationTimeline(animations: [animation]).frame(begun: 1, elapsed: time, shapes: [shape], slideSize: CGSize(width: 100, height: 100)).shapes[2] ?? AnimatedAppearance()
+    }
+
+    @Test func animatedBuildGeometry() throws {
+        var deck = Presentation.blank
+        deck.slides[0].shapes = [shape]
+        deck.slides[0].areAnimationsModified = true
+        deck.slides[0].isModified = true
+        let effects: [ShapeAnimation.Effect] = [.twirl, .compress, .pop]
+        var actions = effects.flatMap { effect in
+            [ShapeAnimation.Category.entrance, .exit].map {
+                ShapeAnimation(shapeID: 2, category: $0, effect: effect, duration: 1)
+            }
+        }
+        actions.append(ShapeAnimation(shapeID: 2, category: .emphasis, effect: .flip, duration: 1))
+        deck.slides[0].animations = actions
+        let key = try #require(KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let pptx = try PPTXWriter.data(from: deck)
+        let office = try PPTXReader.presentation(from: pptx)
+        let converted = try #require(KeynoteWriter.fileWrapper(for: office).regularFileContents)
+        for saved in [try KeynoteImporter.presentation(from: key), office, try KeynoteImporter.presentation(from: converted)] {
+            let builds = saved.slides[0].animations
+            try #require(builds.map(\.effect) == actions.map(\.effect))
+            #expect(builds.map(\.category) == actions.map(\.category))
+            for (index, build) in builds.enumerated() {
+                let pose = appearance(build, time: 0.5)
+                let end = appearance(build, time: 1)
+                #expect(end.opacity == (build.category == .exit ? 0 : 1))
+                switch index {
+                case 0, 1:
+                    #expect(pose.rotation == 180)
+                    #expect(pose.scale == 0.5)
+                    #expect(pose.opacity == 0.5)
+                    #expect(appearance(build, time: 0.25).rotation == (index == 0 ? 270 : 90))
+                case 2, 3:
+                    #expect(pose.axisScale == CGSize(width: 1.15, height: 1))
+                    #expect(pose.scale == 1)
+                case 4, 5:
+                    #expect(abs(pose.scale - 1.1) < 0.001)
+                    #expect(pose.rotation == 0)
+                default:
+                    #expect(pose.axisScale == CGSize(width: 0, height: 1))
+                    #expect(end.axisScale.width == 1)
+                    #expect(pose.rotation == 0)
+                }
+            }
+        }
+    }
+
+    @Test func shakeAndSwingMotion() throws {
+        var deck = Presentation.blank
+        deck.slides[0].shapes = [shape]
+        deck.slides[0].areAnimationsModified = true
+        deck.slides[0].isModified = true
+        let actions: [ShapeAnimation.Effect] = [.shake, .swing]
+        deck.slides[0].animations = actions.map { effect in
+            var action = ShapeAnimation(shapeID: 2, category: .emphasis, effect: effect, duration: 1)
+            action.repetition = AnimationRepetition(count: 2)
+            return action
+        }
+        let pptx = try PPTXWriter.data(from: deck)
+        let xml = try #require(ZipArchive.entries(in: pptx)["ppt/slides/slide1.xml"])
+        let timing = String(decoding: xml, as: UTF8.self)
+        #expect(timing.contains("#ppt_x+#ppt_w*"))
+        #expect(timing.contains("#ppt_x-#ppt_h*"))
+        #expect(timing.contains("#ppt_y-#ppt_h*"))
+        #expect(timing.components(separatedBy: "<p:animRot ").count == 51)
+        let native = try #require(KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        for saved in [try PPTXReader.presentation(from: pptx), try KeynoteImporter.presentation(from: native)] {
+            let effects = saved.slides[0].animations
+            try #require(effects.map(\.effect) == actions)
+            for action in effects {
+                #expect(action.repetition?.count == 2)
+                #expect(action.duration == 1)
+                #expect(action.rotationBehavior == nil)
+                let end = appearance(action, time: 2)
+                #expect(end.rotation == 0)
+                #expect(end.offset == .zero)
+            }
+            let right = appearance(effects[0], time: 0.0625)
+            #expect(abs(right.offset.width - 11.25) < 0.001)
+            #expect(right.rotation == 0)
+            #expect(right.offset.height == 0)
+            #expect(appearance(effects[0], time: 0.1875).offset.width < 0)
+            for time in [0.125, 0.375, 0.625, 1.125] {
+                let pose = appearance(effects[1], time: time)
+                let radians = pose.rotation * .pi / 180
+                #expect(abs(pose.rotation) > 1)
+                #expect(abs(pose.offset.width + 50 * sin(radians)) < 0.001)
+                #expect(abs(pose.offset.height + 50 - 50 * cos(radians)) < 0.001)
+            }
+        }
+    }
+
+    @Test func bounceMotion() throws {
+        var deck = Presentation.blank
+        deck.slides[0].shapes = [shape]
+        deck.slides[0].areAnimationsModified = true
+        deck.slides[0].isModified = true
+        let categories: [ShapeAnimation.Category] = [.entrance, .emphasis, .exit]
+        deck.slides[0].animations = categories.map { ShapeAnimation(shapeID: 2, category: $0, effect: .bounce, duration: 1) }
+        let data = try PPTXWriter.data(from: deck)
+        let xml = try #require(ZipArchive.entries(in: data)["ppt/slides/slide1.xml"])
+        let timing = String(decoding: xml, as: UTF8.self)
+        let nodes = timing.components(separatedBy: "<p:cTn ").dropFirst().map { $0.prefix { $0 != ">" } }
+        for category in ["entr", "exit"] {
+            let matches = nodes.filter { $0.contains(#"presetID="26""#) && $0.contains("presetClass=\"\(category)\"") }
+            #expect(matches.count == 1)
+        }
+        #expect(timing.contains("#ppt_y-#ppt_h*0.45"))
+        #expect(timing.contains(#"mc:Ignorable="dz""#))
+        #expect(!timing.contains("</p:childTnLst><p:extLst>"))
+        let native = try #require(KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        for saved in [try PPTXReader.presentation(from: data), try KeynoteImporter.presentation(from: native)] {
+            let effects = saved.slides[0].animations
+            try #require(effects.count == 3)
+            #expect(effects.map(\.category) == categories)
+            #expect(effects.allSatisfy { $0.effect == .bounce })
+            #expect(appearance(effects[0], time: 0).offset.height == -100)
+            #expect(appearance(effects[0], time: 0.4).offset.height == 0)
+            #expect(abs(appearance(effects[0], time: 0.56).offset.height + 16) < 0.001)
+            #expect(abs(appearance(effects[1], time: 0.3).offset.height + 45) < 0.001)
+            #expect(appearance(effects[1], time: 0.3).rotation == 0)
+            #expect(appearance(effects[1], time: 1).offset.height == 0)
+            #expect(abs(appearance(effects[2], time: 0.44).offset.height + 16) < 0.001)
+            #expect(appearance(effects[2], time: 1).opacity == 0)
+        }
+    }
+
+    @Test @MainActor func retimedBlink() throws {
+        let keys = """
+        <p:tavLst><p:tav tm="0"><p:val><p:strVal val="hidden"/></p:val></p:tav>
+        <p:tav tm="75000"><p:val><p:strVal val="visible"/></p:val></p:tav></p:tavLst>
+        """
+        var action = try imported(behavior("anim", attributes: "calcmode=\"discrete\" valueType=\"str\"",
+                                           content: keys, property: "style.visibility"), preset: 35)
+        #expect(action.effect == .blink)
+        #expect(appearance(action, time: 0.6).opacity == 0)
+        #expect(appearance(action, time: 0.75).opacity == 1)
+        var deck = Presentation.blank
+        deck.slides[0].shapes = [shape]
+        deck.slides[0].animations = [action]
+        let state = EditorState()
+        state.selectSlide(deck.slides[0].id)
+        state.updateAnimation(action.id, in: &deck) { $0.duration = 2 }
+        #expect(deck.slides[0].animations.first?.source == nil)
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let restored = try #require(saved.slides[0].animations.first)
+        #expect(appearance(restored, time: 1.4).opacity == 0)
+        #expect(appearance(restored, time: 1.5).opacity == 1)
+        #expect(ShapeAnimation(copying: action).blinkKeys == action.blinkKeys)
+        action.effect = .pulse
+        #expect(action.blinkKeys.isEmpty)
     }
 
     @Test("Imported repeat counts and auto-reverse replay cycles rather than stretching one")
@@ -167,3 +462,5 @@ struct PowerPointPlaybackTests {
     }
 
 }
+
+private final class MacroFixtureBundle {}

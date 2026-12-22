@@ -114,7 +114,8 @@ public struct TextRenderer {
     private func layout(
         _ body: TextBody, shape: SlideShape, sources: [SlideShape], in rect: CGRect,
         colorOverride: RGBAColor?, hidesText: Bool, paragraphOpacity: [Int: Double] = [:],
-        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:]
+        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:],
+        hiddenText: [Int: Range<Int>] = [:]
     ) -> Layout? {
         let properties = style.bodyProperties(for: shape, sources: sources)
             .merged(over: body.properties)
@@ -152,7 +153,7 @@ public struct TextRenderer {
         var string = shaped(attributedString(
             body, shape: shape, sources: sources, scale: fontScale, spacingReduction: spacingReduction,
             colorOverride: colorOverride, hidesText: hidesText, paragraphOpacity: paragraphOpacity,
-            colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges
+            colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges, hiddenText: hiddenText
         ))
         let columns = ColumnSet(properties, width: inner.width)
         var framesetter = CTFramesetterCreateWithAttributedString(string)
@@ -175,7 +176,7 @@ public struct TextRenderer {
                 string = shaped(attributedString(
                     body, shape: shape, sources: sources, scale: step.fontScale, spacingReduction: step.lineSpacingReduction,
                     colorOverride: colorOverride, hidesText: hidesText, paragraphOpacity: paragraphOpacity,
-                    colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges
+                    colorChanges: colorChanges, paragraphColorChanges: paragraphColorChanges, hiddenText: hiddenText
                 ))
                 framesetter = CTFramesetterCreateWithAttributedString(string)
                 size = suggestedSize(framesetter, string: string, width: layoutWidth)
@@ -259,7 +260,8 @@ public struct TextRenderer {
         guard let layout = layout(
             body, shape: shape, sources: sources, in: rect, colorOverride: colorOverride, hidesText: hidesText,
             paragraphOpacity: paragraphOpacity, colorChanges: colorChanges,
-            paragraphColorChanges: paragraphAppearances.mapValues { $0.colors[.text] ?? [] }
+            paragraphColorChanges: paragraphAppearances.mapValues { $0.colors[.text] ?? [] },
+            hiddenText: paragraphAppearances.compactMapValues(\.hiddenText)
         ) else {
             return
         }
@@ -298,7 +300,7 @@ public struct TextRenderer {
         for (line, origin, column) in placed {
             inColumn(column) {
                 context.textPosition = origin
-                CTLineDraw(line, context)
+                drawGlyphs(line, at: origin, context: context)
                 drawStackedLetters(in: line, at: origin, context: context)
                 drawEquations(in: line, at: origin, context: context)
                 drawPictureBullets(in: line, at: origin, context: context)
@@ -328,6 +330,39 @@ public struct TextRenderer {
     }
 
     /// Highlighted runs' colour, behind their letters, as tall as the line's letters reach.
+    private static let gradientKey = NSAttributedString.Key("DazzleTextGradient")
+
+    private func drawGlyphs(_ line: CTLine, at origin: CGPoint, context: CGContext) {
+        CTLineDraw(line, context)
+        for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            guard let gradient = attributes[Self.gradientKey.rawValue] as? Fill.Gradient,
+                  let value = attributes[Self.fontKey.rawValue] else { continue }
+            let font = value as! CTFont
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(), &glyphs)
+            CTRunGetPositions(run, CFRange(), &positions)
+            let path = CGMutablePath()
+            for index in glyphs.indices {
+                var transform = CGAffineTransform(translationX: positions[index].x, y: -positions[index].y).scaledBy(x: 1, y: -1)
+                if let letter = CTFontCreatePathForGlyph(font, glyphs[index], &transform) { path.addPath(letter) }
+            }
+            let colors = gradient.stops.map { style.color($0.color).cgColor } as CFArray
+            let stops = gradient.stops.map { CGFloat($0.position) }
+            guard !path.isEmpty, let paint = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: stops) else { continue }
+            context.saveGState()
+            context.translateBy(x: origin.x, y: origin.y)
+            context.scaleBy(x: 1, y: -1)
+            context.addPath(path)
+            context.clip()
+            SlideRenderer.drawGradient(gradient, paint, outline: path, rule: .winding, bounds: path.boundingBoxOfPath,
+                                       context: context, color: { style.color($0) })
+            context.restoreGState()
+        }
+    }
+
     private func drawHighlights(in line: CTLine, origin: CGPoint, context: CGContext) {
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -419,7 +454,7 @@ public struct TextRenderer {
                 context.scaleBy(x: 1, y: -1)
                 context.textMatrix = .identity
                 context.textPosition = .zero
-                CTLineDraw(entry.line, context)
+                drawGlyphs(entry.line, at: .zero, context: context)
                 drawStackedLetters(in: entry.line, at: .zero, context: context)
                 drawEquations(in: entry.line, at: .zero, context: context)
                 drawPictureBullets(in: entry.line, at: .zero, context: context)
@@ -553,6 +588,35 @@ public struct TextRenderer {
                 context.strokePath()
             }
         }
+    }
+
+    func morphBounds(_ parts: [SlideMorph.TextPart], shape: SlideShape) -> [SlideMorph.TextPart: CGRect] {
+        let sources = style.sources(for: shape)
+        guard let body = shape.text,
+              let layout = layout(body, shape: shape, sources: sources, in: Self.textFrame(of: shape), colorOverride: nil, hidesText: false),
+              layout.turn == nil, layout.warp == nil else { return [:] }
+        let groups = Dictionary(grouping: parts, by: \.paragraph)
+        var result: [SlideMorph.TextPart: CGRect] = [:]
+        for (line, origin, column) in lines(of: layout) {
+            guard let run = (CTLineGetGlyphRuns(line) as? [CTRun])?.first else { continue }
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            guard let paragraph = attrs[Self.paragraphIndexKey.rawValue] as? Int, let tokens = groups[paragraph],
+                  let start = attrs[Self.textStartKey.rawValue] as? Int else { continue }
+            let range = CTLineGetStringRange(line)
+            var ascent: CGFloat = 0, descent: CGFloat = 0
+            CTLineGetTypographicBounds(line, &ascent, &descent, nil)
+            for part in tokens {
+                let first = start + part.start, end = first + part.length
+                guard first >= range.location, end <= range.location + range.length else { continue }
+                let x = CTLineGetOffsetForStringIndex(line, first, nil)
+                let right = CTLineGetOffsetForStringIndex(line, end, nil)
+                guard abs(right - x) > 0.01 else { continue }
+                result[part] = CGRect(x: column.origin.x + origin.x + min(x, right),
+                                      y: column.origin.y + column.height - origin.y - ascent,
+                                      width: abs(right - x), height: ascent + descent)
+            }
+        }
+        return result
     }
 
     /// Where each linked run of `body` lies, in slide points, where it
@@ -694,6 +758,7 @@ public struct TextRenderer {
 
     private static let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
     private static let colorKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
+    private static let textStartKey = NSAttributedString.Key("DazzleTextStart")
     private static let paragraphIndexKey = NSAttributedString.Key("DazzleParagraphIndex")
     private static let paragraphKey = NSAttributedString.Key(kCTParagraphStyleAttributeName as String)
     private static let underlineKey = NSAttributedString.Key("DazzleUnderline")
@@ -730,7 +795,8 @@ public struct TextRenderer {
     public func attributedString(
         _ body: TextBody, shape: SlideShape, sources: [SlideShape], scale: Double, spacingReduction: Double,
         colorOverride: RGBAColor?, hidesText: Bool = false, paragraphOpacity: [Int: Double] = [:],
-        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:]
+        colorChanges: [AnimationColorChange.Value] = [], paragraphColorChanges: [Int: [AnimationColorChange.Value]] = [:],
+        hiddenText: [Int: Range<Int>] = [:]
     ) -> NSAttributedString {
         let textColor = hidesText ? RGBAColor(red: 0, green: 0, blue: 0, alpha: 0) : colorOverride
         let result = NSMutableAttributedString()
@@ -786,6 +852,7 @@ public struct TextRenderer {
                 ))
             }
 
+            let textStart = result.length
             for run in paragraph.runs {
                 var runProperties = run.properties.merged(over: properties.defaultRun)
                 // Linked text is drawn in the theme's link colour, underlined, unless it says otherwise.
@@ -841,6 +908,13 @@ public struct TextRenderer {
                     result.addAttribute(Self.colorKey, value: animated.cgColor, range: subrange)
                 }
             }
+            if let hidden = hiddenText[index] {
+                let clipped = hidden.clamped(to: 0..<(result.length - textStart))
+                let span = NSRange(location: textStart + clipped.lowerBound, length: clipped.count)
+                for key in [Self.colorKey, Self.strokeColorKey, Self.underlineColorKey, Self.highlightKey] {
+                    result.addAttribute(key, value: CGColor(gray: 0, alpha: 0), range: span)
+                }
+            }
             // A paragraph not yet built in keeps its place, bullet and all, unseen.
             if let opacity = paragraphOpacity[index], opacity < 1, range.length > 0 {
                 for key in [Self.colorKey, Self.strokeColorKey, Self.underlineColorKey, Self.highlightKey] {
@@ -852,6 +926,7 @@ public struct TextRenderer {
                 }
             }
             if range.length > 0 {
+                result.addAttribute(Self.textStartKey, value: textStart, range: range)
                 result.addAttribute(Self.paragraphIndexKey, value: index, range: range)
                 result.addAttribute(
                     Self.paragraphKey,
@@ -867,6 +942,23 @@ public struct TextRenderer {
     /// complex script set in `run`'s complex-script typeface, at the same
     /// size and weight.
     private func string(_ text: String, run: RunProperties, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        if run.capitalization == "small", let value = attributes[Self.fontKey] {
+            let font = value as! CTFont
+            let smaller = CTFontCreateCopyWithAttributes(font, CTFontGetSize(font) * 0.8, nil, nil)
+            var normal = run
+            normal.capitalization = nil
+            let result = NSMutableAttributedString(string: "")
+            var start = text.startIndex
+            while start < text.endIndex {
+                let lower = text[start].isLowercase
+                let end = text[start...].firstIndex { $0.isLowercase != lower } ?? text.endIndex
+                var attrs = attributes
+                if lower { attrs[Self.fontKey] = smaller }
+                result.append(string(String(text[start..<end]).uppercased(), run: normal, attributes: attrs))
+                start = end
+            }
+            return result
+        }
         let stretches = ComplexScript.stretches(in: text)
         guard !stretches.isEmpty, let latin = attributes[Self.fontKey] else { return NSAttributedString(string: text, attributes: attributes) }
         let result = NSMutableAttributedString(string: text, attributes: attributes)
@@ -895,6 +987,13 @@ public struct TextRenderer {
             Self.fontKey: font,
             Self.colorKey: color.cgColor,
         ]
+        if colorOverride == nil {
+            if run.fill == Fill.none { attributes[Self.colorKey] = CGColor(gray: 0, alpha: 0) }
+            if case .gradient(let gradient)? = run.fill {
+                attributes[Self.gradientKey] = gradient
+                attributes[Self.colorKey] = CGColor(gray: 0, alpha: 0)
+            }
+        }
         if let underline = run.underline, underline != .none {
             attributes[Self.underlineKey] = underline.rawValue
             if let underlineColor = run.underlineColor {
@@ -913,7 +1012,7 @@ public struct TextRenderer {
         }
         if case .line(let width, let outlineColor) = run.outline, width > 0 {
             // CoreText strokes by a percentage of the font size; negative fills the letters too.
-            attributes[Self.strokeWidthKey] = NSNumber(value: -EMU.points(width) / Double(size) * 100)
+            attributes[Self.strokeWidthKey] = NSNumber(value: (run.fill == Fill.none ? 1 : -1) * EMU.points(width) / Double(size) * 100)
             attributes[Self.strokeColorKey] = (colorOverride ?? style.color(outlineColor)).cgColor
         }
         // Prompts and text laid out unseen cast no shadow, and show no highlight.

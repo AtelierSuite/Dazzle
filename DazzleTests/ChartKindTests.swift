@@ -218,6 +218,61 @@ final class RecordingCanvas: ChartCanvas {
 @Suite("Chart kinds")
 @MainActor
 struct ChartKindTests {
+    @Test(arguments: Chart.Kind.insertable)
+    func insertAndSave(_ kind: Chart.Kind) throws {
+        var deck = Presentation.blank
+        let editor = EditorState()
+        editor.selectSlide(deck.slides[0].id)
+        editor.insertChart(kind, in: &deck)
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        guard case .chart(let chart?) = saved.slides[0].shapes.last?.kind else { Issue.record("Chart missing"); return }
+        #expect(chart.kind == kind)
+        #expect(!chart.allSeries.isEmpty)
+        #expect(ChartWriter.workbookPath(of: chart, in: saved) != nil)
+    }
+
+    @Test("Category names and formatted percentages share a label")
+    func pieLabels() throws {
+        let series = ChartKindFixture.series(0, "Sales", [1, 3], labels: ["A", "B"])
+        let part = ChartKindFixture.part("""
+            <c:pieChart>\(series)<c:dLbls><c:numFmt formatCode="0.0%"/><c:dLblPos val="outEnd"/>
+            <c:showCatName val="1"/><c:showSerName val="1"/><c:showPercent val="1"/></c:dLbls></c:pieChart>
+            """)
+        let chart = try #require(Chart(path: "test", data: part))
+        let deck = Presentation.blank
+        let painter = ChartPainter(chart: chart, style: SlideStyleContext(presentation: deck, slide: deck.slides[0]))
+        let label = painter.label(1, series: try #require(chart.allSeries.first), category: 0, total: 4)
+        #expect(label.contains("Sales, A, 25"))
+        #expect(label.hasSuffix("%"))
+        #expect(chart.labelPosition == "outEnd")
+    }
+
+    @Test("Column and bar labels follow the data end even on reversed axes")
+    func barLabels() {
+        func frame(_ position: String, horizontal: Bool = false, reverse: Bool = false) -> CGRect {
+            ChartPainter.barLabelRect(from: reverse ? 100 : 0, to: reverse ? 0 : 100, middle: 40,
+                                      horizontal: horizontal, position: position, size: CGSize(width: 20, height: 10))
+        }
+        #expect(frame("inBase").minY == 2)
+        #expect(frame("inEnd").maxY == 98)
+        #expect(frame("ctr").midY == 50)
+        #expect(frame("outEnd", reverse: true).maxY == -2)
+        #expect(frame("inBase", horizontal: true, reverse: true).maxX == 98)
+        #expect(frame("outEnd", horizontal: true).minX == 102)
+    }
+
+    @Test("Logarithmic axes place powers of the base at equal distances in reverse order")
+    func reversedAxis() throws {
+        let series = ChartKindFixture.series(0, "Sales", [1, 10, 100])
+        let axes = #"<c:valAx><c:scaling><c:logBase val="10"/><c:orientation val="maxMin"/></c:scaling></c:valAx>"#
+        let chart = try #require(Chart(path: "test", data: ChartKindFixture.part("<c:lineChart>\(series)</c:lineChart>", axes: axes)))
+        let scale = ChartPainter.Scale.nice(low: 1, high: 100).configured(for: chart, values: [1, 10, 100])
+        #expect(scale.ticks == [1, 10, 100])
+        #expect(scale.fraction(1) == 1)
+        #expect(abs(scale.fraction(10) - 0.5) < 0.001)
+        #expect(scale.fraction(100) == 0)
+    }
+
     private func chart(_ data: Data) throws -> Chart {
         try #require(Chart(path: "ppt/charts/chart1.xml", data: data))
     }
@@ -319,6 +374,16 @@ struct ChartKindTests {
         #expect(chart.allSeries.map(\.xValues) == [[0.7, 1.8, 2.6, 3.4], [0.7, 1.8, 2.6, 3.4]])
         #expect(chart.plots[0].bubbleScale == 60)
         #expect(chart.plots[0].sizeIsWidth)
+    }
+
+    @Test("Missing X coordinates leave a gap without affecting bubble sizes")
+    func missingCoordinates() throws {
+        var data = try chart(ChartKindFixture.bubble())
+        data.plots[0].series[0].xValues[1] = nil
+        let sizes = draw(data).paths.filter { $0.1 != nil }.map(\.0.boundingBox.width).sorted()
+        #expect(sizes.count == 7)
+        data.plots[0].series[0].sizes[1] = 10000
+        #expect(draw(data).paths.filter { $0.1 != nil }.map(\.0.boundingBox.width).sorted() == sizes)
     }
 
     @Test("Bubbles are sized by area, or by width, and scaled")
@@ -492,9 +557,9 @@ struct ChartKindTests {
 
     @Test("Only the kinds a chart can be made as are offered, and a chart's own besides")
     func choices() {
-        #expect(Chart.Kind.insertable.count == 7)
-        #expect(Chart.Kind.column.choices == Chart.Kind.insertable)
-        #expect(Chart.Kind.radar.choices.last == .radar)
+        #expect(Chart.Kind.insertable.count == 20)
+        #expect(Chart.Kind.column.choices == Chart.Kind.insertable.filter { !$0.isExtended })
+        #expect(Chart.Kind.radar.choices.contains(.radar))
         for kind in Chart.Kind.allCases { #expect(!kind.label.isEmpty) }
     }
 

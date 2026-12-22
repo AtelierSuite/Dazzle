@@ -106,6 +106,11 @@ public final class ImageCache: @unchecked Sendable {
         let size = min(1 << Int(log2(Double(requested - 1)).rounded(.down) + 1), ImageCache.fallbackMaxPixelSize)
         let key = "\(path)#\(data.count)#\(data.hashValue)#\(size)"
         if let cached = cached(key) { return cached }
+        if ["wmf", "emf"].contains((path as NSString).pathExtension.lowercased()),
+           let image = Metafile(data)?.image(size: size) {
+            add(image, forKey: key)
+            return image
+        }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

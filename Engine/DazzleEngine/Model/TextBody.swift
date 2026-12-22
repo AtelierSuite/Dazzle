@@ -470,7 +470,17 @@ public struct RunProperties: Equatable, Hashable, Sendable {
     public var strike: StrikeStyle?
     /// `a:uFill`, or failing that `a:uLn`'s fill: the underline's own colour, where it isn't the text's.
     public var underlineColor: DrawingColor?
-    public var color: DrawingColor?
+    public var fill: Fill?
+    public var color: DrawingColor? {
+        get {
+            switch fill {
+            case .solid(let color)?: color
+            case .gradient(let gradient)?: gradient.stops.first?.color
+            default: nil
+            }
+        }
+        set { fill = newValue.map(Fill.solid) }
+    }
     /// A typeface name, or a theme font such as `+mn-lt`.
     public var latinFont: String?
     public var eastAsianFont: String?
@@ -530,12 +540,7 @@ public struct RunProperties: Equatable, Hashable, Sendable {
         baseline = element.attribute("baseline").flatMap(Int.init)
         spacing = element.attribute("spc").flatMap(Int.init)
         capitalization = element.attribute("cap").flatMap { $0 == "none" ? nil : $0 }
-        if let fill = element.firstChild(named: "solidFill") {
-            color = DrawingColor.first(in: fill)
-        } else if let gradient = element.firstChild(named: "gradFill") {
-            // Gradient text is drawn in its first colour.
-            color = DrawingColor.first(in: gradient.firstChild(named: "gsLst")?.firstChild(named: "gs"))
-        }
+        fill = Fill.parse(in: element, image: { _ in nil })
         latinFont = element.firstChild(named: "latin")?.attribute("typeface")
         eastAsianFont = element.firstChild(named: "ea")?.attribute("typeface")
         complexScriptFont = element.firstChild(named: "cs")?.attribute("typeface")
@@ -555,7 +560,7 @@ public struct RunProperties: Equatable, Hashable, Sendable {
         result.underline = underline ?? base.underline
         result.strike = strike ?? base.strike
         result.underlineColor = underlineColor ?? base.underlineColor
-        result.color = color ?? base.color
+        result.fill = fill ?? base.fill
         result.latinFont = latinFont ?? base.latinFont
         result.eastAsianFont = eastAsianFont ?? base.eastAsianFont
         result.complexScriptFont = complexScriptFont ?? base.complexScriptFont

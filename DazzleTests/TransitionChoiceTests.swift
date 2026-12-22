@@ -12,18 +12,22 @@ struct TransitionChoiceTests {
             var presentation = Presentation.blank
             let state = EditorState()
             state.reconcile(with: presentation)
-            state.setTransition(choice.transition(direction: .up, duration: 1.5), in: &presentation)
+            let direction: SlideTransition.Direction = choice.availableDirections.contains(.up) ? .up : .right
+            state.setTransition(choice.transition(direction: direction, duration: 1.5), in: &presentation)
             #expect(presentation.slides[0].shownTransition.flatMap(TransitionChoice.init) == choice)
             let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
             let read = try #require(saved.slides[0].shownTransition, "\(choice.id)")
             #expect(TransitionChoice(read) == choice, "\(choice.id)")
             #expect(read.duration == 1.5, "\(choice.id)")
-            if choice.hasDirection { #expect(read.travelDirection == .up, "\(choice.id)") }
+            if choice.hasDirection { #expect(read.travelDirection == direction, "\(choice.id)") }
         }
     }
 
     @Test("Choices have names of their own in every language")
-    func labels() {
+    func labels() throws {
+        #if os(WASI)
+        try loadWebTestStrings()
+        #endif
         let labels = TransitionChoice.all.map(\.label)
         #expect(Set(labels).count == labels.count)
         for choice in TransitionChoice.all {

@@ -17,11 +17,18 @@ struct SlideshowView: View {
                 AudienceControls(session: session)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if session.isRehearsing, !session.hasExternalDisplay, let start = session.startedAt {
+                Text(start, style: .timer).monospacedDigit().fixedSize().padding(8)
+                    .background(.ultraThinMaterial, in: Capsule()).padding().allowsHitTesting(false)
+            }
+        }
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(action: handleKey)
         .statusBarHidden()
         .preferredColorScheme(.dark)
+        .modifier(MacroAlerts(session: session))
     }
 
     /// Arrows, space and return step through, as presentation clickers send.
@@ -38,11 +45,51 @@ struct SlideshowView: View {
         case .end:
             session.go(toPosition: session.slideCount - 1)
         default:
-            // "B" blacks the screen, as it does in PowerPoint and Keynote.
-            guard press.characters.lowercased() == "b" || press.characters == "." else { return .ignored }
-            session.toggleBlank()
+            guard press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            switch press.characters.lowercased() {
+            case "c": session.showsCamera.toggle()
+            case "n": session.next()
+            case "p": session.previous()
+            case "q": session.end()
+            case "b", ".", "w": session.toggleBlank()
+            default: return .ignored
+            }
         }
         return .handled
+    }
+}
+
+/// What a macro asks, and why one failed.
+private struct MacroAlerts: ViewModifier {
+    var session: PresentationSession
+    @State private var text = ""
+    @Environment(\.openURL) private var openURL
+
+    func body(content: Content) -> some View {
+        content
+            .alert(session.macroPrompt?.title ?? "", isPresented: .constant(session.macroPrompt != nil), presenting: session.macroPrompt) { prompt in
+                if prompt.defaultText != nil {
+                    TextField("", text: $text)
+                }
+                ForEach(prompt.buttons, id: \.self) { button in
+                    Button(button.title, role: button == .cancel ? .cancel : nil) {
+                        if button == .ok, let link = prompt.link { openURL(link) }
+                        session.answerMacro(button: button.rawValue, text: button == .ok ? text : nil)
+                    }
+                }
+            } message: { prompt in
+                Text(prompt.text)
+            }
+            .onChange(of: session.macroPrompt) { text = session.macroPrompt?.defaultText ?? "" }
+            .alert(
+                MacroExecutionResult.failureTitle,
+                isPresented: Binding(get: { session.macroFailure != nil }, set: { if !$0 { session.dismissMacroFailure() } }),
+                presenting: session.macroFailure
+            ) { _ in
+                Button("Common.OK") { session.dismissMacroFailure() }
+            } message: { failure in
+                Text(failure)
+            }
     }
 }
 
@@ -61,13 +108,14 @@ private struct AudienceControls: View {
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 30).onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    guard session.tool == .off, abs(value.translation.width) > abs(value.translation.height) else { return }
                     if value.translation.width < 0 { session.next() } else { session.previous() }
                 }
             )
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
                     defer { revealControls() }
+                    guard session.tool == .off else { return }
                     if let presentation = session.presentation,
                        let point = SlideGeometry.slidePoint(value.location, in: size, slideSize: presentation.slideSize.points) {
                         // A video or sound plays or pauses.
@@ -75,6 +123,7 @@ private struct AudienceControls: View {
                             session.media.toggle(media)
                             return
                         }
+                        if session.trigger(at: point) { return }
                         // A link on the slide goes where it leads.
                         if let link = session.link(at: point) {
                             if let url = session.follow(link) { openURL(url) }
@@ -92,13 +141,14 @@ private struct AudienceControls: View {
                     }
                 }
             )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("slideshow")
             .overlay(alignment: .top) {
-                if showsControls { controls.transition(.opacity) }
+                if showsControls || session.tool != .off { controls.transition(.opacity) }
             }
             .animation(.easeInOut(duration: 0.25), value: showsControls)
             .onAppear(perform: revealControls)
             .onDisappear { hideTask?.cancel() }
-            .accessibilityIdentifier("slideshow")
     }
 
     private var controls: some View {
@@ -109,6 +159,9 @@ private struct AudienceControls: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityIdentifier("endSlideshow")
             Spacer()
+            Button("Play.Camera", systemImage: session.showsCamera ? "video.slash" : "video") { session.showsCamera.toggle() }
+                .labelStyle(.iconOnly).frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
+            MarkTools(session: session)
             Text(String(format: String(localized: "Slideshow.Position"), session.position + 1, session.slideCount))
                 .font(.subheadline.monospacedDigit().weight(.medium))
                 .padding(.horizontal, 14)
@@ -182,6 +235,7 @@ struct PresenterView: View {
 
     private var header: some View {
         HStack {
+            MarkTools(session: session)
             Label("Presenter.Connected", systemImage: "display")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -211,13 +265,14 @@ struct PresenterView: View {
                 .overlay {
                     MediaOverlay(slide: slide, slideSize: presentation.slideSize.points, playback: session.media, showsControls: true)
                 }
+                .overlay { SlideMarks(session: session, interactive: true) }
                 .onTapGesture { location in
-                    guard let point = SlideGeometry.slidePoint(location, in: currentSize, slideSize: presentation.slideSize.points) else {
+                    guard session.tool == .off, let point = SlideGeometry.slidePoint(location, in: currentSize, slideSize: presentation.slideSize.points) else {
                         return
                     }
                     if let media = session.mediaShape(at: point) {
                         session.media.toggle(media)
-                    } else if let link = session.link(at: point), let url = session.follow(link) {
+                    } else if !session.trigger(at: point), let link = session.link(at: point), let url = session.follow(link) {
                         openURL(url)
                     }
                 }
@@ -289,6 +344,8 @@ struct PresenterView: View {
                 .labelStyle(.iconOnly)
                 .frame(width: 56, height: 56)
                 .glassEffect(.regular.interactive(), in: .circle)
+                Button("Play.Camera", systemImage: session.showsCamera ? "video.slash" : "video") { session.showsCamera.toggle() }
+                    .labelStyle(.iconOnly).frame(width: 48, height: 48).glassEffect(.regular.interactive(), in: .circle)
                 Button("Slideshow.Next", systemImage: "chevron.forward") { session.next() }
                     .labelStyle(.iconOnly)
                     .font(.title2.weight(.semibold))
@@ -331,7 +388,7 @@ private struct TransitionPlayer: View {
     var showing: PresentationSession.ShowingTransition
     var presentation: Presentation
     var incoming: Slide
-    @State private var pictures: (width: Int, outgoing: CGImage?, incoming: CGImage?)?
+    @State private var pictures: (width: Int, outgoing: CGImage?, incoming: CGImage?, fromBackground: CGImage?, toBackground: CGImage?)?
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -343,7 +400,8 @@ private struct TransitionPlayer: View {
                 context.withCGContext { cgContext in
                     cgContext.scaleBy(x: size.width / slideSize.width, y: size.height / slideSize.height)
                     if let pictures {
-                        frame.draw(in: cgContext, size: slideSize, outgoing: pictures.outgoing, incoming: pictures.incoming)
+                        frame.draw(in: cgContext, size: slideSize, outgoing: pictures.outgoing, incoming: pictures.incoming,
+                                   outgoingBackground: pictures.fromBackground, incomingBackground: pictures.toBackground)
                     } else {
                         frame.draw(in: cgContext, size: slideSize) { content, cgContext in
                             renderer(for: content).draw(in: cgContext, size: slideSize)
@@ -364,10 +422,13 @@ private struct TransitionPlayer: View {
 
     private func renderer(for content: TransitionFrame.Content) -> SlideRenderer {
         var options = SlideRenderer.Options.slideshow
-        options.animation = content == .outgoing ? showing.outgoingFrame : showing.incomingFrame
+        options.animation = content.isOutgoing ? showing.outgoingFrame : showing.incomingFrame
+        options.drawsBackground = !showing.transition.separatesBackground || content.isBackground
         // A Morph draws the shapes the slides share itself.
         if let morph = showing.morph { options.animation = morph.rest(of: content) }
-        return SlideRenderer(presentation: presentation, slide: content == .outgoing ? showing.outgoing : incoming, options: options)
+        var slide = content.isOutgoing ? showing.outgoing : incoming
+        if content.isBackground { slide.shapes = [] }
+        return SlideRenderer(presentation: presentation, slide: slide, options: options)
     }
 
     /// Pictures of both slides at the size they show, drawn once.
@@ -376,9 +437,11 @@ private struct TransitionPlayer: View {
         guard pixels > 0, pictures?.width != pixels else { return }
         func picture(_ content: TransitionFrame.Content) -> CGImage? {
             let renderer = renderer(for: content)
-            return SlideExporter.cgImage(of: renderer.slide, in: presentation, width: pixels, options: renderer.options)
+            return SlideExporter.cgImage(of: renderer.slide, in: presentation, width: pixels, opaque: renderer.options.drawsBackground, options: renderer.options)
         }
-        pictures = (pixels, picture(.outgoing), picture(.incoming))
+        let separate = showing.transition.separatesBackground
+        pictures = (pixels, picture(.outgoing), picture(.incoming),
+                    separate ? picture(.outgoingBackground) : nil, separate ? picture(.incomingBackground) : nil)
     }
 }
 
@@ -396,3 +459,58 @@ enum SlideGeometry {
     }
 }
 
+
+private struct MarkTools: View {
+    let session: PresentationSession
+
+    var body: some View {
+        Menu {
+            Button("Play.Pointer", systemImage: "laser.burst") { session.tool = .laser }
+            Button("ActionBar.Draw", systemImage: "pencil.tip") { session.tool = .pen }
+            Button("Play.Clear", systemImage: "eraser") { session.clearMarks() }
+            Button("Common.Done", systemImage: "checkmark") { session.tool = .off }
+        } label: {
+            Image(systemName: session.tool == .laser ? "laser.burst" : "pencil.tip")
+                .foregroundStyle(session.tool == .off ? Color.white : .red)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }.accessibilityLabel("ActionBar.Draw")
+    }
+}
+
+struct SlideMarks: View {
+    let session: PresentationSession
+    let interactive: Bool
+    @State private var marking = false
+
+    var body: some View {
+        let strokes = session.strokes
+        let pointer = session.pointer
+        GeometryReader { proxy in
+            Canvas { context, size in
+                func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * size.width, y: p.y * size.height) }
+                for stroke in strokes {
+                    var path = Path()
+                    path.addLines(stroke.map(point))
+                    context.stroke(path, with: .color(.red), style: StrokeStyle(lineWidth: size.width / 240, lineCap: .round, lineJoin: .round))
+                }
+                if let pointer {
+                    let p = point(pointer)
+                    let radius = size.width / 110
+                    context.fill(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2)), with: .color(.red))
+                }
+            }
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let p = CGPoint(x: value.location.x / max(proxy.size.width, 1), y: value.location.y / max(proxy.size.height, 1))
+                session.mark(p, starting: !marking)
+                marking = true
+            }.onEnded { _ in
+                session.pointer = nil
+                marking = false
+            })
+        }
+        .clipped()
+        .allowsHitTesting(interactive && session.tool != .off)
+    }
+}

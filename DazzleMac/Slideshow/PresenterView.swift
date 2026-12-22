@@ -116,7 +116,10 @@ final class PresenterView: NSView {
         end.bezelStyle = .push
         end.refusesFirstResponder = true
         end.setAccessibilityIdentifier("endSlideshow")
-        let header = NSStackView(views: [elapsed, NSView(), end])
+        let laser = NSButton(title: String(localized: "Play.Pointer"), target: self, action: #selector(pointer))
+        let pen = NSButton(title: String(localized: "ActionBar.Draw"), target: self, action: #selector(drawPen))
+        let clear = NSButton(title: String(localized: "Play.Clear"), target: self, action: #selector(clearMarks))
+        let header = NSStackView(views: [elapsed, NSView(), laser, pen, clear, end])
 
         func caption(_ key: String.LocalizationValue) -> NSTextField {
             let label = NSTextField(labelWithString: String(localized: key))
@@ -191,6 +194,10 @@ final class PresenterView: NSView {
             controls.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
         ])
     }
+
+    @objc private func pointer() { session.tool = session.tool == .laser ? .off : .laser }
+    @objc private func drawPen() { session.tool = session.tool == .pen ? .off : .pen }
+    @objc private func clearMarks() { session.clearMarks() }
 
     @objc private func end(_ sender: Any?) { session.end() }
     @objc private func previous(_ sender: Any?) { session.previous() }

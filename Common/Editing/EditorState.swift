@@ -40,7 +40,74 @@ enum EditorPanel: String, Identifiable, Hashable {
 @MainActor
 @Observable
 final class EditorState {
-    var selectedSlideID: Slide.ID?
+    var selectedSlideID: Slide.ID? {
+        didSet { if oldValue != selectedSlideID { additionalSlides.removeAll() } }
+    }
+    private(set) var additionalSlides: Set<Slide.ID> = []
+
+    func selectSlides(_ ids: Set<Slide.ID>, primary: Slide.ID) {
+        selectSlide(primary)
+        selectedShapeID = nil
+        additionalSlides = ids.subtracting([primary])
+    }
+
+    func slideIDs(for id: Slide.ID, in presentation: Presentation) -> [Slide.ID] {
+        guard !presentation.isInMasterView, !additionalSlides.isEmpty,
+              id == selectedSlideID || additionalSlides.contains(id) else { return [id] }
+        return presentation.slides.compactMap { $0.id == selectedSlideID || additionalSlides.contains($0.id) ? $0.id : nil }
+    }
+
+    func duplicateSlides(at id: Slide.ID, in presentation: inout Presentation) {
+        for item in slideIDs(for: id, in: presentation).reversed() { duplicateSlide(item, in: &presentation) }
+    }
+
+    func deleteSlides(at id: Slide.ID, in presentation: inout Presentation) {
+        let ids = slideIDs(for: id, in: presentation)
+        guard ids.count < presentation.slides.count else { return }
+        for item in ids { deleteSlide(item, in: &presentation) }
+        additionalSlides.removeAll()
+    }
+
+    func toggleSlidesHidden(at id: Slide.ID, in presentation: inout Presentation) {
+        guard let index = presentation.index(of: id) else { return }
+        let hidden = presentation.slides[index].isHidden
+        for item in slideIDs(for: id, in: presentation) {
+            if let i = presentation.index(of: item), presentation.slides[i].isHidden == hidden { toggleHidden(item, in: &presentation) }
+        }
+    }
+
+    func canStepSlides(at id: Slide.ID, forward: Bool, in presentation: Presentation) -> Bool {
+        guard !presentation.isInMasterView, presentation.index(of: id) != nil else { return false }
+        let edge = forward ? presentation.slides.last : presentation.slides.first
+        return !slideIDs(for: id, in: presentation).contains { $0 == edge?.id }
+    }
+
+    func stepSlides(at id: Slide.ID, forward: Bool, in presentation: inout Presentation) {
+        guard canStepSlides(at: id, forward: forward, in: presentation) else { return }
+        var ids = slideIDs(for: id, in: presentation)
+        if forward { ids.reverse() }
+        for item in ids {
+            if let index = presentation.index(of: item) {
+                moveSlide(item, to: index + (forward ? 1 : -1), in: &presentation)
+            }
+        }
+    }
+
+    func moveSelection(at id: Slide.ID, before gap: Int, in presentation: inout Presentation) {
+        let ids = slideIDs(for: id, in: presentation)
+        let moving = Set(ids)
+        let preceding = presentation.slides.prefix(gap).filter { !moving.contains($0.id) }.count
+        let rest = presentation.slides.filter { !moving.contains($0.id) }
+        guard !presentation.isInMasterView, !rest.isEmpty else { return }
+        let slides = presentation.slides.filter { moving.contains($0.id) }
+        presentation.slides = rest
+        presentation.slides.insert(contentsOf: slides, at: preceding)
+        let neighbour = rest[min(preceding, rest.count - 1)].id
+        for item in ids { presentation.placeSlide(item, inSectionOf: neighbour) }
+        presentation.isStructureModified = true
+        presentation.settleSections()
+    }
+
     /// The shapes selected on the current slide, in the order they were
     /// picked. The last is the one panels act on when only one can be.
     var selectedShapeIDs: [SlideShape.ID] = []
@@ -229,6 +296,7 @@ final class EditorState {
     }
 
     func selectSlide(_ id: Slide.ID?) {
+        additionalSlides.removeAll()
         guard id != selectedSlideID else { return }
         selectedSlideID = id
         selectedShapeID = nil
@@ -239,6 +307,7 @@ final class EditorState {
     /// Keeps the selection pointing at something that exists, after an
     /// undo or a slide's removal.
     func reconcile(with presentation: Presentation) {
+        if !additionalSlides.isEmpty { additionalSlides.formIntersection(presentation.slides.map(\.id)) }
         if presentation.index(of: selectedSlideID) == nil {
             selectedSlideID = presentation.slides.first?.id
         }
@@ -422,7 +491,7 @@ final class EditorState {
             presentation.refreshTemplates()
             return selectSlide(copy.id)
         }
-        let copy = Self.duplicate(of: presentation.slides[index])
+        let copy = presentation.slides[index].duplicated()
         presentation.slides.insert(copy, at: index + 1)
         presentation.isStructureModified = true
         presentation.settleSections()
@@ -597,6 +666,18 @@ final class EditorState {
 
     /// How long the slide stays before the show moves on by itself, or
     /// with `nil`, until tapped. Applied to every slide with `toAll`.
+    func applyTimings(_ timings: [Slide.ID: Double], in presentation: inout Presentation) {
+        var changed = false
+        for index in presentation.slides.indices {
+            guard let seconds = timings[presentation.slides[index].id], seconds.isFinite else { continue }
+            presentation.slides[index].autoAdvanceAfter = min(max(seconds, 0.1), 86_400)
+            presentation.slides[index].isTransitionModified = true
+            presentation.slides[index].isModified = true
+            changed = true
+        }
+        if changed { updateShowSettings(in: &presentation) { $0.usesTimings = true } }
+    }
+
     func setAutoAdvance(_ seconds: Double?, toAll: Bool = false, in presentation: inout Presentation) {
         updateTransitions(toAll: toAll, in: &presentation) { $0.autoAdvanceAfter = seconds }
     }
@@ -608,8 +689,15 @@ final class EditorState {
     /// How the show moves onto the slide; `nil` for straight on. Applied to
     /// every slide with `toAll`.
     func setTransition(_ transition: SlideTransition?, toAll: Bool = false, in presentation: inout Presentation) {
+        var updated = transition
+        if case .preset(let old) = selectedSlide(in: presentation)?.transition?.effect,
+           case .preset(var preset) = updated?.effect, old.kind == preset.kind {
+            if preset.kind == .prism { preset.separatesContent = old.separatesContent }
+            if preset.kind == .glitter { preset.isAlternatePattern = old.isAlternatePattern }
+            updated?.effect = .preset(preset)
+        }
         updateTransitions(toAll: toAll, in: &presentation) { slide in
-            slide.transition = transition
+            slide.transition = updated
             slide.isTransitionEffectModified = true
         }
     }
@@ -640,6 +728,33 @@ final class EditorState {
         return added.first?.id
     }
 
+    func splitTableAnimation(_ id: ShapeAnimation.ID, by selection: Int, in presentation: inout Presentation) {
+        guard let slide = selectedSlide(in: presentation),
+              let animation = slide.editableAnimations.first(where: { $0.id == id }),
+              let shape = slide.shapes.first(where: { $0.shapeID == animation.shapeID }),
+              animation.canSplitTable(shape), case .table(let table) = shape.kind else { return }
+        let unit: ShapeAnimation.TableBuild.Unit
+        let count: Int
+        switch selection {
+        case 1: (unit, count) = (.row, table.rows.count)
+        case 2: (unit, count) = (.column, table.columnWidths.count)
+        case 3: (unit, count) = (.cell, table.rows.reduce(0) { $0 + $1.cells.filter { !$0.isMerged }.count })
+        default: return
+        }
+        guard count > 0 else { return }
+        updateAnimations(in: &presentation) { animations in
+            guard let index = animations.firstIndex(where: { $0.id == id }) else { return }
+            let parts = (0..<count).map { part in
+                var copy = part == 0 ? animation : ShapeAnimation(copying: animation)
+                copy.source = nil
+                copy.tableBuild = .init(unit, index: part)
+                if part > 0 { copy.trigger = .onClick }
+                return copy
+            }
+            animations.replaceSubrange(index...index, with: parts)
+        }
+    }
+
     /// Changes one animation. Changing what it does, rather than when it
     /// starts, means writing it anew, so what was read is let go.
     func updateAnimation(
@@ -649,7 +764,10 @@ final class EditorState {
             guard let index = animations.firstIndex(where: { $0.id == id }) else { return }
             var animation = animations[index]
             change(&animation)
-            if animation.effect != animations[index].effect || animation.duration != animations[index].duration {
+            if animation.effect != animations[index].effect { animation.textDelivery = nil }
+            if animation.duration != animations[index].duration { animation.textDelivery?.interval = nil }
+            if animation.effect != animations[index].effect || animation.duration != animations[index].duration
+                || animation.textDelivery != animations[index].textDelivery {
                 animation.source = nil
             }
             animations[index] = animation
@@ -662,7 +780,7 @@ final class EditorState {
             if !animation.effect.isKind(of: effect) { animation.duration = effect.defaultDuration }
             if animation.effect != effect {
                 animation.scaling = nil
-                animation.opacity = nil
+                animation.opacity = effect == .transparency ? ShapeAnimation.defaultOpacity : nil
                 animation.rotationBehavior = nil
                 animation.colorChange = nil
             }
@@ -680,18 +798,22 @@ final class EditorState {
 
     private func updateAnimations(in presentation: inout Presentation, _ change: (inout [ShapeAnimation]) -> Void) {
         updateSlide(in: &presentation) { slide in
-            let before = slide.animations
-            change(&slide.animations)
-            if slide.animations != before { slide.areAnimationsModified = true }
+            let before = slide.editableAnimations
+            var updated = before
+            change(&updated)
+            if updated != before {
+                slide.editableAnimations = updated
+                slide.areAnimationsModified = true
+            }
         }
     }
 
     /// Plays the slide's animations through on the canvas, one step after another.
     func previewAnimations(in presentation: Presentation) {
-        guard let slide = selectedSlide(in: presentation), !slide.animations.isEmpty else { return }
+        guard let slide = selectedSlide(in: presentation), !slide.editableAnimations.isEmpty else { return }
         animationPreviewTask?.cancel()
         animationPreviewStartedAt = Date()
-        let duration = slide.animationTimeline.playingThroughDuration + 0.6
+        let duration = AnimationTimeline(animations: slide.editableAnimations).playingThroughDuration + 0.6
         guard duration.isFinite else { animationPreviewTask = nil; return }
         animationPreviewTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(duration))
@@ -752,8 +874,8 @@ final class EditorState {
         presentation.slides[index].followConnections(from: slideBefore)
         // Animations go with the shapes they animate.
         let removed = before.subtracting(presentation.slides[index].shapes.flatMap(\.flattened).map(\.shapeID))
-        if presentation.slides[index].animations.contains(where: { removed.contains($0.shapeID) }) {
-            presentation.slides[index].animations.removeAll { removed.contains($0.shapeID) }
+        if !removed.isEmpty, presentation.slides[index].editableAnimations.contains(where: { removed.contains($0.shapeID) || $0.clickShapeID.map(removed.contains) == true }) {
+            presentation.slides[index].editableAnimations.removeAll { removed.contains($0.shapeID) || $0.clickShapeID.map(removed.contains) == true }
             presentation.slides[index].areAnimationsModified = true
         }
         // A master's layouts follow it as it changes.
@@ -785,6 +907,34 @@ final class EditorState {
             x: (slide.width - size.width) / 2, y: (slide.height - size.height) / 2,
             width: size.width, height: size.height
         ))
+    }
+
+    func selectedEquation(in presentation: Presentation) -> MathEquation? {
+        guard !hasMultipleSelection, let paragraphs = selectedShape(in: presentation)?.text?.paragraphs,
+              paragraphs.count == 1, paragraphs[0].runs.count == 1,
+              case .equation(let equation) = paragraphs[0].runs[0].kind else { return nil }
+        return equation
+    }
+
+    func setEquation(_ input: String, in presentation: inout Presentation) {
+        guard !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              selectedSlide(in: presentation)?.canEditShapes == true else { return }
+        let current = selectedEquation(in: presentation)
+        if current?.editingText == input { return }
+        if current == nil { insertTextBox(in: &presentation) }
+        endEditingText()
+        let equation = MathEquation(linear: input)
+        updateSlide(in: &presentation) { slide in
+            guard let index = slide.shapes.firstIndex(where: { $0.id == selectedShapeID }),
+                  var body = slide.shapes[index].text else { return }
+            var properties = body.paragraphs.first?.runs.first?.properties ?? RunProperties()
+            if properties.size == nil { properties.size = 2400 }
+            let run = TextRun(kind: .equation(equation), text: equation.linearText, properties: properties)
+            body.paragraphs[0].runs = [run]
+            slide.shapes[index].text = body
+            slide.shapes[index].isLocked = true
+            slide.shapes[index].edits.insert(.text)
+        }
     }
 
     func insertTextBox(in presentation: inout Presentation) {
@@ -819,7 +969,9 @@ final class EditorState {
                 in: presentation
             )
         )
-        shape.geometry = .preset(preset, adjustments: [:])
+        let camera = preset == "dazzleCamera"
+        if camera { shape.name = "Dazzle.LiveCamera" }
+        shape.geometry = .preset(camera ? "rect" : preset, adjustments: [:])
         shape.style = StyleReferences(element: XMLLite.fragment(
             "<p:style><a:lnRef idx=\"2\"><a:schemeClr val=\"accent1\"><a:shade val=\"15000\"/></a:schemeClr></a:lnRef>"
                 + "<a:fillRef idx=\"1\"><a:schemeClr val=\"accent1\"/></a:fillRef>"
@@ -829,7 +981,7 @@ final class EditorState {
         if isConnector {
             shape.line = LineStyle(fill: .solid(.scheme("accent1")), width: 28_575)
         } else {
-            var paragraph = Paragraph(runs: [])
+            var paragraph = Paragraph(runs: camera ? [TextRun(text: String(localized: "Play.Camera"))] : [])
             paragraph.properties.alignment = .center
             var body = BodyProperties()
             body.anchor = .center
@@ -861,7 +1013,37 @@ final class EditorState {
         insert(shape, in: &presentation)
     }
 
-    /// Adds a video, as its first frame, fitted into the middle of the slide.
+    @discardableResult
+    func insertAudio(_ data: Data, fileExtension: String, narration: Bool = false, in presentation: inout Presentation) -> Bool {
+        let ext = fileExtension.lowercased()
+        guard let slide = selectedSlide(in: presentation), !data.isEmpty, ["mp3", "m4a", "wav"].contains(ext) else { return false }
+        let path = PackagePath.unused(prefix: "ppt/media/media", suffix: "." + ext, taken: presentation.partNames)
+        presentation.addedParts[path] = data
+        let icon = Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABlBMVEUAAAA2dtKUOU1lAAAAAnRSTlMA/1uRIrUAAAC2SURBVHja"
+            + "7ZdBDoAwCATZ/3/aizGVYoVMYzzARZuUARoLq1lbW91E/SXqXyVoBqgWkuUQbC4R7ntVJrit53se4E7sWmQJugOGVY4gBRkMhKy/"
+            + "oiNJpKAAYIUU5AA+8htADjBHXhPkAEHxAUAPFhdfBNiimBzAEim8A0QA1oChu/lnH+J3XyK9C/Q2pvoB7kg7eyLvynwu8MnEZyOf"
+            + "zlwfcIXCNRJXaVwncqXKtfJmtc7/F9r+aQexZAQWz/1v9QAAAABJRU5ErkJggg=="
+        )!
+        let size = CGSize(width: 48, height: 48)
+        let poster = addMedia(PreparedMedia(png: icon, size: size), to: &presentation)
+        var picture = SlideShape.Picture(imagePath: poster)
+        picture.media = SlideShape.Media(kind: .audio, path: path)
+        var shape = SlideShape(shapeID: slide.nextShapeID, name: "Audio \(slide.nextShapeID - 1)", kind: .picture(picture),
+                               frame: centered(size, in: presentation))
+        if narration {
+            picture.media?.isNarration = true
+            picture.media?.playsAutomatically = true
+            picture.media?.hidesWhenNotPlaying = true
+            shape.kind = .picture(picture)
+            shape.frame.x = -shape.frame.width
+            shape.edits.insert(.media)
+        }
+        shape.link = .other
+        insert(shape, in: &presentation)
+        return true
+    }
+
     func insertVideo(_ video: PreparedVideo, in presentation: inout Presentation) {
         guard let slide = selectedSlide(in: presentation) else { return }
         let mediaPath = PackagePath.unused(prefix: "ppt/media/media", suffix: ".mp4", taken: presentation.partNames)
@@ -1143,7 +1325,9 @@ final class EditorState {
     }
 
     func changeTable(_ change: TableChange, in presentation: inout Presentation) {
+        guard let shape = selectedShape(in: presentation), case .table(let before) = shape.kind else { return }
         let position = selectedCell ?? TableCellPosition(row: 0, column: 0)
+        guard before.cell(at: position) != nil else { return }
         var next = position
         updateTable(in: &presentation, resizes: true) { table in
             switch change {
@@ -1166,6 +1350,54 @@ final class EditorState {
             }
         }
         selectCell(next)
+        guard let after = selectedTable(in: presentation),
+              before.rows.count != after.rows.count || before.columnCount != after.columnCount,
+              let effects = selectedSlide(in: presentation)?.editableAnimations,
+              effects.contains(where: { $0.shapeID == shape.shapeID && $0.tableBuild != nil }) else { return }
+        func shift(_ index: Int, row: Bool, span: Int = 1) -> Int? {
+            let delta = row ? after.rows.count - before.rows.count : after.columnCount - before.columnCount
+            let pivot = row ? position.row : position.column
+            if delta == 0 || index < pivot { return index }
+            if index == pivot {
+                if delta < 0 { return span > 1 ? index : nil }
+                if change == .rowBelow || change == .columnRight { return index }
+            }
+            return index + delta
+        }
+        var cellMap: [Int: Int] = [:]
+        if effects.contains(where: { $0.shapeID == shape.shapeID && $0.tableBuild?.unit == .cell }) {
+            var indices: [TableCellPosition: Int] = [:]
+            for (r, row) in after.rows.enumerated() {
+                for (c, cell) in row.cells.enumerated() where !cell.isMerged {
+                    indices[.init(row: r, column: c)] = indices.count
+                }
+            }
+            var index = 0
+            for (r, row) in before.rows.enumerated() {
+                for (c, cell) in row.cells.enumerated() where !cell.isMerged {
+                    if let y = shift(r, row: true, span: cell.rowSpan), let x = shift(c, row: false, span: cell.columnSpan) {
+                        cellMap[index] = indices[.init(row: y, column: x)]
+                    }
+                    index += 1
+                }
+            }
+        }
+        updateAnimations(in: &presentation) { animations in
+            animations = animations.compactMap { animation in
+                guard animation.shapeID == shape.shapeID, let build = animation.tableBuild else { return animation }
+                let index = switch build.unit {
+                case .row: shift(build.index, row: true)
+                case .column: shift(build.index, row: false)
+                case .cell: cellMap[build.index]
+                }
+                guard let index else { return nil }
+                guard index != build.index else { return animation }
+                var result = animation
+                result.tableBuild?.index = index
+                result.source = nil
+                return result
+            }
+        }
     }
 
     /// Turns one of the table style's options, such as its header row or banded columns, on or off.
@@ -1214,11 +1446,21 @@ final class EditorState {
 
     /// Changes the selected chart, writing its part and the cells of its workbook that changed.
     func updateChart(in presentation: inout Presentation, _ change: (inout Chart) -> Void) {
-        guard let shape = selectedShape(in: presentation), shape.isEditable, case .chart(var chart?) = shape.kind, !chart.kind.isExtended,
+        guard let shape = selectedShape(in: presentation), shape.isEditable, case .chart(var chart?) = shape.kind,
               let slideIndex = presentation.index(of: selectedSlideID ?? presentation.slides.first?.id),
               presentation.slides[slideIndex].canEditShapes else { return }
         let before = chart
         change(&chart)
+        if chart.kind.isXY, chart.categories != before.categories {
+            let previous = before.categories.map { Double($0) }
+            let next = chart.categories.map { Double($0) }
+            for p in chart.plots.indices where chart.plots[p].kind.isXY {
+                for i in chart.plots[p].series.indices {
+                    let xs = chart.plots[p].series[i].xValues
+                    if xs.isEmpty || xs == previous { chart.plots[p].series[i].xValues = next }
+                }
+            }
+        }
         guard chart != before else { return }
 
         // A chart part another slide also shows gets a copy of its own first.
@@ -1236,7 +1478,7 @@ final class EditorState {
                 let slidePart = presentation.slides[slideIndex].partName ?? PartImporter.newSlidePart
                 for index in presentation.slides[slideIndex].relationships.indices {
                     let relationship = presentation.slides[slideIndex].relationships[index]
-                    guard relationship.type == OOXML.RelationshipType.chart,
+                    guard [OOXML.RelationshipType.chart, ChartWriter.extendedRelationship].contains(relationship.type),
                           PackagePath.resolve(relationship.target, from: slidePart) == chart.path else { continue }
                     presentation.slides[slideIndex].relationships[index].target = PackagePath.relativeTarget(to: copy, from: slidePart)
                 }
@@ -1245,7 +1487,7 @@ final class EditorState {
         }
 
         let workbook = ChartWriter.workbookPath(of: chart, in: presentation)
-        let patched = workbook.flatMap(presentation.data(at:)).flatMap { ChartWriter.workbook(for: chart, patching: $0) }
+        let patched = workbook.flatMap(presentation.data(at:)).flatMap { ChartWriter.workbook(updating: &chart, patching: $0) }
         guard let data = ChartWriter.data(
             for: chart, original: presentation.data(at: chart.path), keepsReferences: patched != nil || workbook == nil
         ) else { return }
@@ -1260,16 +1502,49 @@ final class EditorState {
     }
 
     /// Adds a chart of `kind`, with PowerPoint's sample data, in the middle of the slide.
+    func selectedModel(in presentation: Presentation) -> Data? {
+        guard let shape = selectedShape(in: presentation), let slide = selectedSlide(in: presentation) else { return nil }
+        return presentation.modelData(for: shape, on: slide)
+    }
+
+    func selectedWorkbook(in presentation: Presentation) -> EmbeddedWorkbook? {
+        guard !hasMultipleSelection, let shape = selectedShape(in: presentation), let slide = selectedSlide(in: presentation),
+              slide.canEditShapes else { return nil }
+        return EmbeddedWorkbook(shape: shape, slide: slide, presentation: presentation)
+    }
+
+    func selectedDiagram(in presentation: Presentation) -> DiagramOutline? {
+        guard !hasMultipleSelection, let shape = selectedShape(in: presentation), let slide = selectedSlide(in: presentation) else { return nil }
+        return DiagramOutline(shape: shape, slide: slide, presentation: presentation)
+    }
+
+    func setDiagram(_ outline: DiagramOutline, in presentation: inout Presentation) {
+        guard var slide = selectedSlide(in: presentation), slide.canEditShapes else { return }
+        let current = selectedDiagram(in: presentation)
+        if current == outline { return }
+        let original = current == nil ? nil : selectedShape(in: presentation)
+        guard let shape = outline.apply(to: &slide, replacing: original, in: &presentation) else { return }
+        updateSlide(in: &presentation) { edited in
+            edited.relationships = slide.relationships
+            if let index = edited.shapes.firstIndex(where: { $0.id == shape.id }) {
+                edited.shapes[index] = shape
+            } else {
+                edited.shapes.append(shape)
+            }
+        }
+        selectedShapeID = shape.id
+    }
+
     func insertChart(_ kind: Chart.Kind, in presentation: inout Presentation) {
         guard let slide = selectedSlide(in: presentation) else { return }
         let taken = presentation.partNames
-        let path = PackagePath.unused(prefix: "ppt/charts/chart", suffix: ".xml", taken: taken)
+        let path = PackagePath.unused(prefix: kind.isExtended ? "ppt/charts/chartEx" : "ppt/charts/chart", suffix: ".xml", taken: taken)
         let workbook = PackagePath.unused(prefix: "ppt/embeddings/Microsoft_Excel_Worksheet", suffix: ".xlsx", taken: taken)
         var chart = Chart.sample(kind, path: path)
         guard let data = ChartWriter.data(for: chart, original: nil, workbookRelationship: "rId1"),
               let contents = ChartWriter.workbook(for: chart) else { return }
         presentation.addedParts[path] = data
-        presentation.addedContentTypes[path] = ChartWriter.contentType
+        presentation.addedContentTypes[path] = kind.isExtended ? ChartWriter.extendedContentType : ChartWriter.contentType
         presentation.addedParts[workbook] = contents
         presentation.addedParts[PackagePath.relationships(of: path)] = Relationship.xml([
             Relationship(id: "rId1", type: OOXML.RelationshipType.package, target: PackagePath.relativeTarget(to: workbook, from: path)),
@@ -1540,6 +1815,21 @@ final class EditorState {
         let index = activeTextRange.flatMap { body.paragraphIndices(in: $0).first } ?? 0
         let paragraph = body.paragraphs.indices.contains(index) ? body.paragraphs[index].properties : ParagraphProperties()
         return paragraph.merged(over: style.paragraphBase(for: shape, sources: style.sources(for: shape), level: paragraph.level ?? 0))
+    }
+
+    func effectiveAnchor(in presentation: Presentation) -> BodyProperties.Anchor {
+        guard let slide = selectedSlide(in: presentation), let shape = selectedShape(in: presentation) else { return .top }
+        let style = SlideStyleContext(presentation: presentation, slide: slide)
+        return style.bodyProperties(for: shape, sources: style.sources(for: shape)).anchor ?? .top
+    }
+
+    func setAnchor(_ anchor: BodyProperties.Anchor, in presentation: inout Presentation) {
+        updateSelectedShapes(edits: [.text], in: &presentation) { shape in
+            guard shape.text != nil || shape.canHoldText else { return }
+            var body = shape.text ?? TextBody(paragraphs: [Paragraph(runs: [])])
+            body.properties.anchor = anchor
+            shape.text = body
+        }
     }
 
     func effectiveAlignment(in presentation: Presentation) -> ParagraphAlignment {
@@ -1893,5 +2183,11 @@ final class EditorState {
                 if slide.shapes[index] != before { slide.shapes[index].edits.formUnion(edits) }
             }
         }
+    }
+}
+
+extension Slide {
+    var cameraFrame: CGRect? {
+        animationTargets.last { $0.name == "Dazzle.LiveCamera" && !$0.isHidden && !$0.frame.points.isEmpty }?.frame.points
     }
 }

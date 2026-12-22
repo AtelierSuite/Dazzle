@@ -85,6 +85,7 @@ struct KeynoteContainerTests {
         }
     }
 
+    #if canImport(SwiftUI)
     @Test("Keynote files open and are saved as Keynote, while new documents are PowerPoint")
     func documentTypes() {
         #expect(DazzleDocument.readableContentTypes.contains(.keynote))
@@ -93,10 +94,48 @@ struct KeynoteContainerTests {
         #expect(DazzleDocument.writableContentTypes.contains(.keynotePackage))
         #expect(DazzleDocument.writableContentTypes.first == .openXMLPresentation)
     }
+    #endif
 }
 
 @Suite("Keynote conversion")
 struct KeynoteConversionTests {
+    @Test("Editable and flipped Keynote motion paths preserve handles and subpath closure")
+    func editableMotion() throws {
+        var writer = ProtoWriter()
+        writer.message(22) { source in
+            source.varint(1, 1)
+            source.message(8) { path in
+                path.message(2) { $0.size(400, 200) }
+                path.message(1) { part in
+                    part.message(1) { node in
+                        node.message(2) { $0.size(0, 0) }
+                        node.message(3) { $0.size(25, 50) }
+                    }
+                    part.message(1) { node in
+                        node.message(1) { $0.size(75, -50) }
+                        node.message(2) { $0.size(100, 0) }
+                    }
+                    part.varint(2, 1)
+                }
+            }
+        }
+        let path = try #require(KeynoteBuilds.motionPath(try ProtoMessage(writer.bytes)))
+        #expect(path.nodes.map(\.kind) == ["M", "1", "2", "C", "L"])
+        #expect(path.nodes[1].point == CGPoint(x: -0.0625, y: 0.25))
+        #expect(path.nodes[2].point == CGPoint(x: -0.1875, y: -0.25))
+        #expect(path.nodes.last?.closes == true)
+        #expect(path.offset(at: 1) == .zero)
+    }
+
+    @Test("Keynote names and direction codes map to playable transitions")
+    func transitionNames() {
+        #expect(KeynoteImporter.transitionEffect("apple:push", direction: 11) == .push(.right))
+        #expect(KeynoteImporter.transitionEffect("apple:slide", direction: 13) == .cover(.down))
+        #expect(KeynoteImporter.transitionEffect("apple:reveal", direction: 14) == .uncover(.up))
+        #expect(KeynoteImporter.transitionEffect("apple:magic-move-implied-motion-path", direction: 0) == .morph)
+        #expect(KeynoteImporter.transitionEffect("apple:pageflip", direction: 12) == .preset(.init(.pageCurlSingle, direction: .left)))
+    }
+
     private let presentation: Presentation
 
     init() throws {
@@ -267,8 +306,10 @@ struct KeynoteConversionTests {
         #expect(effect("In", "apple:drop") == .fly(.top))
         #expect(effect("Out", "apple:fall") == .fly(.bottom))
         #expect(effect("In", "apple:drift") == .float)
-        #expect(effect("In", "apple:typewriter") == .wipe(.left))
-        #expect(effect("In", "apple:twirl") == .zoom)
+        #expect(effect("In", "apple:typewriter") == .appear)
+        #expect(effect("In", "apple:twirl") == .twirl)
+        #expect(effect("Out", "apple:compress") == .compress)
+        #expect(effect("In", "apple:pop") == .pop)
         let blinds = try #require(AnimationFilter("blinds(horizontal)"))
         #expect(effect("In", "apple:blinds") == .filter(blinds, id: 3, subtype: 10))
         let circle = try #require(AnimationFilter("circle(out)"))
@@ -278,8 +319,11 @@ struct KeynoteConversionTests {
         #expect(KeynoteBuilds.effect(type: "Out", name: "apple:shimmer")?.0 == .exit)
 
         #expect(KeynoteBuilds.effect(type: "Action", name: "apple:action-flip")?.0 == .emphasis)
-        #expect(effect("Action", "apple:action-flip") == .spin)
-        #expect(effect("Action", "apple:action-swing") == .teeter)
+        #expect(effect("Action", "apple:action-flip") == .flip)
+        #expect(effect("Action", "apple:action-blink") == .blink)
+        #expect(effect("Action", "apple:action-swing") == .swing)
+        #expect(effect("Action", "apple:action-shake") == .shake)
+        #expect(effect("Action", "apple:action-jiggle") == .teeter)
         #expect(effect("Action", "apple:action-scale") == .growShrink)
 
         // Effects with no counterpart are left to the nearest.
@@ -327,7 +371,7 @@ enum KeynoteFixture {
     /// A one-pixel PNG.
     static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
 
-    static func deck() throws -> Data {
+    static func deck(masked: Bool = false) throws -> Data {
         var objects: [(id: UInt64, type: UInt32, message: ProtoWriter)] = []
         func add(_ id: UInt64, _ type: UInt32, _ build: (inout ProtoWriter) -> Void) {
             var writer = ProtoWriter()
@@ -464,6 +508,12 @@ enum KeynoteFixture {
         add(15, KeynoteType.image) { image in
             image.message(1) { $0.message(1) { $0.geometry(x: 600, y: 300, width: 160, height: 120) } }
             image.reference(11, 900)
+            if masked { image.reference(5, 9999) }
+        }
+        if masked {
+            add(9999, KeynoteType.shape) { mask in
+                mask.message(1) { $0.message(1) { $0.geometry(x: 20, y: 30, width: 80, height: 60) } }
+            }
         }
         add(16, KeynoteType.note) { $0.reference(1, 31) }
         add(31, KeynoteType.storage) { $0.string(3, "Speaker notes") }
@@ -1108,7 +1158,7 @@ extension KeynoteFixture {
                 chart.message(1) { $0.message(1) { $0.geometry(x: 100, y: 100, width: 600, height: 400) } }
                 chart.message(10_000) { info in
                     info.varint(1, type)
-                    info.varint(5, 2)
+                    info.varint(5, type == 99 ? 1 : 2)
                     // Shared x values for the scatter chart.
                     if type == 9 { info.varint(2, 2) }
                     // The chart with no data has no grid.
@@ -1119,7 +1169,13 @@ extension KeynoteFixture {
                             for name in ["A", "B", "C"] { grid.string(2, name) }
                             for row in [[1.0, 2, 3], [4, 5, 6]] {
                                 grid.message(3) { gridRow in
-                                    for value in row { gridRow.message(1) { $0.double(1, value) } }
+                                    for value in row {
+                                        gridRow.message(1) { cell in
+                                            cell.double(type == 99 && value == 5 ? 2 : 1, value)
+                                            if type == 99 { cell.string(90, "Metadata") }
+                                        }
+                                    }
+                                    if type == 99 { gridRow.varint(88, 55) }
                                 }
                             }
                         }
@@ -1147,6 +1203,95 @@ struct KeynoteChartKindTests {
 
     init() throws {
         presentation = try KeynoteImporter.presentation(from: KeynoteFixture.chartsDeck())
+    }
+
+    @Test(arguments: [false, true])
+    @MainActor func editOlderGrid(_ shared: Bool) throws {
+        var objects: [(id: UInt64, type: UInt32, message: ProtoWriter)] = []
+        func add(_ id: UInt64, _ type: UInt32, _ body: (inout ProtoWriter) -> Void) {
+            var fields = ProtoWriter()
+            body(&fields)
+            objects.append((id, type, fields))
+        }
+        add(1, KeynoteType.document) { $0.reference(2, 2) }
+        add(2, KeynoteType.show) { show in
+            show.message(3) { $0.reference(2, 3) }
+            show.message(4) { $0.size(1024, 768) }
+        }
+        add(3, KeynoteType.slideNode) { $0.reference(2, 4) }
+        add(4, KeynoteType.slide) { $0.reference(42, 5); $0.reference(42, 6) }
+        var grid = ProtoWriter()
+        grid.varint(1, 1)
+        grid.string(2, "Sales")
+        grid.string(3, "Jan")
+        grid.string(3, "Feb")
+        grid.message(4) { row in
+            if shared {
+                row.data(1, [8.5, 12.0].flatMap { value in withUnsafeBytes(of: value.bitPattern.littleEndian) { Array($0) } })
+            } else {
+                row.double(1, 8.5)
+                row.double(1, 12)
+            }
+            row.string(80, "keep")
+        }
+        if shared { objects.append((7, 5001, grid)) }
+        for id in [UInt64(5), 6] {
+            add(id, KeynoteType.olderChart) { chart in
+                chart.message(1) { $0.message(1) { $0.geometry(x: id == 5 ? 0 : 500, y: 100, width: 450, height: 300) } }
+                chart.varint(4, 3)
+                chart.message(2) { model in
+                    if shared { model.reference(2, 7) } else { model.data(5, grid.bytes) }
+                }
+            }
+        }
+        let file = try ZipArchive.archive(entries: [("Index/Document.iwa", KeynoteFixture.iwa(objects))])
+        var deck = try KeynoteImporter.presentation(from: file)
+        let state = EditorState()
+        state.selectedSlideID = deck.slides[0].id
+        state.selectedShapeID = deck.slides[0].shapes.first?.id
+        state.updateChart(in: &deck) {
+            $0.categories[0] = "January"
+            $0.plots[0].series[0].name = "Total"
+            $0.plots[0].series[0].values = [nil, -7.5]
+        }
+        let saved = try #require(KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let result = try KeynoteImporter.presentation(from: saved)
+        let archive = try #require(result.keynoteSource?.archive)
+        let model = try #require(archive[5]?.message.message(2))
+        let data = try #require(model.message(5) ?? archive[model.reference(2)]?.message)
+        #expect(data.message(4)?.string(80) == "keep")
+        if shared { #expect(model.reference(2) != 7) }
+        let charts = result.slides[0].shapes.compactMap { shape -> Chart? in
+            if case .chart(let chart) = shape.kind { return chart }
+            return nil
+        }
+        #expect(charts.map(\.categories) == [["January", "Feb"], ["Jan", "Feb"]])
+        #expect(charts.flatMap(\.allSeries).map(\.name) == ["Total", "Sales"])
+        #expect(charts.flatMap(\.allSeries).map(\.values) == [[nil, -7.5], [8.5, 12]])
+    }
+
+    @Test func olderGrid() throws {
+        var writer = ProtoWriter()
+        writer.varint(4, 3)
+        writer.message(2) { model in
+            model.message(5) { grid in
+                grid.varint(1, 2)
+                grid.string(2, "One")
+                grid.string(2, "Two")
+                grid.string(3, "Revenue")
+                grid.message(4) { $0.double(1, 8.5) }
+                grid.message(4) { row in
+                    row.data(1, withUnsafeBytes(of: Double(12).bitPattern.littleEndian) { Array($0) })
+                }
+            }
+        }
+        let archive = try #require(presentation.keynoteSource?.archive)
+        let reader = KeynoteChart(archive: archive, styles: KeynoteStyles(archive: archive))
+        let chart = try #require(reader.chart(try ProtoMessage(writer.bytes), path: "test.xml"))
+        #expect(chart.kind == .line)
+        #expect(chart.categories == ["One", "Two"])
+        #expect(chart.allSeries.first?.name == "Revenue")
+        #expect(chart.allSeries.first?.values == [8.5, 12])
     }
 
     private func chart(_ slide: Int) throws -> Chart? {
@@ -1200,11 +1345,46 @@ struct KeynoteChartKindTests {
         #expect(chart.allSeries.count == 3)
     }
 
-    @Test("Charts Dazzle can't read keep their place as stand-ins")
+    @Test("Editing a recovered chart keeps its original Keynote type, orientation and cell metadata")
+    @MainActor func recoveredChart() throws {
+        var deck = presentation
+        let imported = try #require(try chart(6))
+        #expect(imported.categories == ["A", "B", "C"])
+        #expect(imported.allSeries.map(\.values) == [[1, 2, 3], [4, 5, 6]])
+        let state = EditorState()
+        state.selectedSlideID = deck.slides[6].id
+        state.selectedShapeID = deck.slides[6].shapes[0].id
+        state.updateChart(in: &deck) {
+            $0.categories[2] = "New"
+            $0.plots[0].series[1].name = "Second"
+            $0.plots[0].series[1].values[1] = 12.5
+            $0.plots[0].series[0].values[0] = nil
+        }
+        let data = try #require(KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let saved = try KeynoteImporter.presentation(from: data)
+        let info = try #require(saved.keynoteSource?.archive[162]?.message.message(10_000))
+        #expect(info.int(1) == 99)
+        #expect(info.int(5) == 1)
+        let grid = try #require(info.message(7))
+        #expect(grid.strings(1) == ["One", "Second"])
+        #expect(grid.strings(2) == ["A", "B", "New"])
+        let row = grid.messages(3)[1]
+        #expect(row.int(88) == 55)
+        let cell = row.messages(1)[1]
+        #expect(cell.float(2) == 12.5)
+        #expect(cell.string(90) == "Metadata")
+        let converted = try PPTXReader.presentation(from: PPTXWriter.data(from: saved))
+        for slide in [saved.slides[6], converted.slides[6]] {
+            guard case .chart(let chart?) = slide.shapes.first?.kind else { Issue.record("Lost recovered chart"); return }
+            #expect(chart.allSeries.map(\.values) == [[nil, 2, 3], [4, 12.5, 6]])
+        }
+    }
+
+    @Test("Only a missing grid requires a stand-in")
     func standIns() throws {
-        #expect(try chart(6) == nil)
+        #expect(try chart(6)?.kind == .column)
         #expect(try chart(7) == nil)
-        #expect(presentation.unsupportedFeatures.omissions == [.chartStandIns])
+        #expect(presentation.unsupportedFeatures.omissions == [.chartStandIns, .approximatedCharts])
         #expect(presentation.unsupportedFeatures.features.isEmpty)
     }
 
@@ -1393,6 +1573,9 @@ struct KeynoteTableStructureTests {
     private let presentation: Presentation
 
     init() throws {
+        #if os(WASI)
+        try loadWebTestStrings()
+        #endif
         presentation = try KeynoteImporter.presentation(from: KeynoteFixture.tablesDeck())
     }
 

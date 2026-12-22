@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import DazzleEngine
 import QuartzCore
+import SwiftUI
 
 /// The slide a slideshow is on, fitted and centred on black, its
 /// animations playing as it is clicked through and its videos playing
@@ -15,13 +16,14 @@ final class SlideshowView: NSView {
         case presenter
     }
 
+    private var camera: NSHostingView<LiveCamera>?
     private let session: PresentationSession
     private let role: Role
     private var observing: Observing?
     private var displayLink: CADisplayLink?
     private var playerViews: [SlideShape.ID: PlayerView] = [:]
     /// Pictures of the two slides of the transition playing, at the size shown.
-    private var transitionPictures: (id: UUID, width: Int, outgoing: CGImage?, incoming: CGImage?)?
+    private var transitionPictures: (id: UUID, width: Int, outgoing: CGImage?, incoming: CGImage?, fromBackground: CGImage?, toBackground: CGImage?)?
     /// The ScreenTip of each link on the slide, by the tooltip rectangle over it.
     private var linkTooltips: [NSView.ToolTipTag: String] = [:]
 
@@ -62,6 +64,19 @@ final class SlideshowView: NSView {
     // MARK: - Keeping current
 
     private func refresh() {
+        if role == .audience, session.showsCamera, session.isPresenting, !session.isBlanked {
+            needsLayout = true
+            if camera == nil {
+                let preview = NSHostingView(rootView: LiveCamera())
+                addSubview(preview)
+                camera = preview
+                needsLayout = true
+            }
+        } else {
+            camera?.removeFromSuperview()
+            camera = nil
+        }
+        _ = (session.strokes, session.pointer)
         _ = (session.position, session.builds, session.isBlanked, session.currentSlide, session.transition?.id)
         if session.isAnimating {
             if displayLink == nil {
@@ -86,6 +101,14 @@ final class SlideshowView: NSView {
 
     override func layout() {
         super.layout()
+        let width = bounds.width * 0.23
+        if let box = session.currentSlide?.cameraFrame, let size = session.presentation?.slideSize.points, size.width > 0 {
+            let rect = slideRect
+            let scale = rect.width / size.width
+            camera?.frame = CGRect(x: rect.minX + box.minX * scale, y: rect.minY + box.minY * scale, width: box.width * scale, height: box.height * scale)
+        } else {
+            camera?.frame = CGRect(x: bounds.width - width - 18, y: bounds.height - width * 0.65 - 18, width: width, height: width * 0.65)
+        }
         updatePlayers()
         updateLinkTooltips()
     }
@@ -127,10 +150,19 @@ final class SlideshowView: NSView {
             let frame = shape.frame.points
             // A video set to play full screen fills the screen, on black, while it plays.
             let isFullScreen = media.fullScreenVideo == shape.id
+            view.layer?.setAffineTransform(.identity)
             view.frame = isFullScreen ? bounds : CGRect(
                 x: rect.minX + frame.minX * scale, y: rect.minY + frame.minY * scale,
                 width: frame.width * scale, height: frame.height * scale
             )
+            if !isFullScreen, let layer = view.layer {
+                let x = (0.5 - layer.anchorPoint.x) * layer.bounds.width
+                let y = (0.5 - layer.anchorPoint.y) * layer.bounds.height
+                layer.setAffineTransform(CGAffineTransform(translationX: x, y: y)
+                    .rotated(by: shape.rotation * .pi / 180)
+                    .scaledBy(x: shape.flipsHorizontally ? -1 : 1, y: shape.flipsVertically ? -1 : 1)
+                    .translatedBy(x: -x, y: -y))
+            }
             view.layer?.backgroundColor = isFullScreen ? NSColor.black.cgColor : nil
             if isFullScreen, subviews.last !== view { addSubview(view, positioned: .above, relativeTo: nil) }
             view.isHidden = !media.started.contains(shape.id)
@@ -159,6 +191,23 @@ final class SlideshowView: NSView {
             SlideRenderer(presentation: presentation, slide: slide, options: options).draw(in: context, size: rect.size)
             context.restoreGState()
         }
+        context.saveGState()
+        context.clip(to: rect)
+        context.setStrokeColor(NSColor.systemRed.cgColor)
+        context.setFillColor(NSColor.systemRed.cgColor)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setLineWidth(rect.width / 240)
+        func point(_ p: CGPoint) -> CGPoint { CGPoint(x: rect.minX + p.x * rect.width, y: rect.minY + p.y * rect.height) }
+        for stroke in session.strokes {
+            context.addLines(between: stroke.map(point))
+            context.strokePath()
+        }
+        if let pointer = session.pointer {
+            let radius = rect.width / 110
+            context.fillEllipse(in: CGRect(origin: point(pointer), size: .zero).insetBy(dx: -radius, dy: -radius))
+        }
+        context.restoreGState()
         if role == .presenter { drawMediaButtons(on: slide, in: rect) }
     }
 
@@ -171,23 +220,30 @@ final class SlideshowView: NSView {
         guard slideSize.width > 0, slideSize.height > 0, rect.width > 0 else { return }
         let pixels = Int((rect.width * (window?.backingScaleFactor ?? 2)).rounded())
         if transitionPictures?.id != showing.id || transitionPictures?.width != pixels {
-            func picture(_ slide: Slide, _ frame: AnimationFrame?) -> CGImage? {
+            let separate = showing.transition.separatesBackground
+            func picture(_ slide: Slide, _ frame: AnimationFrame?, background: Bool = false) -> CGImage? {
                 var options = SlideRenderer.Options.slideshow
                 options.animation = frame
-                return SlideExporter.cgImage(of: slide, in: presentation, width: pixels, options: options)
+                var source = slide
+                if background { source.shapes = [] }
+                options.drawsBackground = !separate || background
+                return SlideExporter.cgImage(of: source, in: presentation, width: pixels, opaque: options.drawsBackground, options: options)
             }
             // A Morph draws the shapes the slides share itself.
             transitionPictures = (
                 showing.id, pixels,
                 picture(showing.outgoing, showing.morph.map { $0.rest(of: .outgoing) } ?? showing.outgoingFrame),
-                picture(slide, showing.morph.map { $0.rest(of: .incoming) } ?? showing.incomingFrame)
+                picture(slide, showing.morph.map { $0.rest(of: .incoming) } ?? showing.incomingFrame),
+                separate ? picture(showing.outgoing, nil, background: true) : nil,
+                separate ? picture(slide, nil, background: true) : nil
             )
         }
         let frame = showing.transition.frame(progress: showing.progress(at: Date()), size: slideSize)
         context.saveGState()
         context.translateBy(x: rect.minX, y: rect.minY)
         context.scaleBy(x: rect.width / slideSize.width, y: rect.height / slideSize.height)
-        frame.draw(in: context, size: slideSize, outgoing: transitionPictures?.outgoing, incoming: transitionPictures?.incoming)
+        frame.draw(in: context, size: slideSize, outgoing: transitionPictures?.outgoing, incoming: transitionPictures?.incoming,
+                   outgoingBackground: transitionPictures?.fromBackground, incomingBackground: transitionPictures?.toBackground)
         showing.morph?.draw(progress: showing.progress(at: Date()), in: context, size: slideSize, presentation: presentation)
         context.restoreGState()
     }
@@ -226,7 +282,18 @@ final class SlideshowView: NSView {
         session.end()
     }
 
+    private func mark(_ event: NSEvent, starting: Bool) {
+        let rect = slideRect
+        let location = convert(event.locationInWindow, from: nil)
+        guard rect.contains(location), !session.isBlanked else { session.pointer = nil; return }
+        session.mark(CGPoint(x: (location.x - rect.minX) / rect.width, y: (location.y - rect.minY) / rect.height), starting: starting)
+    }
+
+    override func mouseDown(with event: NSEvent) { mark(event, starting: true) }
+    override func mouseDragged(with event: NSEvent) { mark(event, starting: false) }
+
     override func mouseUp(with event: NSEvent) {
+        if session.tool != .off { session.pointer = nil; return }
         let location = convert(event.locationInWindow, from: nil)
         let rect = slideRect
         if rect.contains(location), rect.width > 0 {
@@ -237,6 +304,7 @@ final class SlideshowView: NSView {
                 session.media.toggle(media)
                 return
             }
+            if session.trigger(at: point) { return }
             // A link on the slide goes where it leads.
             if let link = session.link(at: point) {
                 if let url = session.follow(link) { NSWorkspace.shared.open(url) }

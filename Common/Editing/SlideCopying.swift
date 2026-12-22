@@ -89,7 +89,7 @@ extension EditorState {
         var lastID: Slide.ID?
         for slide in slides {
             let copy = importer.sharesPackage
-                ? Self.duplicate(of: slide)
+                ? slide.duplicated()
                 : Self.imported(slide, from: source, into: presentation, using: &importer)
             presentation.slides.insert(copy, at: position)
             position += 1
@@ -100,43 +100,6 @@ extension EditorState {
         presentation.isStructureModified = true
         presentation.settleSections()
         selectSlide(lastID)
-    }
-
-    /// A copy of a slide within its own presentation: the same XML, the
-    /// same parts, its own notes.
-    static func duplicate(of original: Slide) -> Slide {
-        var copy = Slide(layoutPath: original.layoutPath, relationships: original.relationships, shapes: original.shapes)
-        copy.sourcePart = original.sourcePart
-        copy.background = original.background
-        copy.isHidden = original.isHidden
-        copy.showsMasterShapes = original.showsMasterShapes
-        copy.canEditShapes = original.canEditShapes
-        copy.isBackgroundModified = original.isBackgroundModified
-        copy.hasRemovedShapes = original.hasRemovedShapes
-        copy.autoAdvanceAfter = original.autoAdvanceAfter
-        copy.advancesOnClick = original.advancesOnClick
-        copy.isTransitionModified = original.isTransitionModified
-        copy.transition = original.transition
-        copy.isTransitionEffectModified = original.isTransitionEffectModified
-        copy.transitionSound = original.transitionSound
-        copy.animations = original.animations.map { ShapeAnimation(copying: $0) }
-        let copiedIDs = Dictionary(uniqueKeysWithValues: zip(original.animations.map(\.id), copy.animations.map(\.id)))
-        copy.opaqueAnimationSteps = original.opaqueAnimationSteps.map { step in
-            var step = step
-            step.follows = step.follows.compactMap { copiedIDs[$0] }
-            return step
-        }
-        copy.areAnimationsModified = original.areAnimationsModified
-        // Notes and comments belong to one slide; the copy gets its own notes.
-        copy.relationships.removeAll {
-            $0.type == OOXML.RelationshipType.notesSlide || $0.type == OOXML.RelationshipType.comments
-                || $0.type.hasSuffix("/comments")
-        }
-        copy.notes = original.notes
-        copy.areNotesModified = !original.notes.isEmpty
-        copy.isModified = original.isModified
-        copy.shapes = copy.shapes.map(SlideShape.init(copying:))
-        return copy
     }
 
     /// A copy of the effect whose XML as read names the copy's own
@@ -221,9 +184,9 @@ extension EditorState {
         copy.isTransitionModified = slide.autoAdvanceAfter != nil || !slide.advancesOnClick || copy.isTransitionEffectModified
         // Effects as read may name the other file's parts, such as a sound;
         // those come across with them, and an effect whose parts can't is left out.
-        let animations = slide.animations.compactMap { importedAnimation($0, of: slide, into: &copy, using: &importer) }
-        copy.animations = animations
-        copy.areAnimationsModified = !copy.animations.isEmpty
+        let animations = slide.editableAnimations.compactMap { importedAnimation($0, of: slide, into: &copy, using: &importer) }
+        copy.editableAnimations = animations
+        copy.areAnimationsModified = !animations.isEmpty
         copy.notes = slide.notes
         copy.areNotesModified = !slide.notes.isEmpty
         copy.isModified = true

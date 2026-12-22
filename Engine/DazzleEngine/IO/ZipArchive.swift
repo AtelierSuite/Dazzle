@@ -9,9 +9,8 @@ public enum ZipError: LocalizedError {
     case corruptEntry(String)
     case decompressionFailed(String)
     case compressionFailed(String)
-    /// The file is an OLE compound document: either a password-protected
-    /// presentation or a legacy `.ppt` one. Both look nothing like a ZIP.
-    case protectedOrLegacyPresentation
+    case protectedPresentation
+    case legacyPresentation
     case encryptedEntry(String)
 
     public var errorDescription: String? {
@@ -26,11 +25,10 @@ public enum ZipError: LocalizedError {
             return "Couldn’t decompress “\(name)”."
         case .compressionFailed(let name):
             return "Couldn’t compress “\(name)”."
-        case .protectedOrLegacyPresentation:
-            return """
-                This file looks password-protected, or saved in the older .ppt format. \
-                Dazzle can’t open either one. Remove the password or re-save it as .pptx, then try again.
-                """
+        case .protectedPresentation:
+            return String(localized: "Open.Password", bundle: .engine)
+        case .legacyPresentation:
+            return "This is a legacy PowerPoint presentation. Save it as .pptx, then try again."
         case .encryptedEntry(let name):
             return """
                 The package entry “\(name)” is password-protected. \
@@ -145,7 +143,12 @@ public enum ZipArchive {
     ) throws -> [(path: String, entry: CompressedEntry)] {
         let located: [(record: DirectoryRecord, payload: Range<Int>)] = try data.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
-            guard !bytes.starts(with: compoundFileSignature) else { throw ZipError.protectedOrLegacyPresentation }
+            if bytes.starts(with: compoundFileSignature) {
+                let streams = try CompoundDocument(data).streams
+                if streams["EncryptedPackage"] != nil { throw ZipError.protectedPresentation }
+                if streams["PowerPoint Document"] != nil { throw ZipError.legacyPresentation }
+                throw ZipError.notAnArchive
+            }
             guard let directoryStart = locateCentralDirectory(bytes) else { throw ZipError.notAnArchive }
             var located: [(record: DirectoryRecord, payload: Range<Int>)] = []
             var offset = directoryStart

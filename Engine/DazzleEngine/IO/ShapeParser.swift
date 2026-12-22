@@ -90,6 +90,7 @@ public final class ShapeParser {
             shape.isLocked = true
             return shape
         case "contentPart":
+            if let strokes = ink(element) { return strokes }
             features.insert(.embeddedObjects)
             return SlideShape(
                 shapeID: 0, name: "Ink", kind: .unsupported(String(localized: "Object.Ink", bundle: .engine)), frame: .zero
@@ -97,6 +98,84 @@ public final class ShapeParser {
         default:
             return nil
         }
+    }
+
+    private func ink(_ element: XMLElement) -> SlideShape? {
+        guard let link = element.attribute("id"), let path = target(of: link), let data = parts[path],
+              data.count <= 8_000_000, let root = try? XMLLite.parse(data), root.name == "ink",
+              let id = Self.commonProperties(of: element)?.attribute("id").flatMap(Int.init), id > 0 else { return nil }
+        var shape = SlideShape(shapeID: id, name: "Ink", kind: .shape, frame: .zero)
+        applyTransform(element.firstChild(named: "xfrm"), to: &shape)
+        guard shape.frame.width > 0, shape.frame.height > 0 else { return nil }
+        var pending = [root], traces: [[CGPoint]] = []
+        var color: UInt32 = 0, width = 19050
+        var minX = Double.infinity, minY = Double.infinity, maxX = -Double.infinity, maxY = -Double.infinity
+        var remaining = 100_000
+        while let node = pending.popLast() {
+            if node.name == "brushProperty", let value = node.attribute("value") {
+                switch node.attribute("name") {
+                case "color":
+                    if value.hasPrefix("#"), value.count == 7, let rgb = UInt32(value.dropFirst(), radix: 16) { color = rgb }
+                case "width":
+                    if let size = Double(value), size > 0, size <= 10000 {
+                        let scale: Double = switch node.attribute("units") {
+                        case "mm": 36000
+                        case "cm": 360000
+                        case "pt": 12700
+                        case "px": 9525
+                        default: 360
+                        }
+                        width = Int(min(1_270_000, max(1, size * scale)))
+                    }
+                default: break
+                }
+            }
+            guard node.name == "trace" else { pending.append(contentsOf: node.children.reversed()); continue }
+            var points: [CGPoint] = []
+            var prior = [0.0, 0.0], delta = prior, modes = [0, 0]
+            for pair in node.text.split(separator: ",") {
+                remaining -= 1
+                guard remaining >= 0 else { return nil }
+                let fields = pair.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+                guard fields.count >= 2 else { return nil }
+                for axis in 0...1 {
+                    var token = fields[axis]
+                    if let prefix = token.first, let mode = ["!", "'", "\""].firstIndex(of: String(prefix)) {
+                        modes[axis] = mode
+                        token = token.dropFirst()
+                    }
+                    if token == "*" { continue }
+                    guard let value = Double(token), abs(value) <= 1e9 else { return nil }
+                    switch modes[axis] {
+                    case 0: delta[axis] = value - prior[axis]
+                    case 1: delta[axis] = value
+                    default: delta[axis] += value
+                    }
+                    prior[axis] += delta[axis]
+                    guard abs(prior[axis]) <= 1e10 else { return nil }
+                }
+                minX = min(minX, prior[0]); maxX = max(maxX, prior[0])
+                minY = min(minY, prior[1]); maxY = max(maxY, prior[1])
+                points.append(CGPoint(x: prior[0], y: prior[1]))
+            }
+            if !points.isEmpty { traces.append(points) }
+        }
+        guard !traces.isEmpty else { return nil }
+        let w = max(1, maxX - minX), h = max(1, maxY - minY)
+        var commands: [ShapeGeometry.CustomPath.Command] = []
+        for trace in traces {
+            for (index, point) in trace.enumerated() {
+                let x = maxX == minX ? 0.5 : Double(point.x) - minX
+                let y = maxY == minY ? 0.5 : Double(point.y) - minY
+                commands.append(index == 0 ? .move(x, y) : .line(x, y))
+                if trace.count == 1 { commands.append(.line(x + 0.001, y)) }
+            }
+        }
+        shape.geometry = .custom([.init(width: w, height: h, isFilled: false, isStroked: true, commands: commands)])
+        shape.fill = Fill.none
+        shape.line = LineStyle(fill: .solid(.rgb(color)), width: width)
+        shape.isLocked = true
+        return shape
     }
 
     /// A slide or section zoom's picture leads where the zoom does; each
@@ -188,6 +267,12 @@ public final class ShapeParser {
         let (id, name, nonVisual) = nonVisualProperties(element)
         let blipFill = element.firstChild(named: "blipFill")
         var picture = SlideShape.Picture()
+        for ext in element.firstDescendant(atPath: "nvPicPr/nvPr/extLst")?.children(named: "ext") ?? [] {
+            if let id = ext.firstChild(named: "usdz")?.attribute("embed"),
+               relationships.contains(where: { $0.id == id && $0.type == OOXML.RelationshipType.usdz }) {
+                picture.usdzPath = target(of: id)
+            }
+        }
         if let reference = blipFill?.firstChild(named: "blip")?.attribute("embed") {
             picture.imagePath = target(of: reference)
         }
@@ -380,8 +465,9 @@ public final class ShapeParser {
             return nil
         }
         let drawingPath = findDrawingReference(model).flatMap(target(of:))
-            ?? relationships.first { $0.type == OOXML.RelationshipType.diagramDrawing }
-                .map { PackagePath.resolve($0.target, from: partPath) }
+            ?? (relationships.filter { $0.type.hasSuffix("/diagramData") }.count == 1
+                ? relationships.first { $0.type == OOXML.RelationshipType.diagramDrawing }.map { PackagePath.resolve($0.target, from: partPath) }
+                : nil)
         guard let drawingPath, let drawingPart = parts[drawingPath],
               let drawing = try? XMLLite.parse(drawingPart) else { return nil }
         let drawingParser = ShapeParser(

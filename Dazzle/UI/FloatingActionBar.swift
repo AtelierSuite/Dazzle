@@ -1,5 +1,6 @@
 import DazzleEngine
 import PhotosUI
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// The Liquid Glass bar that floats over the slide, keeping what is added
@@ -7,13 +8,14 @@ import SwiftUI
 struct FloatingActionBar: View {
     @Binding var presentation: Presentation
     @Bindable var state: EditorState
+    @Bindable var menu: DeckMenuState
+    @State private var replacement: PhotosPickerItem?
     /// Lets the panels this bar opens zoom out of the button that opened them.
     var namespace: Namespace.ID
 
     @State private var photo: PhotosPickerItem?
     /// A video being made ready, which takes a moment.
     @State private var isPreparingVideo = false
-    @State private var isPickingTableSize = false
 
     private static let selectionActionsID = "selectionActions"
 
@@ -47,6 +49,68 @@ struct FloatingActionBar: View {
             }
         }
         .frame(height: 60)
+        .sheet(isPresented: $menu.viewingModel) {
+            ModelViewer(data: state.selectedModel(in: presentation), close: { menu.viewingModel = false })
+        }
+        .sheet(isPresented: $menu.recordingNarration) {
+            NarrationRecorder(save: { data in
+                state.insertAudio(data, fileExtension: "m4a", narration: true, in: &presentation)
+            }, close: { menu.recordingNarration = false })
+        }
+        .sheet(isPresented: $menu.editingWorkbook, onDismiss: { menu.workbook = nil }) {
+            WorkbookEditor(workbook: menu.workbook, save: { changes in
+                menu.workbook?.applying(changes, to: &presentation) == true
+            }, close: { menu.editingWorkbook = false })
+        }
+        .sheet(isPresented: $menu.editingDiagram) {
+            DiagramOutlineEditor(draft: menu.diagram, save: { state.setDiagram($0, in: &presentation) },
+                                 close: { menu.editingDiagram = false })
+        }
+        .sheet(isPresented: $menu.editingEquation) {
+            NavigationStack {
+                VStack {
+                    TextField("a^2 + b^2 = c^2", text: $menu.equation).textFieldStyle(.roundedBorder)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text(verbatim: "sum(i=1,n,i^2)    int(0,1,x)    matrix(a,b;c,d)    root(3,x)    frac(x,y)    vec(v)").font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    EquationPreview(input: menu.equation)
+                }
+                .padding()
+                .navigationTitle("Insert.Equation")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Common.Cancel") { menu.editingEquation = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Common.OK") {
+                            state.setEquation(menu.equation, in: &presentation)
+                            menu.editingEquation = false
+                        }.disabled(menu.equation.isEmpty)
+                    }
+                }
+            }.presentationDetents([.medium])
+        }
+        .fileImporter(isPresented: $menu.choosingFile, allowedContentTypes: [.image, .movie, .mp3, .wav, .mpeg4Audio]) { result in
+            do {
+                let url = try result.get()
+                Task {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    await state.insertFile(url, at: nil, into: $presentation)
+                }
+            } catch { state.errorMessage = error.localizedDescription }
+        }
+        .photosPicker(isPresented: $menu.choosingReplacement, selection: $replacement, matching: .images)
+        .onChange(of: replacement) { _, item in
+            guard let item, let id = state.selectedShapeID else { return }
+            replacement = nil
+            Task {
+                guard let data = try? await item.loadTransferable(type: Data.self),
+                      let media = await Task.detached(operation: { PreparedMedia(data: data) }).value else {
+                    state.errorMessage = String(localized: "Error.UnreadablePicture")
+                    return
+                }
+                guard state.selectedShapeID == id else { return }
+                state.replacePicture(with: media, in: &presentation)
+            }
+        }
         .onChange(of: photo) { _, item in
             guard let item else { return }
             photo = nil
@@ -62,6 +126,20 @@ struct FloatingActionBar: View {
                 state.insertTextBox(in: &presentation)
             }
             .accessibilityIdentifier("insertTextBox")
+            action("cube", label: "Model.View") { menu.viewingModel = true }
+            action("mic", label: "Record.Narration") { menu.recordingNarration = true }
+            action("tablecells", label: "Workbook.Title") {
+                menu.workbook = state.selectedWorkbook(in: presentation)
+                menu.editingWorkbook = true
+            }
+            action("point.3.connected.trianglepath.dotted", label: "Insert.Diagram") {
+                menu.diagram = state.selectedDiagram(in: presentation) ?? DiagramOutline()
+                menu.editingDiagram = true
+            }
+            action("function", label: "Insert.Equation") {
+                menu.equation = state.selectedEquation(in: presentation)?.editingText ?? ""
+                menu.editingEquation = true
+            }
             shapeMenu
             tableButton
             chartMenu
@@ -72,6 +150,8 @@ struct FloatingActionBar: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("insertPhoto")
             .accessibilityLabel("ActionBar.Photo")
+            action("folder", label: "Menu.Insert.Choose") { menu.choosingFile = true }
+                .accessibilityIdentifier("insertFile")
             action("pencil.tip.crop.circle", isOn: state.isDrawing, label: "ActionBar.Draw") {
                 state.selectedShapeID = nil
                 state.presentedPanel = nil
@@ -169,6 +249,7 @@ struct FloatingActionBar: View {
 
     private var shapeMenu: some View {
         Menu {
+            Button("Play.Camera", systemImage: "video") { state.insertShape("dazzleCamera", in: &presentation) }
             ForEach(ShapeChoice.all) { choice in
                 Button(choice.label, systemImage: choice.symbol) {
                     state.insertShape(choice.preset, in: &presentation)
@@ -186,16 +267,16 @@ struct FloatingActionBar: View {
     /// A new table, of the size picked in a popover.
     private var tableButton: some View {
         Button {
-            isPickingTableSize = true
+            menu.isPickingTableSize = true
         } label: {
-            ActionSymbol(name: "tablecells", isOn: isPickingTableSize)
+            ActionSymbol(name: "tablecells", isOn: menu.isPickingTableSize)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("insertTable")
         .accessibilityLabel("ActionBar.Table")
-        .popover(isPresented: $isPickingTableSize) {
+        .popover(isPresented: $menu.isPickingTableSize) {
             TableSizePicker { rows, columns in
-                isPickingTableSize = false
+                menu.isPickingTableSize = false
                 state.insertTable(rows: rows, columns: columns, in: &presentation)
             }
             .presentationCompactAdaptation(.popover)

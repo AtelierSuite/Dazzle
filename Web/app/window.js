@@ -150,7 +150,7 @@ export class PresentationWindow {
       t, menu: (ids) => this.slideMenu(ids), sectionMenu: (id) => this.sectionMenu(id),
     });
     this.inspector = new Inspector(this.root.querySelector(".app__inspector"), engine, {
-      t, language, run: (command) => this.run(command), ask: { scaling: () => this.askScaling() },
+      t, language, stage: this.canvas.stage, run: (command) => this.run(command), ask: { scaling: () => this.askScaling() },
     });
     this.slideshow = new Slideshow(this.root, engine, this.media, { t, language });
     this.bindEngine();
@@ -276,6 +276,20 @@ export class PresentationWindow {
       if (button.dataset.command) button.addEventListener("click", () => this.run(button.dataset.command));
       else button.addEventListener("click", () => openMenu(this.toolbarMenu(button.dataset.menu), button, { opener: button }));
     }
+    toolbar.hidden = readSetting("toolbar", "1") === "0";
+    this.toolbarItems = [...toolbar.querySelectorAll(":scope > button, :scope > .app__text-tools")].map((item) => {
+      const key = "toolbar." + (item.dataset.command ?? item.dataset.menu ?? "text");
+      item.toggleAttribute("data-excluded", readSetting(key, "1") === "0");
+      return {
+        label: item.getAttribute("aria-label"),
+        get checked() { return !item.hasAttribute("data-excluded"); },
+        action: () => {
+          const excluded = item.toggleAttribute("data-excluded");
+          writeSetting(key, excluded ? "0" : "1");
+          this.toolbarOverflow.layout();
+        },
+      };
+    });
     this.toolbarOverflow = attachToolbarOverflow(toolbar, { label: t("Toolbar.More"), before: toolbar.querySelector(".app__play") });
   }
 
@@ -421,6 +435,13 @@ export class PresentationWindow {
       rename: { label: t("Menu.File.Rename"), enabled: has, run: () => this.renameDocument() },
       properties: { label: t("Mac.Menu.File.Properties"), enabled: has, run: () => this.showProperties() },
       exportPowerPoint: { label: t("Menu.File.Export.PowerPoint"), enabled: has, run: () => this.exportAs({ key: "pptx", extension: "pptx", mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }) },
+      share: { label: t("Toolbar.Share"), enabled: has && !master && !!navigator.share, run: () => this.sharePresentation() },
+      keynoteCopy: { label: t("Export.Keynote"), enabled: has && !master, run: async () => {
+        await this.flushEdits();
+        const { result, payload } = await this.engine.call("save", { format: "key", keep: true });
+        files.download(payload, result.fileName, result.mime);
+      } },
+      protectedCopy: { label: t("Protect.Copy"), enabled: has && !master, run: () => this.protectedCopy() },
       exportPDF: { label: t("Menu.File.Export.PDF"), enabled: has && !master, run: () => this.showExport("pdf") },
       exportImages: { label: t("Menu.File.Export.Images"), enabled: has && !master, run: () => this.showExport("images") },
       exportMovie: { label: t("Menu.File.Export.Movie"), enabled: has && !master && canMakeMovies, run: () => this.showExport("video") },
@@ -466,9 +487,19 @@ export class PresentationWindow {
       nextSlide: { label: t("Menu.Slide.Next"), shortcut: shortcut("↓", { alt: true }), enabled: has, run: () => this.stepSlide(1) },
       headerFooter: { label: t("Mac.Menu.Slide.HeaderFooter"), enabled: has && !master, run: () => this.showHeaderFooter() },
       theme: { label: t("Mac.Menu.Format.Theme"), enabled: has && !master && this.engine.info?.canEditTheme !== false, run: () => this.showTheme() },
+      viewModel: { label: t("Model.View"), enabled: has, run: () => this.viewModel() },
+      workbook: { label: t("Workbook.Title"), enabled: has, run: () => this.editWorkbook() },
+      diagram: { label: t("Insert.Diagram"), enabled: has, run: () => this.editDiagram() },
+      equation: { label: t("Insert.Equation"), enabled: has, run: () => this.editEquation() },
       insertTextBox: { label: t("Menu.Insert.TextBox"), enabled: has, run: () => this.insert("insertTextBox") },
       insertTable: { label: t("Menu.Insert.Table"), enabled: has, run: () => this.insertTable() },
       insertPicture: { label: t("Menu.Insert.Choose"), shortcut: shortcut("I", { shift: true }), enabled: has, run: () => this.insertPicture() },
+      draw: { label: t("ActionBar.Draw"), enabled: has, run: () => this.drawOnSlide() },
+      narrate: { label: t("Record.Narration"), enabled: has, run: () => this.recordNarration() },
+      insertAudio: { label: t("Insert.Audio"), enabled: has, run: async () => {
+        const file = await files.pickFile({ audio: true });
+        if (file) await this.insert("insertAudio", { ext: file.name.split(".").pop().toLowerCase() }, file.bytes);
+      } },
       insertMovie: { label: t("Mac.Toolbar.Media"), enabled: has, run: () => this.insertMovie() },
       bold: { label: t("Format.Bold"), shortcut: shortcut("B"), enabled: textual, checked: look.bold, run: () => this.format({ bold: true }) },
       italic: { label: t("Format.Italic"), shortcut: shortcut("I"), enabled: textual, checked: look.italic, run: () => this.format({ italic: true }) },
@@ -497,6 +528,7 @@ export class PresentationWindow {
       flipH: { label: t("Arrange.FlipHorizontal"), enabled: shapes === 1, run: () => this.engine.call("flip", { horizontally: true }) },
       flipV: { label: t("Arrange.FlipVertical"), enabled: shapes === 1, run: () => this.engine.call("flip", { horizontally: false }) },
       play: { label: t("Toolbar.PlayFromCurrent"), shortcut: shortcut("↩", { alt: true }), enabled: has && !master, run: () => this.play(this.selection.slide) },
+      rehearse: { label: t("Play.Rehearse"), enabled: has && !master, run: () => this.play(null, { rehearse: true }) },
       playFromStart: { label: t("Toolbar.PlayFromStart"), shortcut: shortcut("↩", { alt: true, shift: true }), enabled: has && !master, run: () => this.play(this.engine.state?.slides[0]?.id) },
       playFromCurrent: { label: t("Toolbar.PlayFromCurrent"), enabled: has && !master, run: () => this.play(this.selection.slide) },
       playHere: { label: t("Web.Play.ThisWindow"), enabled: has && !master, run: () => this.play(this.selection.slide, { presenter: false }) },
@@ -569,12 +601,12 @@ export class PresentationWindow {
       { label: t("Menu.Insert"), get items() {
         const has = self.hasDocument;
         return [
-          ...self.items("insertTextBox"),
+          ...self.items("insertTextBox", "equation", "diagram", "workbook", "viewModel"),
           { label: t("Menu.Insert.Shape"), disabled: !has, submenu: self.shapeItems() },
           ...self.items("insertTable"),
           { label: t("Menu.Insert.Chart"), disabled: !has, submenu: self.chartItems() },
           { separator: true },
-          ...self.items("insertPicture", "insertMovie"),
+          ...self.items("insertPicture", "insertMovie", "insertAudio", "narrate", "draw"),
         ];
       } },
       { label: t("Menu.Slide"), get items() {
@@ -609,8 +641,16 @@ export class PresentationWindow {
       } },
       { label: t("Menu.View"), get items() {
         const current = readSetting("appearance", "");
+        const toolbar = self.root.querySelector("#toolbar");
         return [
           ...self.items("toggleNavigator", "toggleNotes", "toggleInspector", "-", "masterView", "-", "zoomIn", "zoomOut", "zoomToFit", "actualSize", "-"),
+          { label: t("Web.Menu.Toolbar"), checked: !toolbar.hidden, action: () => {
+            toolbar.hidden = !toolbar.hidden;
+            writeSetting("toolbar", toolbar.hidden ? "0" : "1");
+            self.toolbarOverflow.layout();
+          } },
+          { label: t("Web.Menu.CustomizeToolbar"), submenu: self.toolbarItems },
+          { separator: true },
           { label: t("Web.Menu.Appearance"), submenu: [
             { label: t("Web.Appearance.System"), checked: current === "", action: () => self.applyAppearance("") },
             { label: t("Web.Appearance.Light"), checked: current === "light", action: () => self.applyAppearance("light") },
@@ -622,7 +662,7 @@ export class PresentationWindow {
       } },
       { label: t("Menu.Play"), get items() {
         return [
-          ...self.items("playFromStart", "playFromCurrent"),
+          ...self.items("playFromStart", "playFromCurrent", "rehearse"),
           { label: t("Toolbar.PlayCustomShow"), disabled: !self.hasDocument, submenu: self.customShowItems() },
           ...self.items("customShows", "-", "playPresenter", "playHere", "-", "previewAnimations"),
         ];
@@ -653,9 +693,10 @@ export class PresentationWindow {
       { label: t("Menu.File.OpenRecent"), submenu: this.recentItems() },
       { separator: true },
       ...this.items("close", "save", "saveAs", "duplicate", "rename", "revert"),
+      ...(navigator.share ? this.items("share") : []),
       { separator: true },
       { label: t("Menu.File.ExportTo"), disabled: !this.document, submenu: [
-        this.item("exportPDF"), this.item("exportImages"), this.item("exportMovie"), this.item("exportPowerPoint"),
+        this.item("exportPDF"), this.item("exportImages"), this.item("exportMovie"), this.item("exportPowerPoint"), this.item("keynoteCopy"), this.item("protectedCopy"),
         ...(keynote ? [{ label: t("Web.Export.Keynote"), action: () => this.exportAs(keynote) }] : []),
       ] },
       { separator: true },
@@ -826,9 +867,412 @@ export class PresentationWindow {
     await this.engine.call("select", { slide: id, shapes: [] });
   }
 
-  async insert(command, args = {}) {
+  async protectedCopy() {
+    const record = this.document;
+    const password = await this.requestPassword(true);
+    if (!password || this.document !== record) return;
+    try {
+      await this.flushEdits();
+      if (this.document !== record) return;
+      const { result, payload } = await this.engine.call("protectedCopy", { password, author: readSetting("author", "") });
+      files.download(payload, result.fileName.replace(/(\.[^.]+)$/, " - Copy$1"), result.mime);
+    } catch (error) {
+      this.showMessage(error.message, "error");
+    }
+  }
+
+  requestPassword(protect = false) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      const form = document.createElement("form");
+      form.method = "dialog";
+      const field = document.createElement("input");
+      field.type = "password";
+      field.placeholder = t("Open.PasswordField");
+      field.autocomplete = "off";
+      const title = document.createElement("p");
+      title.textContent = t(protect ? "Protect.Copy" : "Open.PasswordCopy");
+      field.setAttribute("aria-label", field.placeholder);
+      const confirmation = document.createElement("input");
+      if (protect) {
+        confirmation.type = "password";
+        confirmation.placeholder = t("Protect.Confirm");
+        confirmation.setAttribute("aria-label", confirmation.placeholder);
+        field.autocomplete = confirmation.autocomplete = "new-password";
+        field.maxLength = confirmation.maxLength = 255;
+        field.required = confirmation.required = true;
+        field.oninput = confirmation.oninput = () => {
+          confirmation.setCustomValidity(field.value === confirmation.value ? "" : t("Protect.Mismatch"));
+        };
+      }
+      const ok = document.createElement("button");
+      ok.textContent = t("Common.OK");
+      ok.value = "ok";
+      const cancel = document.createElement("button");
+      cancel.textContent = t("Common.Cancel");
+      cancel.formNoValidate = true;
+      form.append(title, field);
+      if (protect) form.append(confirmation);
+      form.append(ok, cancel);
+      dialog.append(form);
+      dialog.onclose = () => {
+        resolve(dialog.returnValue === "ok" ? field.value : null);
+        field.value = confirmation.value = "";
+        dialog.remove();
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+
+  async recordNarration() {
+    const slide = this.engine.state.sel.slide;
+    const record = this.document;
+    const dialog = document.createElement("dialog");
+    const title = document.createElement("h2");
+    title.textContent = t("Record.Narration");
+    const action = document.createElement("button");
+    action.textContent = t("Record.Start");
+    const cancel = document.createElement("button");
+    cancel.textContent = t("Common.Cancel");
+    const playback = document.createElement("audio");
+    playback.controls = true;
+    playback.hidden = true;
+    const save = document.createElement("button");
+    save.textContent = t("Common.OK");
+    save.hidden = true;
+    let recorder, stream, url, clip;
+    const release = () => stream?.getTracks().forEach((track) => track.stop());
+    const stop = () => {
+      if (recorder?.state === "recording") recorder.stop();
+      release();
+    };
+    const onHidden = () => { if (document.hidden) stop(); };
+    document.addEventListener("visibilitychange", onHidden);
+    dialog.onclose = () => {
+      document.removeEventListener("visibilitychange", onHidden);
+      stop();
+      playback.pause();
+      if (url) URL.revokeObjectURL(url);
+      dialog.remove();
+    };
+    cancel.onclick = () => dialog.close();
+    save.onclick = async () => {
+      if (record !== this.document || slide !== this.engine.state.sel.slide || !clip) return;
+      save.disabled = true;
+      try {
+        const { bytes, ext } = await narrationFile(clip);
+        if (dialog.open && record === this.document && slide === this.engine.state.sel.slide) {
+          await this.insert("insertAudio", { ext, narration: true }, bytes);
+          dialog.close();
+        }
+      } catch (error) {
+        this.showMessage(error.message, "error");
+        save.disabled = false;
+      }
+    };
+    action.onclick = async () => {
+      if (recorder?.state === "recording") { stop(); return; }
+      action.disabled = true;
+      playback.pause();
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (!dialog.open || document.hidden) { release(); return; }
+        const chunks = [];
+        recorder = new MediaRecorder(stream, MediaRecorder.isTypeSupported("audio/mp4") ? { mimeType: "audio/mp4" } : {});
+        recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+        recorder.onstop = () => {
+          release();
+          action.textContent = t("Record.Start");
+          if (!dialog.open || !chunks.length) return;
+          if (url) URL.revokeObjectURL(url);
+          clip = new Blob(chunks, { type: recorder.mimeType });
+          playback.src = url = URL.createObjectURL(clip);
+          playback.hidden = save.hidden = false;
+        };
+        recorder.start();
+        playback.hidden = save.hidden = true;
+        action.textContent = t("Record.Stop");
+      } catch {
+        release();
+        title.textContent = t("Record.Unavailable");
+      } finally { action.disabled = false; }
+    };
+    dialog.append(title, playback, action, save, cancel);
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  async viewModel() {
+    const first = await this.engine.call("viewModel");
+    if (!first?.payload) return;
+    const dialog = document.createElement("dialog");
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = first.result.size;
+    canvas.style.cssText = "display:block;width:min(70vw,65vh,480px);touch-action:none;cursor:grab";
+    const draw = ({ payload }) => canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(payload), canvas.width), 0, 0);
+    let textured = false;
+    for (const id of first.result.images ?? []) {
+      let bitmap;
+      try {
+        const source = await this.engine.call("modelImage", { id });
+        bitmap = await createImageBitmap(new Blob([source.payload]), { imageOrientation: "none" });
+        const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
+        const width = Math.max(1, Math.round(bitmap.width * scale)), height = Math.max(1, Math.round(bitmap.height * scale));
+        const surface = document.createElement("canvas");
+        surface.width = width;
+        surface.height = height;
+        const context = surface.getContext("2d");
+        context.drawImage(bitmap, 0, 0, width, height);
+        const pixels = context.getImageData(0, 0, width, height).data;
+        const loaded = await this.engine.call("modelPixels", { id, width, height }, new Uint8Array(pixels.buffer));
+        if (loaded) textured = true;
+      } catch {
+        // Leave unreadable materials in their base color.
+      } finally { bitmap?.close(); }
+    }
+    draw(textured ? await this.engine.call("rotateModel") : first);
+    let yaw = 0, pitch = 0, busy = false, changed = false, x, y;
+    canvas.onpointerdown = (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      x = event.clientX;
+      y = event.clientY;
+    };
+    canvas.onpointermove = async (event) => {
+      if (!canvas.hasPointerCapture(event.pointerId)) return;
+      yaw += (event.clientX - x) / 100;
+      pitch += (event.clientY - y) / 100;
+      x = event.clientX;
+      y = event.clientY;
+      changed = true;
+      if (busy) return;
+      busy = true;
+      try {
+        while (changed && dialog.open) {
+          changed = false;
+          draw(await this.engine.call("rotateModel", { yaw, pitch }));
+        }
+      } finally { busy = false; }
+    };
+    const ok = document.createElement("button");
+    ok.textContent = t("Common.OK");
+    ok.onclick = () => dialog.close();
+    dialog.append(canvas, ok);
+    dialog.onclose = () => { dialog.remove(); this.engine.call("closeModel"); };
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  async workbookPreview(request) {
+    const scene = await this.engine.call("workbookPreview", request);
+    if (!scene) return;
+    const media = new MediaStore({ call: (_, args) => this.engine.call("workbookMedia", args) });
+    const holder = document.createElement("div");
+    try {
+      if (!(scene.w > 0 && scene.h > 0)) return;
+      for (const path of sceneMedia(scene)) await media.url(path);
+      holder.className = "app__export-stage";
+      holder.append(new SlideDrawer(media).draw(scene));
+      document.body.append(holder);
+      await this.settleDrawing(holder);
+      const width = Math.max(1, Math.round(1440 * scene.w / Math.max(scene.w, scene.h)));
+      const rasteriser = new SlideRasteriser(media);
+      return await encodeImage(await rasteriser.draw(holder.querySelector(".slide"), width), "png");
+    } finally {
+      holder.remove();
+      media.clear();
+      await this.engine.call("closeWorkbookPreview");
+    }
+  }
+
+  async editWorkbook() {
+    const book = await this.engine.call("workbook");
+    if (!book) return;
+    const dialog = document.createElement("dialog");
+    const form = document.createElement("form");
+    const changes = new Map();
+    const list = document.createElement("div");
+    list.style.cssText = "max-height:55vh;overflow:auto";
+    const search = document.createElement("input");
+    search.type = "search";
+    search.placeholder = search.ariaLabel = t("Find.Placeholder");
+    const controls = document.createElement("div");
+    controls.style.cssText = "display:flex;align-items:center;gap:12px;justify-content:center";
+    const status = document.createElement("span");
+    status.setAttribute("aria-live", "polite");
+    let start = 0, matches = book.cells;
+    const page = (label, delta) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = t(label);
+      button.onclick = () => { start += delta; render(); };
+      return button;
+    };
+    const previous = page("Workbook.Previous", -50), next = page("Workbook.Next", 50);
+    controls.append(previous, status, next);
+    const render = () => {
+      list.replaceChildren();
+      list.scrollTop = 0;
+      previous.disabled = start === 0;
+      next.disabled = start + 50 >= matches.length;
+      status.textContent = matches.length ? (start + 1) + "–" + Math.min(start + 50, matches.length) + " / " + matches.length : "0";
+      for (const cell of matches.slice(start, start + 50)) {
+        const row = document.createElement("label");
+        row.style.cssText = "display:grid;grid-template-columns:1fr 2fr;gap:12px;align-items:center";
+        const address = document.createElement("span");
+        address.textContent = cell.sheet + "!" + cell.address;
+        const result = document.createElement("small");
+        result.style.display = "block";
+        const showResult = () => { result.textContent = !cell.readOnly && !changes.has(cell.id) ? cell.cachedResult : ""; };
+        showResult();
+        address.append(result);
+        row.append(address);
+        const input = document.createElement("input");
+        input.value = changes.get(cell.id)?.text ?? (cell.readOnly ? cell.displayValue : cell.value);
+        input.readOnly = cell.readOnly;
+        input.oninput = () => {
+          if (input.value === cell.value) changes.delete(cell.id);
+          else changes.set(cell.id, { id: cell.id, original: cell.value, text: input.value });
+          showResult();
+        };
+        row.append(input);
+        list.append(row);
+      }
+    };
+    search.oninput = () => {
+      const query = search.value.trim().toLocaleLowerCase();
+      matches = book.cells.filter((cell) => [cell.sheet, cell.address, changes.get(cell.id)?.text ?? cell.displayValue ?? cell.value]
+        .some((value) => value.toLocaleLowerCase().includes(query)));
+      start = 0;
+      render();
+    };
+    render();
+    const title = document.createElement("h2");
+    title.textContent = t("Workbook.Title");
+    const ok = document.createElement("button");
+    ok.textContent = t("Common.OK");
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = t("Common.Cancel");
+    cancel.onclick = () => dialog.close();
+    form.append(title, search);
+    if (book.cells.some((cell) => cell.acceptsFormula)) {
+      const hint = document.createElement("small");
+      hint.textContent = t("Workbook.FormulaHint");
+      form.append(hint);
+    }
+    form.append(list, controls, ok, cancel);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (ok.disabled) return;
+      if (!changes.size) { dialog.close(); return; }
+      const request = { path: book.path, changes: Array.from(changes.values()) };
+      ok.disabled = true;
+      try {
+        const preview = await this.workbookPreview(request).catch(() => undefined);
+        if (!dialog.open) return;
+        await this.engine.call("updateWorkbook", request, preview);
+        dialog.close();
+      } catch {
+        this.showMessage(t("Workbook.Invalid"), "error");
+      } finally { ok.disabled = false; }
+    };
+    dialog.append(form);
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  async editDiagram() {
+    const current = await this.engine.call("diagramOutline");
+    const dialog = document.createElement("dialog");
+    const form = document.createElement("form");
+    form.method = "dialog";
+    const layout = document.createElement("select");
+    for (const { label, id } of current.layouts) layout.add(new Option(label, id));
+    layout.value = current.layout;
+    const help = document.createElement("p");
+    help.textContent = t("Diagram.Help");
+    const field = document.createElement("textarea");
+    field.rows = 9;
+    field.value = current.text;
+    field.style.width = "100%";
+    const ok = document.createElement("button");
+    ok.textContent = t("Common.OK");
+    ok.value = "ok";
+    const cancel = document.createElement("button");
+    cancel.textContent = t("Common.Cancel");
+    const controls = document.createElement("div");
+    controls.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+    let tracking = {};
+    const request = () => ({ layout: layout.value, text: field.value, ...tracking });
+    for (const [move, symbol, key] of [
+      ["up", "↑", "CustomShow.MoveUp"], ["down", "↓", "CustomShow.MoveDown"],
+      ["outdent", "⇤", "Format.Outdent"], ["indent", "⇥", "Format.Indent"],
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = symbol;
+      button.title = button.ariaLabel = t(key);
+      button.onclick = async () => {
+        const input = request();
+        const result = await this.engine.call("moveDiagramItem", { previous: current.text, ...input, move, offset: field.selectionStart });
+        if (!dialog.open || input.text !== field.value) return;
+        if (result.text != null) {
+          field.value = result.text;
+          tracking = { previous: result.text, order: result.order };
+          field.setSelectionRange(result.start, result.end);
+        }
+        field.focus();
+      };
+      controls.append(button);
+    }
+    form.append(layout, help, controls, field, ok, cancel);
+    dialog.append(form);
+    document.body.append(dialog);
+    dialog.onclose = () => {
+      if (dialog.returnValue === "ok" && field.value.trim()) this.engine.call("setDiagram", request());
+      dialog.remove();
+    };
+    dialog.showModal();
+    field.focus();
+  }
+
+  async editEquation() {
+    const dialog = document.createElement("dialog");
+    const field = document.createElement("input");
+    field.placeholder = "a^2 + b^2 = c^2";
+    field.value = (await this.engine.call("look"))?.equation ?? "";
+    const preview = document.createElement("div");
+    preview.style.cssText = "font-size:24px;min-height:88px;padding:16px";
+    const form = document.createElement("form");
+    form.method = "dialog";
+    const ok = document.createElement("button");
+    ok.textContent = t("Common.OK");
+    ok.value = "ok";
+    const cancel = document.createElement("button");
+    cancel.textContent = t("Common.Cancel");
+    const examples = document.createElement("div");
+    examples.textContent = "sum(i=1,n,i^2)    int(0,1,x)    matrix(a,b;c,d)    root(3,x)    frac(x,y)    vec(v)";
+    form.append(field, examples, preview, ok, cancel);
+    dialog.append(form);
+    document.body.append(dialog);
+    field.oninput = async () => {
+      const text = field.value;
+      const result = await this.engine.call("equationPreview", { text });
+      if (field.value === text) preview.innerHTML = result.math;
+    };
+    dialog.onclose = () => {
+      dialog.remove();
+      if (dialog.returnValue === "ok" && field.value.trim()) this.insert("equation", { text: field.value });
+    };
+    dialog.showModal();
+    field.oninput();
+  }
+
+  async insert(command, args = {}, payload) {
     await this.canvas.endEditing();
-    await this.engine.call(command, args);
+    await this.engine.call(command, args, payload);
   }
 
   /** Sets character or paragraph formatting: on the text selected while typing, or all of the selected shapes' text. */
@@ -854,6 +1298,51 @@ export class PresentationWindow {
   async redo() {
     if (this.canvas.editing) await this.canvas.endEditing();
     await this.engine.call("redo");
+  }
+
+  async pasteHTML(html) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const paragraphs = [];
+    let paragraph;
+    const context = document.createElement("canvas").getContext("2d");
+    function read(node, attributes, lists) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const text = node.data.replace(/\s+/g, " ");
+        if (!text.trim() && !paragraph) return;
+        if (!paragraph) {
+          paragraph = { runs: [], list: lists.at(-1), level: lists.length - 1 };
+          paragraphs.push(paragraph);
+        }
+        paragraph.runs.push({ ...attributes, text });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const tag = node.localName;
+      if (["style", "script", "noscript", "head", "template"].includes(tag)) return;
+      const block = /^(p|div|li|h[1-6]|br|tr|blockquote)$/.test(tag);
+      if (block) paragraph = null;
+      if (tag === "ul" || tag === "ol") lists = [...lists, tag];
+      const run = { ...attributes };
+      const style = node.style;
+      if (tag === "strong" || tag === "b" || /^h[1-6]$/.test(tag)) run.bold = true;
+      if (style.fontWeight) run.bold = style.fontWeight === "bold" || Number(style.fontWeight) >= 600;
+      if (["i", "em"].includes(tag) || style.fontStyle === "italic") run.italic = true;
+      if (tag === "u" || style.textDecoration.includes("underline")) run.underline = true;
+      if (tag === "a") run.link = node.getAttribute("href");
+      if (style.fontFamily) run.font = style.fontFamily.split(",")[0].replace(/["']/g, "").trim();
+      if (/^[\d.]+(px|pt)$/.test(style.fontSize)) run.size = parseFloat(style.fontSize) * (style.fontSize.endsWith("px") ? 0.75 : 1);
+      if (style.color || node.getAttribute("color")) {
+        context.fillStyle = style.color || node.getAttribute("color");
+        if (context.fillStyle.startsWith("#")) run.color = context.fillStyle;
+      }
+      for (const child of node.childNodes) read(child, run, lists);
+      if (block) paragraph = null;
+    }
+    for (const child of template.content.childNodes) read(child, {}, []);
+    if (!paragraphs.length) return false;
+    await this.insert("pasteRichText", { paragraphs });
+    return true;
   }
 
   async clipboard(action) {
@@ -887,6 +1376,8 @@ export class PresentationWindow {
       await this.insertPictureBytes(new Uint8Array(await blob.arrayBuffer()));
       return;
     }
+    const formatted = items?.find((item) => item.types.includes("text/html"));
+    if (formatted && await this.pasteHTML(await (await formatted.getType("text/html")).text())) return;
     const text = await navigator.clipboard?.readText?.().catch(() => null);
     const hasOwn = await this.engine.call("hasClipboard");
     if (hasOwn && (text == null || text === this.clipboardStamp)) {
@@ -917,8 +1408,7 @@ export class PresentationWindow {
     if (closeTablePicker()) return;
     const toolbar = this.root.querySelector("#toolbar");
     const button = toolbar.querySelector('[data-command="insertTable"]');
-    // When the button has moved into the toolbar's » menu, the picker hangs from the toolbar.
-    const anchor = button && !button.hidden && button.getClientRects().length > 0 ? button : toolbar;
+    const anchor = button.getClientRects().length ? button : toolbar.hidden ? this.root.querySelector("#menu-bar") : toolbar;
     openTablePicker(this.root, anchor, { icon, onInsert: (size) => this.insert("insertTable", size) });
   }
 
@@ -945,6 +1435,67 @@ export class PresentationWindow {
       return;
     }
     await this.insert("insertPicture", { ext: picture.ext, w: picture.w, h: picture.h, ...(frame ? { frame } : {}), ...(at ? { at } : {}) }, picture.bytes);
+  }
+
+  async drawOnSlide() {
+    await this.canvas.endEditing();
+    const size = this.engine.info.size;
+    const sheet = this.sheet(`
+      <form class="ds-sheet" style="width:min(90vw,960px);max-width:95vw" role="dialog" aria-label="${escapeHTML(t("ActionBar.Draw"))}">
+        <div class="ds-sheet__body">
+          <canvas style="width:100%;max-height:65vh;background:white;touch-action:none;cursor:crosshair"></canvas>
+          <input type="color" value="#1469cc" aria-label="${escapeHTML(t("Mac.Inspector.Colour"))}">
+          <label>${escapeHTML(t("Draw.Width"))}<input type="range" min="1" max="24" value="4"></label>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button type="button" class="ds-button" data-cancel>${escapeHTML(t("Web.Common.Cancel"))}</button>
+          <button type="submit" disabled class="ds-button ds-button--primary">${escapeHTML(t("Common.Done"))}</button>
+        </div>
+      </form>`);
+    const canvas = sheet.querySelector("canvas");
+    const scale = Math.min(2, 4096 / Math.max(size.w, size.h));
+    canvas.width = Math.ceil(size.w * scale);
+    canvas.height = Math.ceil(size.h * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.lineCap = ctx.lineJoin = "round";
+    let left = size.w, top = size.h, right = 0, bottom = 0;
+    function draw(event) {
+      if (!canvas.hasPointerCapture(event.pointerId)) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / rect.width * size.w;
+      const y = (event.clientY - rect.top) / rect.height * size.h;
+      const pad = ctx.lineWidth;
+      left = Math.max(0, Math.min(left, x - pad));
+      top = Math.max(0, Math.min(top, y - pad));
+      right = Math.min(size.w, Math.max(right, x + pad));
+      bottom = Math.min(size.h, Math.max(bottom, y + pad));
+      if (event.type === "pointerdown") ctx.moveTo(x, y);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      sheet.querySelector("[type=submit]").disabled = false;
+    }
+    canvas.onpointerdown = (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      ctx.strokeStyle = sheet.querySelector("[type=color]").value;
+      ctx.lineWidth = Number(sheet.querySelector("[type=range]").value);
+      ctx.beginPath();
+      draw(event);
+    };
+    canvas.onpointermove = draw;
+    sheet.querySelector("form").onsubmit = async (event) => {
+      event.preventDefault();
+      const crop = document.createElement("canvas");
+      crop.width = Math.ceil((right - left) * scale);
+      crop.height = Math.ceil((bottom - top) * scale);
+      crop.getContext("2d").drawImage(canvas, -left * scale, -top * scale);
+      const blob = await new Promise((resolve) => crop.toBlob(resolve));
+      dismissSheet(sheet);
+      if (blob) await this.insertPictureBytes(new Uint8Array(await blob.arrayBuffer()), "Drawing.png",
+        { x: left, y: top, w: right - left, h: bottom - top });
+    };
   }
 
   async insertMovie() {
@@ -1042,6 +1593,11 @@ export class PresentationWindow {
   /** The slides an export takes: the current one, or all, with or without hidden ones. */
   exportedSlides(options) {
     const slides = this.engine.state.slides;
+    if (options.scope === "chosen") {
+      const ids = new Set(this.navigator?.selected ?? []);
+      if (!ids.size) ids.add(this.selection.slide);
+      return slides.filter((slide) => ids.has(slide.id)).map((slide) => slide.id);
+    }
     if (options.scope === "current") return slides.filter((slide) => slide.id === this.selection.slide).map((slide) => slide.id);
     const shown = slides.filter((slide) => options.hidden || !slide.hidden);
     return (shown.length ? shown : slides).map((slide) => slide.id);
@@ -1055,7 +1611,7 @@ export class PresentationWindow {
   /** Export as PDF, Images or Movie: what to export and how, as the options under the Mac's save panel. */
   showExport(format) {
     if (!this.hasDocument) return;
-    const options = { scope: "all", hidden: false, layout: "slides", image: "png", width: 1920, seconds: 5, ...this.exportOptions };
+    const options = { scope: "all", hidden: false, layout: "slides", image: "png", width: 1920, seconds: 5, useTimings: true, ...this.exportOptions };
     const size = this.engine.info.size;
     const resolution = (width) => `${width} × ${Math.round(width / (size.w / size.h))}`;
     const row = (label, control) => `<span class="ds-form__label">${escapeHTML(label)}</span><span class="ds-form__control">${control}</span>`;
@@ -1068,11 +1624,12 @@ export class PresentationWindow {
         <div class="ds-sheet__body">
           <h2 class="ds-sheet__title" id="export-title">${escapeHTML(t(title).replace("…", ""))}</h2>
           <div class="ds-form">
-            ${row(t("Export.Scope"), popup("scope", t("Export.Scope"), [["all", t("Export.Scope.All")], ["current", t("Export.Scope.Current")]], options.scope))}
-            ${row("", `<label class="ds-check"><input type="checkbox" name="hidden"${options.hidden ? " checked" : ""}${options.scope === "current" ? " disabled" : ""}>${escapeHTML(t("Export.IncludeHidden"))}</label>`)}
+            ${row(t("Export.Scope"), popup("scope", t("Export.Scope"), [["all", t("Export.Scope.All")], ["current", t("Export.Scope.Current")], ["chosen", t("Export.Scope.Selected")]], options.scope))}
+            ${row("", `<label class="ds-check"><input type="checkbox" name="hidden"${options.hidden ? " checked" : ""}${options.scope !== "all" ? " disabled" : ""}>${escapeHTML(t("Export.IncludeHidden"))}</label>`)}
             ${format === "pdf" ? row(t("Export.Layout"), popup("layout", t("Export.Layout"), PAGE_LAYOUTS.map(([key, label]) => [key, t(label)]), options.layout)) : ""}
             ${format === "images" ? row(t("Export.ImageFormat"), popup("image", t("Export.ImageFormat"), [["png", "PNG"], ["jpeg", "JPEG"]], options.image)) : ""}
             ${format !== "pdf" ? row(t("Export.Resolution"), popup("width", t("Export.Resolution"), RESOLUTIONS.map((width) => [width, resolution(width)]), options.width)) : ""}
+            ${format === "video" ? row("", `<label class="ds-check"><input type="checkbox" name="useTimings"${options.useTimings ? " checked" : ""}>${escapeHTML(t("Show.UseTimings"))}</label>`) : ""}
             ${format === "video" ? row(t("Export.SecondsPerSlide"), `<span class="ds-stepper ds-stepper--xs"><input class="ds-stepper__input ds-numeric" type="number" name="seconds" min="1" max="60" step="1" value="${options.seconds}" aria-label="${escapeHTML(t("Export.SecondsPerSlide"))}"></span><span class="ds-caption">${escapeHTML(t("Export.Seconds", "").trim())}</span>`) : ""}
           </div>
         </div>
@@ -1082,7 +1639,7 @@ export class PresentationWindow {
         </div>
       </form>`);
     const form = backdrop.querySelector("form");
-    form.elements.scope.addEventListener("change", () => { form.elements.hidden.disabled = form.elements.scope.value === "current"; });
+    form.elements.scope.addEventListener("change", () => { form.elements.hidden.disabled = form.elements.scope.value !== "all"; });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const data = new FormData(form);
@@ -1091,7 +1648,7 @@ export class PresentationWindow {
         ...(format === "pdf" ? { layout: data.get("layout") } : {}),
         ...(format === "images" ? { image: data.get("image") } : {}),
         ...(format !== "pdf" ? { width: Number(data.get("width")) } : {}),
-        ...(format === "video" ? { seconds: Math.min(Math.max(Number(data.get("seconds")) || 5, 1), 60) } : {}),
+        ...(format === "video" ? { useTimings: data.has("useTimings"), seconds: Math.min(Math.max(Number(data.get("seconds")) || 5, 1), 60) } : {}),
       });
       this.exportOptions = options;
       dismissSheet(backdrop);
@@ -1178,7 +1735,7 @@ export class PresentationWindow {
     const ids = this.exportedSlides(options);
     // Slides that move on by themselves keep their own time.
     const durations = [];
-    for (const id of ids) durations.push((await this.engine.call("timeline", { slide: id })).after ?? options.seconds);
+    for (const id of ids) durations.push(options.useTimings ? (await this.engine.call("timeline", { slide: id })).after ?? options.seconds : options.seconds);
     const size = this.engine.info.size;
     const width = options.width;
     const height = Math.round(width / (size.w / size.h));
@@ -1249,7 +1806,7 @@ export class PresentationWindow {
     await this.canvas.endEditing();
     await this.flushNotes();
     const presenter = options.presenter ?? hasSecondDisplay();
-    await this.slideshow.start(slideID ?? this.engine.state.slides[0]?.id, { presenter, customShow: options.customShow });
+    await this.slideshow.start(slideID ?? this.engine.state.slides[0]?.id, { presenter, customShow: options.customShow, rehearse: options.rehearse });
     if (presenter && this.slideshow.mode !== "presenter") this.showMessage(t("Web.Play.PopupBlocked"), "info");
   }
 
@@ -1497,6 +2054,7 @@ export class PresentationWindow {
       inspector.hidden = !visible;
       this.root.querySelector("#inspector-toggle").setAttribute("aria-pressed", String(visible));
       if (visible) this.inspector?.refresh({ force: true });
+      else this.inspector?.clearMotion();
     } else {
       this.root.classList.toggle(`hides-${panel}`, !visible);
       this.root.querySelector(`[data-command="toggle${panel[0].toUpperCase()}${panel.slice(1)}"]`)?.setAttribute("aria-pressed", String(visible));
@@ -1560,12 +2118,18 @@ export class PresentationWindow {
     this.canvas.element.addEventListener("paste", (event) => {
       if (this.canvas.editing) return;
       const file = [...(event.clipboardData?.files ?? [])].find((candidate) => candidate.type.startsWith("image/"));
-      if (!file) return;
+      const html = event.clipboardData?.getData("text/html");
+      if (!file && !html) return;
       event.preventDefault();
+      if (!file) return this.pasteHTML(html);
       file.arrayBuffer().then((buffer) => this.insertPictureBytes(new Uint8Array(buffer), file.name));
     });
     this.inspector.addEventListener("format", (event) => this.format(event.detail));
     this.slideshow.addEventListener("end", async (event) => {
+      const timings = this.slideshow.timings;
+      if (timings && Object.keys(timings).length && window.confirm(t("Play.KeepTimings"))) {
+        await this.engine.call("applyTimings", { timings });
+      }
       // Back to editing where the presenter left off.
       if (event.detail && event.detail !== this.selection.slide) await this.engine.call("select", { slide: event.detail, shapes: [] });
       this.canvas.element.focus();
@@ -2197,6 +2761,7 @@ export class PresentationWindow {
     this.toolbarOverflow.layout();
     this.start.hidden = false;
     this.findForm.hidden = true;
+    this.inspector.clearMotion();
     this.canvas.dispose();
     this.navigator.clear();
     this.updateTitle();
@@ -2294,9 +2859,30 @@ export class PresentationWindow {
     await this.flushEdits();
     await this.flushAutosave();
     const name = t("Web.Document.Untitled");
-    this.document = null;
-    await this.engine.call("new", { name });
-    this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+    const backdrop = this.sheet(`
+      <form class="ds-sheet" role="dialog" aria-labelledby="design-title">
+        <div class="ds-sheet__body">
+          <h2 id="design-title" class="ds-sheet__title">${escapeHTML(t("Panel.Theme.Title"))}</h2>
+          <select name="design" aria-labelledby="design-title">
+            ${this.engine.info.designs.map(({ name }) => `<option>${escapeHTML(name)}</option>`).join("")}
+          </select>
+          <select name="size" aria-label="${escapeHTML(t("SlideSize.Standard"))}">
+            <option value="wide">${escapeHTML(t("SlideSize.Widescreen"))}</option>
+            <option value="standard">${escapeHTML(t("SlideSize.Standard"))}</option>
+          </select>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button type="button" class="ds-button" data-cancel>${escapeHTML(t("Web.Common.Cancel"))}</button>
+          <button type="submit" class="ds-button ds-button--primary">${escapeHTML(t("Menu.File.New"))}</button>
+        </div>
+      </form>`);
+    backdrop.querySelector("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const values = new FormData(event.currentTarget);
+      dismissSheet(backdrop);
+      await this.engine.call("new", { name, design: values.get("design"), standard: values.get("size") === "standard" });
+      this.showDocument({ id: crypto.randomUUID(), name, openedAt: Date.now() });
+    });
   }
 
   /** Open…, or Open Keynote Package…, which asks for the package's folder. */
@@ -2314,8 +2900,15 @@ export class PresentationWindow {
     await this.flushEdits();
     await this.flushAutosave();
     try {
+      let password;
+      if (file.bytes[0] === 0xd0 && file.bytes[1] === 0xcf && (await this.engine.call("protection", {}, file.bytes.slice())).password) {
+        password = await this.requestPassword();
+        if (password == null) return;
+        file = { name: file.name.replace(/\.[^.]+$/, "") + " (2).pptx", bytes: file.bytes };
+        draftOf = null;
+      }
       this.document = null;
-      await this.engine.call("open", { name: file.name }, file.bytes);
+      await this.engine.call("open", { name: file.name, password }, file.bytes);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
       if (!this.document) this.showStart();
@@ -2468,6 +3061,21 @@ export class PresentationWindow {
     return t({ pptx: "Web.FileType.PowerPoint", pptm: "Web.FileType.PowerPointMacros", ppsx: "Web.FileType.SlideShow", key: "Web.Export.Keynote" }[key] ?? "Web.FileType.PowerPoint");
   }
 
+  async sharePresentation() {
+    if (!this.document || !navigator.share) return;
+    try {
+      await this.flushEdits();
+      const format = this.defaultFormat();
+      const { result, payload } = await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: true });
+      const file = new File([payload], result.fileName, { type: format.mime });
+      const data = { files: [file], title: result.fileName };
+      if (navigator.canShare && !navigator.canShare(data)) return files.download(payload, file.name, file.type);
+      await navigator.share(data);
+    } catch (error) {
+      if (error.name !== "AbortError") this.showMessage(error.message, "error");
+    }
+  }
+
   async save() {
     const record = this.document;
     if (!record) return;
@@ -2480,6 +3088,8 @@ export class PresentationWindow {
       if (!(await files.writeHandle(record.handle, payload))) return;
       await this.saved(record);
     } catch (error) {
+      const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
+      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
       this.showMessage(error.message, "error");
     }
   }
@@ -2495,9 +3105,11 @@ export class PresentationWindow {
       await this.engine.call("rename", { name: saved.name });
       await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: false }).catch(() => {});
       record.name = saved.name;
-      if (saved.handle) record.handle = saved.handle;
+      record.handle = saved.handle;
       await this.saved(record);
     } catch (error) {
+      const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
+      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
       this.showMessage(error.message, "error");
     }
   }
@@ -2545,4 +3157,31 @@ export class PresentationWindow {
     await storage.saveRecord(record);
     this.updateTitle();
   }
+}
+
+async function narrationFile(clip) {
+  const data = await clip.arrayBuffer();
+  if (clip.type.startsWith("audio/mp4")) return { bytes: new Uint8Array(data), ext: "m4a" };
+  const context = new AudioContext();
+  try {
+    const buffer = await context.decodeAudioData(data);
+    const samples = buffer.getChannelData(0);
+    const bytes = new Uint8Array(44 + samples.length * 2);
+    const view = new DataView(bytes.buffer);
+    const tag = (offset, value) => bytes.set(new TextEncoder().encode(value), offset);
+    tag(0, "RIFF");
+    view.setUint32(4, bytes.length - 8, true);
+    tag(8, "WAVEfmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, buffer.sampleRate, true);
+    view.setUint32(28, buffer.sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    tag(36, "data");
+    view.setUint32(40, bytes.length - 44, true);
+    for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(samples[i], 1)) * 32767, true);
+    return { bytes, ext: "wav" };
+  } finally { await context.close(); }
 }

@@ -34,5 +34,13 @@ let package = Package(
             ]
         ),
         .executableTarget(name: "StringsTool"),
+        .testTarget(
+            name: "DazzleTests",
+            dependencies: [
+                .product(name: "DazzleEngine", package: "Engine"),
+                .product(name: "DazzleBridge", package: "Engine"),
+            ],
+            swiftSettings: [.unsafeFlags(["-module-alias", "Dazzle=DazzleBridge"])]
+        ),
     ]
 )

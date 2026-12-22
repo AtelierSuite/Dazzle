@@ -20,6 +20,11 @@ struct ExportController {
     func export(_ format: ExportOptions.Format) {
         var options = Self.options
         options.format = format
+        if let id = deck.selectedSlide?.id {
+            options.chosenSlideIDs = Set(deck.state.slideIDs(for: id, in: presentation))
+        } else {
+            options.chosenSlideIDs = []
+        }
         let accessory = ExportAccessory(options: options)
         switch format {
         case .pdf:
@@ -57,17 +62,49 @@ struct ExportController {
         }
     }
 
-    func exportPowerPoint() {
+    func exportProtectedCopy() {
+        let dialog = NSAlert()
+        dialog.messageText = String(localized: "Protect.Copy")
+        let field = NSSecureTextField(), confirmation = NSSecureTextField()
+        field.placeholderString = String(localized: "Open.PasswordField")
+        confirmation.placeholderString = String(localized: "Protect.Confirm")
+        let stack = NSStackView(views: [field, confirmation])
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.frame = NSRect(x: 0, y: 0, width: 280, height: 62)
+        dialog.accessoryView = stack
+        dialog.window.initialFirstResponder = field
+        dialog.addButton(withTitle: String(localized: "Common.OK"))
+        dialog.addButton(withTitle: String(localized: "Common.Cancel"))
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        let secret = field.stringValue
+        guard (1...255).contains(secret.utf16.count), secret.utf16.elementsEqual(confirmation.stringValue.utf16) else {
+            deck.state.errorMessage = String(localized: "Protect.Mismatch")
+            return
+        }
+        exportPowerPoint(password: secret)
+    }
+
+    func exportPowerPoint(password: String? = nil, keynote: Bool = false) {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.openXMLPresentation]
-        panel.nameFieldStringValue = ExportFile.sanitized(name) + ".pptx"
+        panel.allowedContentTypes = keynote ? [.keynote] : [.openXMLPresentation]
+        panel.nameFieldStringValue = ExportFile.sanitized(name) + (password == nil ? "" : " - Copy") + (keynote ? ".key" : ".pptx")
         let presentation = presentation
         let finish = { (response: NSApplication.ModalResponse) in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                write(try PPTXWriter.data(from: presentation), to: url)
-            } catch {
-                deck.state.errorMessage = error.localizedDescription
+            Task {
+                do {
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        if keynote {
+                            guard let data = try KeynoteWriter.fileWrapper(for: presentation).regularFileContents else { throw KeynoteSaveError.unsupportedChange }
+                            return data
+                        }
+                        let package = try PPTXWriter.data(from: presentation)
+                        guard let password else { return package }
+                        return try ProtectedPresentation.protect(package, password: password)
+                    }.value
+                    write(data, to: url)
+                } catch { deck.state.errorMessage = error.localizedDescription }
             }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
@@ -91,7 +128,9 @@ struct ExportController {
         switch options.scope {
         case .current:
             return deck.state.storedSlide(in: deck.presentation).map { [$0] } ?? []
-        case .all, .chosen:
+        case .chosen:
+            return presentation.slides.filter { options.chosenSlideIDs.contains($0.id) }
+        case .all:
             return presentation.slides.filter { options.includesHiddenSlides || !$0.isHidden }
         }
     }
@@ -188,8 +227,8 @@ private final class ExportAccessory: NSObject {
             field.alignment = .right
             return field
         }
-        scope.addItems(withTitles: [String(localized: "Export.Scope.All"), String(localized: "Export.Scope.Current")])
-        scope.selectItem(at: options.scope == .current ? 1 : 0)
+        scope.addItems(withTitles: [String(localized: "Export.Scope.All"), String(localized: "Export.Scope.Current"), String(localized: "Export.Scope.Selected")])
+        scope.selectItem(at: options.scope == .chosen ? 2 : options.scope == .current ? 1 : 0)
         rows.append([label("Export.Scope"), scope])
         includeHidden.state = options.includesHiddenSlides ? .on : .off
         rows.append([NSView(), includeHidden])
@@ -247,7 +286,7 @@ private final class ExportAccessory: NSObject {
     }
 
     @objc private func changed(_ sender: Any?) {
-        options.scope = scope.indexOfSelectedItem == 1 ? .current : .all
+        options.scope = scope.indexOfSelectedItem == 2 ? .chosen : scope.indexOfSelectedItem == 1 ? .current : .all
         options.includesHiddenSlides = includeHidden.state == .on
         if Self.layouts.indices.contains(layout.indexOfSelectedItem) {
             options.pageLayout = Self.layouts[layout.indexOfSelectedItem].1

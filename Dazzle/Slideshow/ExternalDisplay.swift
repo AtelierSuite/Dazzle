@@ -46,7 +46,24 @@ struct AudienceView: View {
                                 showsControls: showsMediaControls
                             )
                         }
+                        .overlay { SlideMarks(session: session, interactive: showsMediaControls) }
                         .id(slide.id)
+                        .overlay(alignment: .bottomTrailing) {
+                            if session.showsCamera {
+                                GeometryReader { area in
+                                    if let box = slide.cameraFrame {
+                                        let scale = area.size.width / max(1, presentation.slideSize.points.width)
+                                        LiveCamera().frame(width: box.width * scale, height: box.height * scale)
+                                            .position(x: box.midX * scale, y: box.midY * scale)
+                                    } else {
+                                        LiveCamera()
+                                            .frame(width: area.size.width * 0.23, height: area.size.width * 0.15)
+                                            .padding(12)
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                                    }
+                                }.allowsHitTesting(false)
+                            }
+                        }
                         // Blanking fades; slides change with their own transitions.
                         .transition(.opacity)
                 }

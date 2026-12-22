@@ -28,7 +28,38 @@ final class PresentationSession {
     private var returnPoints: [(order: [Int], position: Int)] = []
     private(set) var isPresenting = false
     private(set) var startedAt: Date?
+    enum Tool { case off, laser, pen }
+    var tool = Tool.off { didSet { pointer = nil } }
+    var pointer: CGPoint?
+    private(set) var strokes: [[CGPoint]] = []
+
+    func mark(_ point: CGPoint, starting: Bool) {
+        switch tool {
+        case .off: break
+        case .laser: pointer = point
+        case .pen:
+            if starting || strokes.isEmpty { strokes.append([point]) }
+            strokes[strokes.count - 1].append(point)
+        }
+    }
+
+    func clearMarks() {
+        pointer = nil
+        strokes.removeAll()
+    }
+
+    private(set) var isRehearsing = false
+    private(set) var timings: [Slide.ID: Double] = [:]
+    private var recording: (id: Slide.ID, start: TimeInterval)?
+
+    private func record(until next: Slide.ID?) {
+        guard isRehearsing else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let recording { timings[recording.id] = now - recording.start }
+        recording = next.map { ($0, now) }
+    }
     /// The audience sees black, while the presenter keeps their place.
+    var showsCamera = false
     private(set) var isBlanked = false
     /// The editor window the slideshow was started from.
     private(set) var ownerID: UUID?
@@ -48,6 +79,13 @@ final class PresentationSession {
     /// Starting a kiosk show over, once it has been left alone long enough.
     @ObservationIgnored private var restartTask: Task<Void, Never>?
     /// How many of the current slide's animation steps have begun.
+    @ObservationIgnored private var mediaTasks: [UUID: Task<Void, Never>] = [:]
+    private var buttonVisibility: [Int: Bool] = [:]
+    @ObservationIgnored private var macroRun: (run: MacroRun, slideIndex: Int, slideID: Slide.ID)?
+    @ObservationIgnored private var macroTask: Task<Void, Never>?
+    private(set) var macroPrompt: MacroPrompt?
+    private(set) var macroFailure: String?
+    private var clicks: [Int: (count: Int, start: Date, duration: Double)] = [:]
     private(set) var builds = 0
     /// When the latest of them began.
     private(set) var buildStartedAt = Date.distantPast
@@ -80,9 +118,10 @@ final class PresentationSession {
     // MARK: - Starting and stopping
 
     /// Starts the slideshow from a slide, or a custom show from its start.
-    func start(_ presentation: Presentation, title: String, fromSlide slideIndex: Int, customShow: CustomShow.ID? = nil, owner: UUID) {
+    func start(_ presentation: Presentation, title: String, fromSlide slideIndex: Int, customShow: CustomShow.ID? = nil, owner: UUID, rehearse: Bool = false) {
         self.presentation = presentation
         self.title = title
+        endMacro()
         order = presentation.slideshowOrder(customShow: customShow)
         returnPoints = []
         // Starting on a hidden slide starts on the next one that shows.
@@ -91,6 +130,14 @@ final class PresentationSession {
         startedAt = Date()
         ownerID = owner
         settings = presentation.showSettings
+        isRehearsing = rehearse
+        timings.removeAll()
+        recording = nil
+        if rehearse {
+            settings.isKiosk = false
+            settings.usesTimings = false
+            settings.loops = false
+        }
         loops = settings.playsInLoop
         startingOrder = order
         zoomReturns = []
@@ -102,18 +149,25 @@ final class PresentationSession {
     }
 
     func end() {
+        showsCamera = false
         guard isPresenting else { return }
+        clearMarks()
+        tool = .off
+        record(until: nil)
+        isRehearsing = false
         lastShownSlideID = currentSlide?.id
         isPresenting = false
         isBlanked = false
         startedAt = nil
         ownerID = nil
         presentation = nil
+        endMacro()
         order = []
         returnPoints = []
         position = 0
         zoomReturns = []
         builds = 0
+        cancelMediaTasks()
         isAnimating = false
         animatingTask?.cancel()
         restartTask?.cancel()
@@ -171,7 +225,7 @@ final class PresentationSession {
 
     /// Whether a tap on the slide moves the show on: as the slide says, but
     /// always while animations wait for one.
-    var advancesOnTap: Bool { !isKiosk && (hasStepsLeft || (currentSlide?.advancesOnClick ?? true)) }
+    var advancesOnTap: Bool { !isKiosk && (isRehearsing || hasStepsLeft || (currentSlide?.advancesOnClick ?? true)) }
 
     /// Whether the current slide has animations still to play.
     var hasStepsLeft: Bool { builds < (currentSlide?.animationTimeline.steps.count ?? 0) }
@@ -338,18 +392,137 @@ final class PresentationSession {
 
     // MARK: - Animations
 
-    /// The look of the current slide's animated shapes at `date`.
+    private func contains(_ point: CGPoint, in shape: SlideShape) -> Bool {
+        let box = shape.frame.points
+        let angle = -shape.rotation * .pi / 180
+        let dx = point.x - box.midX, dy = point.y - box.midY
+        return abs(dx * cos(angle) - dy * sin(angle)) <= box.width / 2 &&
+            abs(dx * sin(angle) + dy * cos(angle)) <= box.height / 2
+    }
+
+    private var interactiveSlide: Slide? {
+        guard var slide = currentSlide else { return nil }
+        if !buttonVisibility.isEmpty {
+            for index in slide.shapes.indices {
+                if let visible = buttonVisibility[slide.shapes[index].shapeID] {
+                    slide.shapes[index].isHidden = !visible
+                }
+            }
+        }
+        return slide
+    }
+
+    func trigger(at point: CGPoint) -> Bool {
+        guard settings.showsAnimations, !isBlanked, let slide = interactiveSlide else { return false }
+        let groups = slide.playbackTriggers
+        let hasProject = presentation?.hasMacros == true
+        guard !groups.isEmpty || !slide.visibilityButtons.isEmpty || hasProject else { return false }
+        for shape in slide.animationTargets.reversed() {
+            guard contains(point, in: shape) else { continue }
+            let actions = slide.visibilityButtons[shape.shapeID]
+            if let actions {
+                let targets = slide.buttonTargets
+                for (id, action) in actions {
+                    guard let initial = targets[id] else { continue }
+                    buttonVisibility[id] = action == .toggle ? !(buttonVisibility[id] ?? initial) : action == .show
+                }
+                noteActivity()
+            } else if hasProject, let macro = Presentation.macroButtonName(for: shape) {
+                startMacro(macro, clickedShapeID: shape.shapeID)
+                noteActivity()
+                return true
+            }
+            guard let effects = groups[shape.shapeID] else {
+                if actions != nil { return true }
+                continue
+            }
+            let timeline = AnimationTimeline(animations: effects)
+            guard !timeline.steps.isEmpty else { return actions != nil }
+            let index = (clicks[shape.shapeID]?.count ?? 0) % timeline.steps.count
+            playMedia(inStep: index, timeline: timeline)
+            clicks[shape.shapeID] = (index + 1, Date(), timeline.duration(ofStep: index))
+            noteActivity()
+            trackAnimation()
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Macros
+
+    private func startMacro(_ name: String, clickedShapeID: Int) {
+        guard macroRun == nil, let presentation, let slide = currentSlide, order.indices.contains(position) else { return }
+        let run = MacroRun(name, in: presentation, slideIndex: order[position], clickedShapeID: clickedShapeID,
+                           visibility: buttonVisibility, name: title)
+        macroFailure = nil
+        macroRun = (run, order[position], slide.id)
+        continueMacro()
+    }
+
+    func answerMacro(button: Int, text: String? = nil) {
+        guard macroPrompt != nil else { return }
+        macroPrompt = nil
+        macroRun?.run.answer(MacroAnswer(button: button, text: text))
+        noteActivity()
+        continueMacro()
+    }
+
+    func dismissMacroFailure() { macroFailure = nil }
+
+    private func continueMacro() {
+        guard let run = macroRun?.run else { return }
+        macroTask = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { run.execute() }.value
+            guard !Task.isCancelled else { return }
+            self?.finishMacro(result)
+        }
+    }
+
+    private func finishMacro(_ result: MacroExecutionResult) {
+        guard isPresenting, let (_, slideIndex, slideID) = macroRun else { return }
+        if let prompt = result.prompt {
+            macroPrompt = prompt
+            return
+        }
+        macroRun = nil
+        macroFailure = result.failure
+        guard result.failure == nil else { return }
+        if result.didModifyPresentation { presentation = result.presentation }
+        guard currentSlide?.id == slideID else { return }
+        buttonVisibility.merge(result.visibilityChanges[slideIndex] ?? [:]) { $1 }
+        if let link = result.navigation { _ = follow(link) }
+        noteActivity()
+    }
+
+    private func endMacro() {
+        macroTask?.cancel()
+        macroTask = nil
+        macroRun = nil
+        macroPrompt = nil
+        macroFailure = nil
+    }
+
     func animationFrame(at date: Date) -> AnimationFrame? {
-        guard let presentation, let slide = currentSlide, !slide.animations.isEmpty else { return nil }
-        return slide.animationTimeline.frame(
+        guard let presentation, let slide = currentSlide,
+              !slide.animations.isEmpty || !slide.opaqueAnimationSteps.isEmpty || !slide.triggeredAnimations.isEmpty
+              || !slide.triggeredSteps.isEmpty || !buttonVisibility.isEmpty else { return nil }
+        var frame = slide.animationTimeline.frame(
             begun: builds, elapsed: date.timeIntervalSince(buildStartedAt), shapes: slide.shapes,
-            slideSize: presentation.slideSize.points
+            slideSize: presentation.slideSize.points, triggered: settings.showsAnimations ? slide.playbackTriggers : [:],
+            clicks: clicks.mapValues { ($0.count, date.timeIntervalSince($0.start)) }
         )
+        slide.applyingVisibility(buttonVisibility, to: &frame)
+        return frame
     }
 
     /// Starts the slide now showing: the animations that run as it appears
     /// begin, the rest wait for taps.
     private func beginSlide(fullyBuilt: Bool = false) {
+        cancelMediaTasks()
+        clicks.removeAll()
+        buttonVisibility.removeAll()
+        clearMarks()
+        record(until: currentSlide?.id)
         let timeline = currentSlide?.animationTimeline
         // Without animations, every slide shows as it ends up.
         if fullyBuilt || !settings.showsAnimations {
@@ -358,6 +531,10 @@ final class PresentationSession {
         } else {
             builds = timeline?.initiallyBegun ?? 0
             buildStartedAt = Date().addingTimeInterval(transitionTimeLeft)
+            if builds > 0 {
+                media.show(currentSlide, in: presentation)
+                playMedia(inStep: 0, opening: true)
+            }
         }
         trackAnimation()
     }
@@ -370,7 +547,7 @@ final class PresentationSession {
 
     private func trackAnimation() {
         animatingTask?.cancel()
-        let remaining = max(animationTimeLeft, transitionTimeLeft)
+        let remaining = max(animationTimeLeft, transitionTimeLeft, clicks.values.map { $0.duration + $0.start.timeIntervalSinceNow }.max() ?? 0)
         isAnimating = remaining > 0
         guard isAnimating, remaining.isFinite else { return }
         animatingTask = Task { [weak self] in
@@ -381,13 +558,48 @@ final class PresentationSession {
     }
 
     /// Starts the videos and sounds a step plays, as PowerPoint does on the click that reaches them.
-    private func playMedia(inStep index: Int) {
+    private func playMedia(inStep index: Int, timeline: AnimationTimeline? = nil, opening: Bool = false) {
         guard let slide = currentSlide else { return }
-        let steps = slide.animationTimeline.steps
+        let steps = (timeline ?? slide.animationTimeline).steps
         guard steps.indices.contains(index) else { return }
-        for entry in steps[index] where entry.animation.playsMedia {
-            if let shape = slide.shapes.first(where: { $0.shapeID == entry.animation.shapeID }) { media.play(shape.id) }
+        let start = ContinuousClock.now
+        for entry in steps[index] {
+            if let sound = entry.animation.sound, entry.start.isFinite, entry.start < 2_000_000 {
+                let id = entry.animation.id
+                mediaTasks.removeValue(forKey: id)?.cancel()
+                mediaTasks[id] = Task { [weak self] in
+                    if entry.start > 0 { try? await Task.sleep(until: start.advanced(by: .seconds(entry.start)), clock: .continuous) }
+                    guard !Task.isCancelled, let self, let presentation else { return }
+                    media.playSound(sound, in: presentation)
+                    mediaTasks[id] = nil
+                }
+                continue
+            }
+            guard let command = entry.animation.mediaCommand, entry.animation.category == .other("mediacall"),
+                  let shape = slide.animationTargets.first(where: { $0.shapeID == entry.animation.shapeID }),
+                  case .picture(let picture) = shape.kind, let settings = picture.media,
+                  !settings.isNarration || self.settings.playsNarration else { continue }
+            let id = entry.animation.id, target = shape.id, position = entry.animation.mediaPosition
+            mediaTasks.removeValue(forKey: id)?.cancel()
+            guard entry.start.isFinite, entry.start < 2_000_000 else { continue }
+            if entry.start <= 0 {
+                if !opening || command != .play || !settings.playsAutomatically || position > 0 {
+                    media.perform(command, on: target, position: position)
+                }
+            } else {
+                mediaTasks[id] = Task { [weak self] in
+                    try? await Task.sleep(until: start.advanced(by: .seconds(entry.start)), clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                    self?.media.perform(command, on: target, position: position)
+                    self?.mediaTasks[id] = nil
+                }
+            }
         }
+    }
+
+    private func cancelMediaTasks() {
+        for task in mediaTasks.values { task.cancel() }
+        mediaTasks.removeAll()
     }
 
     // MARK: - Media
@@ -396,10 +608,10 @@ final class PresentationSession {
     /// anywhere, for a video playing full screen. One hidden while not
     /// playing cannot be found until it plays.
     func mediaShape(at point: CGPoint) -> SlideShape.ID? {
-        guard let slide = currentSlide, !isBlanked else { return nil }
+        guard let slide = interactiveSlide, !isBlanked else { return nil }
         if let id = media.fullScreenVideo { return id }
         return MediaPlayback.media(on: slide).reversed().first { shape, settings in
-            shape.frame.points.contains(point) && (!settings.hidesWhenNotPlaying || media.started.contains(shape.id))
+            contains(point, in: shape) && (!settings.hidesWhenNotPlaying || media.started.contains(shape.id))
         }?.shape.id
     }
 
@@ -408,7 +620,7 @@ final class PresentationSession {
     /// The link at a point on the current slide, in slide points. A little
     /// slack round each makes them easier to hit with a finger.
     func link(at point: CGPoint) -> Hyperlink? {
-        guard let presentation, let slide = currentSlide, !isBlanked else { return nil }
+        guard let presentation, let slide = interactiveSlide, !isBlanked else { return nil }
         return SlideRenderer(presentation: presentation, slide: slide).linkAreas()
             .first { $0.0.insetBy(dx: -6, dy: -6).contains(point) }?.1
     }
@@ -416,7 +628,7 @@ final class PresentationSession {
     /// Where pointing at a link on the current slide shows its ScreenTip,
     /// in slide points, topmost first.
     func linkTooltips() -> [(CGRect, String)] {
-        guard let presentation, let slide = currentSlide, !isBlanked else { return [] }
+        guard let presentation, let slide = interactiveSlide, !isBlanked else { return [] }
         return SlideRenderer(presentation: presentation, slide: slide).linkTooltips()
     }
 

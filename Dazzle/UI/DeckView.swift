@@ -1,5 +1,6 @@
 import DazzleEngine
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The document's root view: the slides down the side or along the bottom,
 /// the slide being edited, the floating action bar, and the toolbar.
@@ -8,11 +9,21 @@ struct DeckView: View {
     var fileURL: URL?
 
     @State private var state = EditorState()
+    @State private var menu = DeckMenuState()
+    @State private var commands: DeckCommandContext?
     @State private var bottomToolbarInset: CGFloat = 0
     @State private var history = DeckHistory()
     /// The presentation an edit Keynote can't keep was just taken back to.
+    @State private var copyType: UTType = .openXMLPresentation
+    @State private var exportingCopy = false
+    @State private var protectingCopy = false
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var copyDocument: DazzleDocument?
+    @State private var conversion: Presentation?
     @State private var undoneTo: Presentation?
     /// Tells this window's slideshow apart from another window's.
+    @State private var recordedTimings: [Slide.ID: Double] = [:]
     @State private var editorID = UUID()
     /// Flipped to put the quick Paste button back in the bar; see `quickPasteToolbar`.
     @State private var quickPasteGeneration = 0
@@ -39,14 +50,14 @@ struct DeckView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                if horizontalSizeClass != .compact {
+                if horizontalSizeClass != .compact && menu.navigator {
                     sidebar
                         .frame(width: 216)
                     Divider()
                         .ignoresSafeArea(edges: .bottom)
                 }
                 SlideCanvas(
-                    presentation: presentation, state: state, onSwipe: step,
+                    presentation: presentation, state: state, menu: menu, onSwipe: step,
                     isRaised: state.presentedPanel != nil
                 )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -55,12 +66,12 @@ struct DeckView: View {
                     }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if !state.isDrawing {
-                            FloatingActionBar(presentation: presentation, state: state, namespace: panelTransition)
+                            FloatingActionBar(presentation: presentation, state: state, menu: menu, namespace: panelTransition)
                                 .padding(.bottom, 8 + (horizontalSizeClass == .compact ? 0 : bottomToolbarInset))
                         }
                     }
             }
-            if horizontalSizeClass == .compact {
+            if horizontalSizeClass == .compact && menu.navigator {
                 Divider()
                 SlideStrip(presentation: presentation, state: state, play: play) {
                     Group {
@@ -75,7 +86,7 @@ struct DeckView: View {
                             .accessibilityIdentifier("closeMasterView")
                             .accessibilityLabel("MasterView.Close")
                         } else {
-                            PlayMenu(play: play, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
+                            PlayMenu(play: play, rehearse: rehearse, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
                                 Image(systemName: "play.fill")
                                     .font(.system(size: 17))
                                     .frame(width: 44, height: 44)
@@ -133,7 +144,31 @@ struct DeckView: View {
                 .presentationDragIndicator(.visible)
                 .presentationContentInteraction(.scrolls)
         }
+        .alert("Protect.Copy", isPresented: $protectingCopy) {
+            SecureField("Open.PasswordField", text: $password)
+            SecureField("Protect.Confirm", text: $confirmation)
+            Button("Common.Cancel", role: .cancel) { clearPasswords() }
+            Button("Common.OK") { exportProtectedCopy() }
+        }
+        .alert("Keynote.Copy", isPresented: Binding(get: { conversion != nil }, set: { if !$0 { conversion = nil } }), presenting: conversion) { copy in
+            Button("Keynote.Copy") {
+                copyDocument = DazzleDocument(presentation: copy)
+                exportingCopy = true
+            }
+            Button("Common.Cancel", role: .cancel) {}
+        } message: { _ in Text("Keynote.Copy.Message") }
+        .fileExporter(isPresented: $exportingCopy, document: copyDocument, contentType: copyType,
+                      defaultFilename: fileURL?.deletingPathExtension().lastPathComponent ?? "Presentation") { result in
+            if case .failure(let error) = result { state.errorMessage = error.localizedDescription }
+            copyDocument = nil
+            copyType = .openXMLPresentation
+        }
+        .alert("Play.KeepTimings", isPresented: Binding(get: { !recordedTimings.isEmpty }, set: { if !$0 { recordedTimings.removeAll() } }), presenting: recordedTimings) { timings in
+            Button("Play.Keep") { state.applyTimings(timings, in: &document.presentation) }
+            Button("Common.Cancel", role: .cancel) {}
+        }
         .fullScreenCover(isPresented: slideshowBinding, onDismiss: {
+            recordedTimings = session.timings
             restoreQuickPaste()
             if let id = session.lastShownSlideID, document.presentation.index(of: id) != nil { state.selectSlide(id) }
         }) {
@@ -147,13 +182,35 @@ struct DeckView: View {
         } message: {
             Text(state.errorMessage ?? "")
         }
+        .alert("MasterView.Rename", isPresented: $menu.renamingLayout) {
+            TextField("MasterView.Rename", text: $menu.layoutName)
+            Button("Common.Done") {
+                if let id = state.selectedSlideID { state.renameLayout(id, to: menu.layoutName, in: &document.presentation) }
+            }
+            Button("Common.Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $menu.customShows) {
+            NavigationStack {
+                CustomShowsView(presentation: presentation, state: state)
+                    .toolbar { Button("Common.Done") { menu.customShows = false } }
+            }
+            .environment(\.playCustomShow) { id in
+                menu.customShows = false
+                playCustomShow(id)
+            }
+        }
+        .focusedSceneValue(\.deckCommands, commands)
         .onAppear {
+            commands = DeckCommandContext(menu: menu, playCustomShow: playCustomShow, state: state, presentation: presentation, play: play, rehearse: rehearse, step: step)
             state.reconcile(with: document.presentation)
             fontSubstitutions = document.presentation.fontSubstitutions
             attachHistory()
             offerToRemote()
         }
-        .onDisappear { session.withdraw(editorID) }
+        .onDisappear {
+            commands = nil
+            session.withdraw(editorID)
+        }
         .onChange(of: undoManager) { _, _ in attachHistory() }
         .onChange(of: document.presentation) { old, new in
             if let undoneTo, undoneTo == new {
@@ -164,7 +221,10 @@ struct DeckView: View {
                 // every save after it.
                 undoneTo = old
                 document.presentation = old
-                state.errorMessage = String(localized: "Error.KeynoteChangeUndone")
+                var copy = new
+                copy.keynoteSource = nil
+                conversion = copy
+                state.reconcile(with: old)
                 return
             } else {
                 history.record(from: old, to: new)
@@ -246,6 +306,13 @@ struct DeckView: View {
         )
     }
 
+    private func rehearse() {
+        guard !session.isPresenting, !document.presentation.isInMasterView else { return }
+        state.presentedPanel = nil
+        state.isDrawing = false
+        session.start(document.presentation, title: name, fromSlide: 0, owner: editorID, rehearse: true)
+    }
+
     private func play(from index: Int) {
         // The slideshow shows the slides, which master view has set aside.
         guard !session.isPresenting, !document.presentation.isInMasterView else { return }
@@ -312,7 +379,7 @@ struct DeckView: View {
                     .buttonStyle(.glassProminent)
                     .accessibilityIdentifier("closeMasterView")
                 } else {
-                    PlayMenu(play: play, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
+                    PlayMenu(play: play, rehearse: rehearse, current: { state.selectedIndex(in: document.presentation) }, customShows: document.presentation.customShows, playCustomShow: playCustomShow) {
                         Label("Toolbar.Play", systemImage: "play.fill")
                     }
                     .buttonStyle(.glassProminent)
@@ -445,6 +512,32 @@ struct DeckView: View {
         .accessibilityIdentifier("find")
     }
 
+    private func clearPasswords() {
+        password = ""
+        confirmation = ""
+    }
+
+    private func exportProtectedCopy() {
+        let secret = password
+        defer { clearPasswords() }
+        guard secret.utf16.elementsEqual(confirmation.utf16), (1...255).contains(secret.utf16.count) else {
+            state.errorMessage = String(localized: "Protect.Mismatch")
+            return
+        }
+        let snapshot = document.presentation
+        Task {
+            do {
+                let encrypted = try await Task.detached(priority: .userInitiated) {
+                    try ProtectedPresentation.protect(PPTXWriter.data(from: snapshot), password: secret)
+                }.value
+                var copy = DazzleDocument(presentation: snapshot)
+                copy.protectedData = encrypted
+                copyDocument = copy
+                exportingCopy = true
+            } catch { state.errorMessage = error.localizedDescription }
+        }
+    }
+
     /// An iPhone's bar has no room for Share beside the quick Paste button,
     /// so while that shows, Share moves into "…".
     private var sharesInMoreMenu: Bool {
@@ -469,6 +562,12 @@ struct DeckView: View {
         ) {
             Label("Share.Presentation", systemImage: "doc")
         }
+        Button("Export.Keynote", systemImage: "rectangle.on.easel") {
+            copyType = .keynote
+            copyDocument = DazzleDocument(presentation: document.presentation)
+            exportingCopy = true
+        }
+        Button("Protect.Copy", systemImage: "lock.doc") { protectingCopy = true }
         Button("Share.PDF", systemImage: "doc.richtext") {
             state.exportFormat = .pdf
             state.presentedPanel = .export
@@ -636,6 +735,7 @@ struct DeckView: View {
 /// Play, from the slide being edited; held, from the beginning or a custom show instead.
 private struct PlayMenu<Label: View>: View {
     let play: (Int) -> Void
+    let rehearse: () -> Void
     let current: () -> Int
     var customShows: [CustomShow] = []
     var playCustomShow: (CustomShow.ID) -> Void = { _ in }
@@ -643,6 +743,7 @@ private struct PlayMenu<Label: View>: View {
 
     var body: some View {
         Menu {
+            Button("Play.Rehearse", systemImage: "stopwatch") { rehearse() }
             Button("Toolbar.PlayFromStart", systemImage: "backward.end") { play(0) }
             Button("Toolbar.PlayFromCurrent", systemImage: "play") { play(current()) }
             if !customShows.isEmpty {

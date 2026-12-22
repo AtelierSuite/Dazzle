@@ -382,11 +382,13 @@ const overflowing = (container) => container.scrollWidth > container.clientWidth
  */
 export function attachOverflow(container, { items, button, onLayout = null }) {
   const layout = () => {
-    for (const element of items) element.hidden = false;
+    const visible = items.filter((element) => !element.hasAttribute("data-excluded"));
+    for (const element of items) element.hidden = element.hasAttribute("data-excluded");
+    hideStraySeparators(visible);
     button.hidden = true;
     if (overflowing(container)) {
       button.hidden = false;
-      const candidates = items.filter((element) => element.dataset.overflow !== "never");
+      const candidates = visible.filter((element) => element.dataset.overflow !== "never");
       for (let i = candidates.length - 1; i >= 0 && overflowing(container); i--) candidates[i].hidden = true;
       hideStraySeparators(items);
     }
@@ -399,7 +401,7 @@ export function attachOverflow(container, { items, button, onLayout = null }) {
   });
   observer.observe(container);
   layout();
-  return { layout, hiddenItems: () => items.filter((element) => element.hidden), disconnect: () => observer.disconnect() };
+  return { layout, hiddenItems: () => items.filter((element) => element.hidden && !element.hasAttribute("data-excluded")), disconnect: () => observer.disconnect() };
 }
 
 function hideStraySeparators(items) {

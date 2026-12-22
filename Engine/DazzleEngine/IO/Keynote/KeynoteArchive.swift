@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(CommonCrypto)
+import CommonCrypto
+#else
+import CryptoSwift
+#endif
 
 /// Every object in a Keynote document, read from its `Index/*.iwa` files,
 /// along with the media under `Data/`.
@@ -31,9 +36,90 @@ public struct KeynoteArchive: Sendable {
     public private(set) var locations: [UInt64: (file: String, index: Int)] = [:]
     /// Files with an object changed since they were read.
     public private(set) var changedFiles: Set<String> = []
-    /// Whether the index came out of an `Index.zip`, as packages from older
-    /// versions keep it, which Dazzle reads but doesn't write.
     public private(set) var hasZippedIndex = false
+    private(set) var nestedIndexPaths: Set<String> = []
+    private var nextIdentifier: UInt64?
+
+    private(set) var addedMedia: [(path: String, data: Data)] = []
+
+    mutating func insertMedia(_ bytes: Data, extension ext: String, movie: Bool = false) throws -> UInt64 {
+        let formats = movie ? ["mov", "mp4", "m4v", "m4a", "mp3", "aac", "wav", "aiff", "aif", "caf", "usdz"] : ["png", "jpg", "jpeg", "gif", "svg"]
+        guard let metadata = objects.values.first(where: { $0.type == KeynoteType.packageMetadata }),
+              var info = fields(metadata.identifier), formats.contains(ext),
+              bytes.count <= 256 * 1024 * 1024 else { throw KeynoteSaveError.unsupportedChange }
+        let last = nextIdentifier ?? max(objects.keys.max() ?? 0, data.keys.max() ?? 0, metadata.message.uint(1) ?? 0)
+        guard last < UInt64.max else { throw KeynoteSaveError.unsupportedChange }
+        let id = last + 1
+        nextIdentifier = id
+        let name = (movie ? "Media" : "Image") + "-\(id).\(ext)"
+        #if canImport(CommonCrypto)
+        var digest = [UInt8](repeating: 0, count: 20)
+        _ = bytes.withUnsafeBytes { CC_SHA1($0.baseAddress, CC_LONG(bytes.count), &digest) }
+        #else
+        let digest = Digest.sha1(Array(bytes))
+        #endif
+        var entry = ProtoFields()
+        entry.setVarint(1, id)
+        entry.setBytes(2, digest)
+        entry.setBytes(3, Array(name.utf8))
+        entry.setBytes(4, Array(name.utf8))
+        info.setRepeatedBytes(4, info.all(4) + [entry.bytes])
+        info.setVarint(1, id)
+        try replace(metadata.identifier, with: info)
+        addedMedia.append(("Data/" + name, bytes))
+        return id
+    }
+
+    mutating func append(_ type: UInt32, fields: ProtoFields, near owner: UInt64, references: [UInt64] = [],
+                         dataReferences: [UInt64] = []) throws -> UInt64 {
+        guard let location = locations[owner], let records = files[location.file] else { throw KeynoteWriteError.missingObject }
+        let metadata = objects.values.first { $0.type == KeynoteType.packageMetadata }
+        let last = nextIdentifier ?? max(objects.keys.max() ?? 0, data.keys.max() ?? 0, metadata?.message.uint(1) ?? 0)
+        guard last < UInt64.max else { throw KeynoteSaveError.unsupportedChange }
+        let id = last + 1
+        nextIdentifier = id
+        if let metadata, var fields = self.fields(metadata.identifier) {
+            fields.setVarint(1, id)
+            try replace(metadata.identifier, with: fields)
+        }
+        let bytes = fields.bytes
+        var info = ProtoFields()
+        info.setVarint(1, UInt64(type))
+        let sample = objects.values.filter { $0.type == type }.map(\.identifier).min() ?? owner
+        if let source = locations[sample], let record = files[source.file]?[source.index],
+           let version = record.header.nested(2)?.all(2).first { info.setBytes(2, version) }
+        info.setVarint(3, UInt64(bytes.count))
+        if !references.isEmpty { info.setBytes(5, references.flatMap(ProtoFields.varint)) }
+        if !dataReferences.isEmpty { info.setBytes(6, dataReferences.flatMap(ProtoFields.varint)) }
+        var header = ProtoFields()
+        header.setVarint(1, id)
+        header.setBytes(2, info.bytes)
+        locations[id] = (location.file, records.count)
+        files[location.file]?.append(Record(identifier: id, header: header, messages: [bytes[...]]))
+        objects[id] = Object(identifier: id, type: type, message: try ProtoMessage(bytes))
+        changedFiles.insert(location.file)
+        return id
+    }
+
+    mutating func reference(_ child: UInt64, from owner: UInt64, removing: Bool = false) throws {
+        guard let location = locations[owner], var record = files[location.file]?[location.index] else {
+            throw KeynoteWriteError.missingObject
+        }
+        var infos = record.header.all(2)
+        guard let first = infos.first else { throw KeynoteWriteError.missingObject }
+        var info = try ProtoFields(first)
+        let existing = try ProtoMessage(first).uints(5)
+        if removing {
+            let remaining = existing.filter { $0 != child }
+            if remaining.isEmpty { info.remove(5) } else { info.setBytes(5, remaining.flatMap(ProtoFields.varint)) }
+        } else if !existing.contains(child) {
+            info.setBytes(5, (existing + [child]).flatMap(ProtoFields.varint))
+        }
+        infos[0] = info.bytes
+        record.header.setRepeatedBytes(2, infos)
+        files[location.file]?[location.index] = record
+        changedFiles.insert(location.file)
+    }
 
     public init(entries: [String: Data]) throws {
         var entries = entries
@@ -41,6 +127,7 @@ public struct KeynoteArchive: Sendable {
         if let index = entries["Index.zip"], let inner = try? ZipArchive.entries(in: index) {
             for (path, contents) in inner { entries[path] = contents }
             hasZippedIndex = true
+            nestedIndexPaths = Set(inner.keys)
         }
         let indexFiles = entries.filter { $0.key.hasPrefix("Index/") && $0.key.hasSuffix(".iwa") }
         guard !indexFiles.isEmpty else { throw KeynoteReadError.notKeynote }
@@ -100,7 +187,7 @@ public struct KeynoteArchive: Sendable {
 
     /// Puts a changed message in place of an object's own, keeping any
     /// messages that extend it, and its length in the header in step.
-    public mutating func replace(_ identifier: UInt64, with fields: ProtoFields) throws {
+    public mutating func replace(_ identifier: UInt64, with fields: ProtoFields, dataReferences: [UInt64]? = nil) throws {
         guard let location = locations[identifier], var record = files[location.file]?[location.index],
               let object = objects[identifier], !record.messages.isEmpty else { throw KeynoteWriteError.missingObject }
         let bytes = fields.bytes
@@ -108,6 +195,7 @@ public struct KeynoteArchive: Sendable {
         guard !infos.isEmpty else { throw KeynoteWriteError.missingObject }
         var first = try ProtoFields(infos[0])
         first.setVarint(3, UInt64(bytes.count))
+        if let dataReferences { first.setBytes(6, dataReferences.flatMap(ProtoFields.varint)) }
         infos[0] = first.bytes
         record.header.setRepeatedBytes(2, infos)
         record.messages[0] = bytes[...]
@@ -147,6 +235,8 @@ public enum KeynoteType {
     public static let show: UInt32 = 2
     public static let slideNode: UInt32 = 4
     public static let slide: UInt32 = 5
+    public static let build: UInt32 = 8
+    public static let buildChunk: UInt32 = 153
     public static let templateSlide: UInt32 = 6
     public static let placeholder: UInt32 = 7
     public static let slideStyle: UInt32 = 9
@@ -161,6 +251,7 @@ public enum KeynoteType {
     public static let textShapeStyle: UInt32 = 2025
     public static let shape: UInt32 = 3004
     public static let image: UInt32 = 3005
+    public static let mask: UInt32 = 3006
     public static let movie: UInt32 = 3007
     public static let group: UInt32 = 3008
     public static let connectionLine: UInt32 = 3009

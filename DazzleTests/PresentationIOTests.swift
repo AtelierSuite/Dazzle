@@ -6,6 +6,56 @@ import Foundation
 import SwiftUI
 import Testing
 
+private final class ProtectedFixtureBundle {}
+
+@Suite("Protected presentations")
+struct ProtectedImportTests {
+    @Test func protectedCopy() throws {
+        let package = try PPTXWriter.data(from: .blank)
+        let password = "青空🔒abc"
+        let encrypted = try ProtectedPresentation.protect(package, password: password)
+        let streams = try CompoundDocument(encrypted, readingAllStreams: true).streams
+        let map = try #require(streams["DataSpaceMap"])
+        #expect(map.count == 112)
+        #expect(map.prefix(12) == Data([8, 0, 0, 0, 1, 0, 0, 0, 104, 0, 0, 0]))
+        #expect(String(decoding: map[24..<56].enumerated().compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }, as: UTF8.self) == "EncryptedPackage")
+        #expect(ProtectedPresentation.requiresPassword(encrypted))
+        #expect(try ProtectedPresentation.open(encrypted, password: password) == package)
+        #expect(try ProtectedPresentation.protect(package, password: password) != encrypted)
+        #expect(throws: ProtectedPresentation.Failure.self) {
+            try ProtectedPresentation.open(encrypted, password: "wrong")
+        }
+        var corrupt = encrypted
+        corrupt[530] ^= 1
+        #expect(throws: ProtectedPresentation.Failure.self) {
+            try ProtectedPresentation.open(corrupt, password: password)
+        }
+    }
+
+    @Test("Compound streams span mini sectors, regular sectors and extra FAT sectors", arguments: [24, 4096, 8_000_008])
+    func compound(size: Int) throws {
+        let payload = Data(repeating: 0x7a, count: size)
+        let info = Data(repeating: 0x81, count: 1325)
+        let file = try CompoundDocument.encryptedPackage(payload, info: info)
+        let streams = try CompoundDocument(file).streams
+        #expect(streams["EncryptedPackage"] == payload)
+        #expect(streams["EncryptionInfo"] == info)
+    }
+
+    @Test func openCopy() throws {
+        let url = try #require(Bundle(for: ProtectedFixtureBundle.self).url(forResource: "Protected", withExtension: "pptx"))
+        let bytes = try Data(contentsOf: url)
+        #expect(ProtectedPresentation.requiresPassword(bytes))
+        let package = try ProtectedPresentation.open(bytes, password: "Sample2026")
+        let presentation = try PPTXReader.presentation(from: package)
+        #expect(presentation.slides.first?.shapes.contains { $0.text?.plainText == "Sample" } == true)
+        #expect(throws: ProtectedPresentation.Failure.self) {
+            try ProtectedPresentation.open(bytes, password: "invalid")
+        }
+        #expect(throws: ZipError.self) { try CompoundDocument(Data(bytes.prefix(512))) }
+    }
+}
+
 @Suite("ZIP container")
 struct ZipArchiveTests {
     @Test("Entries survive a write/read round trip")
@@ -198,6 +248,47 @@ struct PackagePathTests {
 
 @Suite("New presentations")
 struct TemplateTests {
+    @Test("Each design retains its palette, fonts and layouts at both slide sizes")
+    func designs() throws {
+        #expect(PresentationTemplate.Design.allCases.count >= 12)
+        #expect(PresentationTemplate.Design.midnight.background.hexValue == 0x111D38)
+        #expect(PresentationTemplate.Design.paper.font == "Georgia")
+        for design in PresentationTemplate.Design.allCases {
+            for standard in [false, true] {
+                let original = try design.make(standard: standard)
+                let deck = try PPTXReader.presentation(from: PPTXWriter.data(from: original))
+                let style = SlideStyleContext(presentation: deck, slide: deck.slides[0])
+                #expect(deck.slideSize == (standard ? SlideSizeConverter.Preset.standard.size : .widescreen))
+                #expect(deck.resources.orderedLayouts.count == 5)
+                #expect(style.color(.scheme("bg1")).hexValue == design.background.hexValue)
+                #expect(style.theme.minorFont == design.font)
+            }
+        }
+    }
+
+    @Test("Strict relationships and namespaces retain the theme and layout through an edit")
+    func strictPresentation() throws {
+        var parts = PresentationTemplate.parts()
+        for (path, bytes) in parts {
+            let xml = String(decoding: bytes, as: UTF8.self)
+                .replacingOccurrences(of: "http://schemas.openxmlformats.org/officeDocument/2006/", with: "http://purl.oclc.org/ooxml/officeDocument/")
+                .replacingOccurrences(of: OOXML.presentationML, with: "http://purl.oclc.org/ooxml/presentationml/main")
+                .replacingOccurrences(of: OOXML.drawingML, with: "http://purl.oclc.org/ooxml/drawingml/main")
+                .replacingOccurrences(of: "007AFF", with: "123456")
+            parts[path] = Data(xml.utf8)
+        }
+        let root = try XMLLite.parse(#require(parts["ppt/presentation.xml"]))
+        #expect(root.namespaceDeclarations["p"] == OOXML.presentationML)
+        var deck = try PPTXReader.presentation(from: ZipArchive.archive(entries: parts.map { ($0.key, $0.value) }))
+        #expect(deck.resources.orderedLayouts.count == 5)
+        deck.slides[0].isHidden = true
+        deck.slides[0].isModified = true
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let slide = try #require(saved.slides.first)
+        #expect(slide.isHidden)
+        #expect(SlideStyleContext(presentation: saved, slide: slide).color(.scheme("accent1")).hexValue == 0x123456)
+    }
+
     @Test("The template reads as a one-slide widescreen deck")
     func template() {
         let presentation = Presentation.blank
@@ -384,6 +475,14 @@ struct RoundTripTests {
 
         let untouched = try ZipArchive.entries(in: PPTXWriter.data(from: formatted))
         #expect(untouched[notesPath] == entries[notesPath])
+
+        var hidden = formatted
+        hidden.slides[0].isHidden = true
+        hidden.slides[0].isModified = true
+        let hiddenCopy = try reread(hidden)
+        #expect(hiddenCopy.slides[0].isHidden)
+        #expect(hiddenCopy.data(at: notesPath) == entries[notesPath])
+        #expect(hiddenCopy.data(at: relsPath) == entries[relsPath])
 
         var edited = formatted
         edited.slides[0].notes = "Bold red bullet\nA link\nTypo here"
@@ -1548,6 +1647,18 @@ struct CommentTests {
 
     private func serialized(_ element: DazzleEngine.XMLElement?) -> String? {
         element.flatMap { XMLLite.serialize($0) }
+    }
+
+    @Test("Hiding a slide preserves threaded comments and authors byte for byte")
+    func hiddenComments() throws {
+        var original = try formattedModernComments()
+        EditorState().toggleHidden(original.slides[0].id, in: &original)
+        let copy = try PPTXReader.presentation(from: PPTXWriter.data(from: original))
+        #expect(copy.slides[0].isHidden)
+        for path in ["ppt/authors.xml", "ppt/comments/modernComment_1.xml"] {
+            let before = try #require(original.data(at: path))
+            #expect(copy.data(at: path) == before)
+        }
     }
 
     @Test("Editing one threaded comment leaves the others, and what it does not change, as read")

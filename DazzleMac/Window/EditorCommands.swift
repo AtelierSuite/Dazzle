@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import DazzleEngine
 
 /// What the menu bar, the toolbar and the context menus ask of a
@@ -71,29 +72,27 @@ extension DocumentWindowController: NSMenuItemValidation {
 
     @objc func duplicateSlide(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        edit { state.duplicateSlide(id, in: &$0) }
+        edit { state.duplicateSlides(at: id, in: &$0) }
     }
 
     @objc func deleteSlide(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        edit { state.deleteSlide(id, in: &$0) }
+        edit { state.deleteSlides(at: id, in: &$0) }
     }
 
     @objc func toggleSlideHidden(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        edit { state.toggleHidden(id, in: &$0) }
+        edit { state.toggleSlidesHidden(at: id, in: &$0) }
     }
 
     @objc func moveSlideEarlier(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        let index = deck.selectedIndex
-        edit { state.moveSlide(id, to: index - 1, in: &$0) }
+        edit { state.stepSlides(at: id, forward: false, in: &$0) }
     }
 
     @objc func moveSlideLater(_ sender: Any?) {
         guard let id = deck.selectedSlide?.id else { return }
-        let index = deck.selectedIndex
-        edit { state.moveSlide(id, to: index + 1, in: &$0) }
+        edit { state.stepSlides(at: id, forward: true, in: &$0) }
     }
 
     // MARK: - Master view
@@ -162,6 +161,85 @@ extension DocumentWindowController: NSMenuItemValidation {
 
     // MARK: - Inserting
 
+    @objc func viewModel(_ sender: Any?) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 540), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        panel.title = String(localized: "Model.View")
+        panel.contentView = NSHostingView(rootView: ModelViewer(data: state.selectedModel(in: deck.presentation)) { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        window?.beginSheet(panel)
+    }
+
+    @objc func narrate(_ sender: Any?) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 190), styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = String(localized: "Record.Narration")
+        let view = NarrationRecorder(save: { [weak self] data in
+            guard let self else { return }
+            edit { state.insertAudio(data, fileExtension: "m4a", narration: true, in: &$0) }
+        }, close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        panel.contentView = NSHostingView(rootView: view)
+        window?.beginSheet(panel)
+    }
+
+    @objc func workbook(_ sender: Any?) {
+        let book = state.selectedWorkbook(in: deck.presentation)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 480), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        panel.title = String(localized: "Workbook.Title")
+        let view = WorkbookEditor(workbook: book, save: { [weak self] changes in
+            var success = false
+            self?.edit { success = book?.applying(changes, to: &$0) == true }
+            return success
+        }, close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        panel.contentView = NSHostingView(rootView: view)
+        window?.beginSheet(panel)
+    }
+
+    @objc func diagram(_ sender: Any?) {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 410), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        panel.title = String(localized: "Insert.Diagram")
+        panel.contentMinSize = NSSize(width: 350, height: 300)
+        let current = state.selectedDiagram(in: deck.presentation) ?? DiagramOutline()
+        let view = DiagramOutlineEditor(draft: current, save: { [weak self] outline in
+            guard let self else { return }
+            edit { state.setDiagram(outline, in: &$0) }
+        }, close: { [weak panel] in
+            if let panel { panel.sheetParent?.endSheet(panel) }
+        })
+        panel.contentView = NSHostingView(rootView: view)
+        window?.beginSheet(panel)
+    }
+
+    @objc func equation(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Insert.Equation")
+        let input = NSTextField(string: state.selectedEquation(in: deck.presentation)?.editingText ?? "")
+        alert.informativeText = "sum(i=1,n,i^2)    int(0,1,x)    matrix(a,b;c,d)    root(3,x)    frac(x,y)    vec(v)"
+        input.placeholderString = "a^2 + b^2 = c^2"
+        input.frame = NSRect(x: 0, y: 100, width: 360, height: 24)
+        let preview = NSHostingView(rootView: EquationPreview(input: input.stringValue))
+        preview.frame = NSRect(x: 0, y: 0, width: 360, height: 92)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 124))
+        view.addSubview(input)
+        view.addSubview(preview)
+        alert.accessoryView = view
+        let token = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: input, queue: .main) { _ in
+            MainActor.assumeIsolated { preview.rootView = EquationPreview(input: input.stringValue) }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        alert.addButton(withTitle: String(localized: "Common.OK"))
+        alert.addButton(withTitle: String(localized: "Common.Cancel"))
+        alert.window.initialFirstResponder = input
+        if alert.runModal() == .alertFirstButtonReturn { edit { state.setEquation(input.stringValue, in: &$0) } }
+    }
+
+    @objc func insertCamera(_ sender: Any?) {
+        edit { state.insertShape("dazzleCamera", in: &$0) }
+    }
+
     @objc func insertTextBox(_ sender: Any?) {
         edit { state.insertTextBox(in: &$0) }
         if let shape = deck.selectedShape { state.beginEditingText(shape.id) }
@@ -201,6 +279,8 @@ extension DocumentWindowController: NSMenuItemValidation {
         guard let raw = (sender as? NSMenuItem)?.representedObject as? String, let kind = Chart.Kind(rawValue: raw) else { return }
         edit { state.insertChart(kind, in: &$0) }
     }
+
+    @objc func drawOnSlide(_ sender: Any?) { canvas.canvas.choosePen() }
 
     @objc func insertMedia(_ sender: Any?) {
         MediaImporter.choose(into: deck, for: window)
@@ -304,12 +384,14 @@ extension DocumentWindowController: NSMenuItemValidation {
     @objc func playSlideshow(_ sender: Any?) { play(from: deck.selectedIndex) }
     @objc func playFromBeginning(_ sender: Any?) { play(from: 0) }
 
-    func play(from index: Int, customShow: CustomShow.ID? = nil) {
+    @objc func rehearse(_ sender: Any?) { play(from: 0, rehearse: true) }
+
+    func play(from index: Int, customShow: CustomShow.ID? = nil, rehearse: Bool = false) {
         // The slideshow shows the slides, which master view has set aside.
         guard !deck.presentation.isInMasterView else { return }
         state.endEditingText()
         state.stopPreviewingAnimations()
-        SlideshowController.shared.start(deck: deck, title: name, from: index, customShow: customShow, editorWindow: window)
+        SlideshowController.shared.start(deck: deck, title: name, from: index, customShow: customShow, editorWindow: window, rehearse: rehearse)
     }
 
     /// Plays the custom show a menu item stands for, by its tag.
@@ -341,11 +423,36 @@ extension DocumentWindowController: NSMenuItemValidation {
 
     // MARK: - Exporting
 
+    @objc func sharePresentation(_ sender: Any?) {
+        guard let view = window?.contentView else { return }
+        let snapshot = deck.presentation.outOfMasterView
+        let fileName = name
+        Task {
+            do {
+                let url = try await Task.detached {
+                    try ExportFile.write(name: fileName, extension: "pptx") { try PPTXWriter.data(from: snapshot) }
+                }.value
+                let anchor = NSRect(x: view.bounds.midX, y: view.bounds.maxY, width: 1, height: 1)
+                NSSharingServicePicker(items: [url]).show(relativeTo: anchor, of: view, preferredEdge: .minY)
+            } catch {
+                state.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     @objc func exportPDF(_ sender: Any?) { exporter.export(.pdf) }
     @objc func exportImages(_ sender: Any?) { exporter.export(.images) }
     @objc func exportMovie(_ sender: Any?) { exporter.export(.video) }
 
     /// Saves a copy as PowerPoint, the way to share a Keynote document's slides.
+    @objc func exportKeynote(_ sender: Any?) {
+        exporter.exportPowerPoint(keynote: true)
+    }
+
+    @objc func exportProtectedCopy(_ sender: Any?) {
+        exporter.exportProtectedCopy()
+    }
+
     @objc func exportPowerPoint(_ sender: Any?) {
         exporter.exportPowerPoint()
     }
@@ -393,7 +500,7 @@ extension DocumentWindowController: NSMenuItemValidation {
         case #selector(deleteSlide(_:)):
             menuItem.title = String(localized: isInMasterView ? "MasterView.Delete" : "Slide.Menu.Delete")
             if isInMasterView { return deck.selectedSlide.map { state.canDeleteLayout($0.id, in: presentation) } ?? false }
-            return presentation.slides.count > 1
+            return deck.selectedSlide.map { state.slideIDs(for: $0.id, in: presentation).count < presentation.slides.count } ?? false
         case #selector(duplicateSlide(_:)):
             menuItem.title = String(localized: isInMasterView ? "MasterView.Duplicate" : "Slide.Menu.Duplicate")
             if isInMasterView { return deck.selectedSlide.map { $0.role != .master } ?? false }
@@ -406,15 +513,15 @@ extension DocumentWindowController: NSMenuItemValidation {
             menuItem.title = String(localized: deck.selectedSlide?.isHidden == true ? "Slide.Menu.Show" : "Slide.Menu.Hide")
             return deck.selectedSlide != nil && !isInMasterView
         case #selector(moveSlideEarlier(_:)):
-            return deck.selectedIndex > 0 && !isInMasterView
+            return deck.selectedSlide.map { state.canStepSlides(at: $0.id, forward: false, in: presentation) } ?? false
         case #selector(previousSlide(_:)):
             return deck.selectedIndex > 0
         case #selector(moveSlideLater(_:)):
-            return deck.selectedIndex < presentation.slides.count - 1 && !isInMasterView
+            return deck.selectedSlide.map { state.canStepSlides(at: $0.id, forward: true, in: presentation) } ?? false
         case #selector(nextSlide(_:)):
             return deck.selectedIndex < presentation.slides.count - 1
-        case #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),
-             #selector(insertChart(_:)), #selector(insertMedia(_:)):
+        case #selector(insertCamera(_:)), #selector(viewModel(_:)), #selector(narrate(_:)), #selector(workbook(_:)), #selector(diagram(_:)), #selector(equation(_:)), #selector(insertTextBox(_:)), #selector(insertShape(_:)), #selector(insertTable(_:)), #selector(chooseTableSize(_:)),
+             #selector(insertChart(_:)), #selector(drawOnSlide(_:)), #selector(insertMedia(_:)):
             return deck.canEditShapes
         case #selector(formatBold(_:)):
             menuItem.state = text.isBold == true ? .on : .off

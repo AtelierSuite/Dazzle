@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import DazzleEngine
 
 /// The Format tab: text, fill, outline, effects, arrangement and the
@@ -244,6 +245,19 @@ extension InspectorViewController {
             edit { state.setAlignment(alignments[index], in: &$0) }
         }))
 
+        if !state.isEditingCell {
+            let anchors: [BodyProperties.Anchor] = [.top, .center, .bottom]
+            form.row(nil, form.choice([
+                ("align.vertical.top", String(localized: "Align.Top")), ("align.vertical.center", String(localized: "Align.Middle")),
+                ("align.vertical.bottom", String(localized: "Align.Bottom")),
+            ], get: { [unowned self] in
+                anchors.firstIndex(of: state.effectiveAnchor(in: deck.presentation))
+            }, set: { [unowned self] index in
+                guard anchors.indices.contains(index) else { return }
+                edit { state.setAnchor(anchors[index], in: &$0) }
+            }))
+        }
+
         let lists: [EditorState.ListStyleChoice] = [.none, .bullets, .numbers]
         let list = form.popup(
             [String(localized: "Format.List.None"), String(localized: "Format.List.Bullets"), String(localized: "Format.List.Numbers")],
@@ -275,6 +289,79 @@ extension InspectorViewController {
 
     // MARK: - Fill and outline
 
+    private func buildFillOptions(background: Bool) {
+        let current: () -> Fill? = { [unowned self] in
+            if !background { return deck.selectedShape?.fill }
+            if case .fill(let fill)? = deck.selectedSlide?.background { return fill }
+            return nil
+        }
+        let apply: (Fill) -> Void = { [unowned self] fill in
+            edit {
+                if background { state.setBackground(fill, in: &$0) }
+                else { state.setFill(fill, in: &$0) }
+            }
+        }
+        if case .gradient(let gradient)? = current() {
+            for index in gradient.stops.indices {
+                let label = index == 0 ? String(localized: "Fill.Gradient.Start") :
+                    index == gradient.stops.count - 1 ? String(localized: "Fill.Gradient.End") : "\(Int(gradient.stops[index].position * 100))%"
+                form.row(label, form.color(choices: colorChoices, resolve: { [unowned self] in resolve($0) }, get: {
+                    guard case .gradient(let value)? = current(), value.stops.indices.contains(index) else { return (nil, false) }
+                    return (value.stops[index].color, false)
+                }, set: { color in
+                    guard case .gradient(var value)? = current(), value.stops.indices.contains(index), let color else { return }
+                    value.stops[index].color = color
+                    apply(.gradient(value))
+                }))
+            }
+            form.row(String(localized: "Fill.Gradient.Direction"), form.number(get: {
+                guard case .gradient(let value)? = current() else { return 0 }
+                return value.angle
+            }, set: { angle in
+                guard case .gradient(var value)? = current() else { return }
+                value.path = nil
+                value.angle = angle
+                apply(.gradient(value))
+            }, range: 0...360, step: 15, unit: "°"))
+        } else {
+            form.row(nil, form.button(String(localized: "Fill.Gradient")) {
+                let start: DrawingColor = if case .solid(let color)? = current() { color } else { .scheme("accent1") }
+                apply(.gradient(.init(stops: [.init(position: 0, color: start), .init(position: 1, color: .scheme("bg1"))],
+                                      angle: 90, isRadial: false)))
+            })
+        }
+        form.row(nil, form.button(String(localized: "Fill.Picture.Choose")) { [unowned self] in
+            guard let window = view.window else { return }
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.image]
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard let self, response == .OK, let url = panel.url else { return }
+                guard let data = try? Data(contentsOf: url), let media = PreparedMedia(data: data) else {
+                    state.errorMessage = String(localized: "Error.UnreadablePicture")
+                    return
+                }
+                edit {
+                    if background { self.state.setBackgroundPicture(media, tiled: false, in: &$0) }
+                    else { self.state.setFillPicture(media, tiled: false, in: &$0) }
+                }
+            }
+        })
+        switch current() {
+        case .picture?, .tiledPicture?:
+            form.row(nil, form.checkbox(String(localized: "Fill.Picture.Tile"), get: {
+                if case .tiledPicture? = current() { return true }
+                return false
+            }, set: { tiled in
+                switch current() {
+                case .picture(let path, let effects)? where tiled: apply(.tiledPicture(path: path, effects: effects))
+                case .tiledPicture(let path, let effects, _)? where !tiled: apply(.picture(path: path, effects: effects))
+                default: break
+                }
+            }))
+        default: break
+        }
+    }
+
     private func buildFill(of shape: SlideShape) {
         form.section(String(localized: "Format.Section.Fill"))
         form.row(String(localized: "Fill.Kind"), form.color(
@@ -297,6 +384,7 @@ extension InspectorViewController {
                 edit { state.setFill(color.map(Fill.solid) ?? Fill.none, in: &$0) }
             }
         ))
+        buildFillOptions(background: false)
         // The patterns, after a first item for none.
         let patterns = FormatChoices.patterns
         let current: String? = if case .pattern(let pattern)? = shape.fill { pattern.preset } else { nil }
@@ -821,6 +909,7 @@ extension InspectorViewController {
             },
             set: { [unowned self] color in edit { state.setBackground(color.map(Fill.solid), in: &$0) } }
         ))
+        buildFillOptions(background: true)
         form.note(String(localized: "Format.Background.Footer"))
 
         // A master or layout has a name, and none of what a slide has besides.
@@ -919,13 +1008,26 @@ extension InspectorViewController {
         form.row(String(localized: "Animation.Effect"), effectPopup)
         if let choice = slide.shownTransition.flatMap(TransitionChoice.init) {
             if choice.hasDirection {
-                let directions = TransitionChoice.directions
+                let directions = choice.availableDirections
                 form.row(String(localized: "Animation.Direction"), form.popup(directions.map(\.label), get: {
                     directions.firstIndex(of: shown()?.travelDirection ?? .left)
                 }, set: { [unowned self] index in
                     guard directions.indices.contains(index) else { return }
                     edit { state.setTransition(choice.transition(direction: directions[index], duration: shown()?.duration), in: &$0) }
                 }))
+            }
+            if shown()?.canMirror == true {
+                let axes: [(String, WritableKeyPath<SlideTransition, Bool>)] = [
+                    (String(localized: "Arrange.FlipHorizontal"), \.mirroredHorizontally),
+                    (String(localized: "Arrange.FlipVertical"), \.mirroredVertically),
+                ]
+                for (label, axis) in axes {
+                    form.row(nil, form.checkbox(label, get: { shown()?[keyPath: axis] ?? false }, set: { [unowned self] value in
+                        guard var transition = shown() else { return }
+                        transition[keyPath: axis] = value
+                        edit { state.setTransition(transition, in: &$0) }
+                    }))
+                }
             }
             form.row(String(localized: "Animation.Duration"), form.number(get: {
                 shown()?.duration ?? 1

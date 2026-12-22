@@ -29,6 +29,7 @@ public struct SlideRenderer {
         /// How far through their animations the slide's shapes are, in a
         /// slideshow. Without one, every shape is drawn as it sits.
         public var animation: AnimationFrame?
+        var textMoves: [(rect: CGRect, delta: CGPoint)] = []
         /// Zooms show the slide they lead to as it is now. Off inside such a
         /// picture, so a zoom to its own slide does not go on forever.
         public var drawsZoomPreviews = true
@@ -109,7 +110,13 @@ public struct SlideRenderer {
         let style = style
         let renderer = TextRenderer(style: style, slideNumber: slideNumber, presentation: presentation)
         var areas: [(CGRect, Hyperlink, String?)] = []
-        for shape in slide.shapes.reversed() where !shape.isHidden && shape.rotation == 0 {
+        func visit(_ shape: SlideShape) {
+            guard !shape.isHidden, shape.rotation == 0 else { return }
+            if case .group(let group) = shape.kind {
+                for member in group.children.reversed() {
+                    visit(.ungrouped(member, from: shape, childFrame: group.childFrame))
+                }
+            }
             let sources = style.sources(for: shape)
             if let text = shape.text, case .shape = shape.kind {
                 let textFrame = shape.textFrame?.points ?? shape.geometry.presetName.map {
@@ -118,15 +125,8 @@ public struct SlideRenderer {
                 areas += renderer.linkAreas(text, shape: shape, sources: sources, in: textFrame)
             }
             if let link = shape.link { areas.append((shape.frame.points, link, shape.linkTooltip)) }
-            // Each picture of a summary zoom leads to its own section.
-            if case .group(let group) = shape.kind {
-                for member in group.children.reversed() where !member.isHidden {
-                    if case .zoom? = member.link, let link = member.link {
-                        areas.insert((Self.placed(member, from: group.childFrame, into: shape.frame).frame.points, link, member.linkTooltip), at: 0)
-                    }
-                }
-            }
         }
+        for shape in slide.shapes.reversed() { visit(shape) }
         return areas
     }
 
@@ -137,7 +137,7 @@ public struct SlideRenderer {
         groupFill: SlideStyleContext.ResolvedFill? = nil, appearance: AnimatedAppearance? = nil,
         paragraphAppearances: [Int: AnimatedAppearance] = [:]
     ) {
-        guard !shape.isHidden else { return }
+        guard !shape.isHidden || options.animation?.revealed.contains(shape.shapeID) == true else { return }
         // In a show, a video or sound hidden while not playing is left to the player.
         if options.hidesStoppedMedia, case .picture(let picture) = shape.kind, picture.media?.hidesWhenNotPlaying == true {
             return
@@ -227,7 +227,8 @@ public struct SlideRenderer {
                 draw(
                     Self.placed(member, from: group.childFrame, into: shape.frame), sources: [], style: style,
                     context: context, groupFill: fill ?? groupFill,
-                    appearance: appearance.map { AnimatedAppearance(colors: $0.colors) }
+                    appearance: options.animation?.shapes[member.shapeID] ?? appearance.map { AnimatedAppearance(colors: $0.colors) },
+                    paragraphAppearances: options.animation?.paragraphs[member.shapeID] ?? [:]
                 )
             }
         case .diagram(let shapes):
@@ -534,8 +535,8 @@ public struct SlideRenderer {
             let far: CGFloat = 100_000
             let fraction = CGFloat(min(max(reveal.fraction, 0), 1))
             let shown = switch reveal.edge {
-            case .top: CGRect(x: -far, y: frame.minY + frame.height * fraction - far, width: 2 * far, height: far)
-            case .bottom: CGRect(x: -far, y: frame.maxY - frame.height * fraction, width: 2 * far, height: far)
+            case .top, .topLeft, .topRight: CGRect(x: -far, y: frame.minY + frame.height * fraction - far, width: 2 * far, height: far)
+            case .bottom, .bottomLeft, .bottomRight: CGRect(x: -far, y: frame.maxY - frame.height * fraction, width: 2 * far, height: far)
             case .left: CGRect(x: frame.minX + frame.width * fraction - far, y: -far, width: far, height: 2 * far)
             case .right: CGRect(x: frame.maxX - frame.width * fraction, y: -far, width: far, height: 2 * far)
             }
@@ -612,10 +613,37 @@ public struct SlideRenderer {
         let renderer = TextRenderer(style: style, slideNumber: slideNumber, presentation: presentation)
         let bulletsOnly = shape.id == options.bulletsOnlyShapeID
         if let text = shape.text, !text.isEmpty {
-            renderer.draw(
-                text, shape: shape, sources: sources, in: textFrame, context: context, hidesText: bulletsOnly,
-                paragraphAppearances: paragraphAppearances, colorChanges: colorChanges[.text] ?? []
-            )
+            func drawText() {
+                renderer.draw(
+                    text, shape: shape, sources: sources, in: textFrame, context: context, hidesText: bulletsOnly,
+                    paragraphAppearances: paragraphAppearances, colorChanges: colorChanges[.text] ?? []
+                )
+            }
+            if options.textMoves.isEmpty {
+                drawText()
+            } else {
+                let bounds = options.textMoves.reduce(textFrame) { $0.union($1.rect) }.insetBy(dx: -32, dy: -32).integral
+                guard bounds.width * bounds.height < 16_000_000,
+                      let layer = CGLayer(context, size: bounds.size, auxiliaryInfo: nil), let canvas = layer.context else {
+                    drawText()
+                    return
+                }
+                canvas.translateBy(x: -bounds.minX, y: -bounds.minY)
+                renderer.draw(text, shape: shape, sources: sources, in: textFrame, context: canvas)
+                context.saveGState()
+                context.addRect(bounds)
+                for move in options.textMoves { context.addRect(move.rect) }
+                context.clip(using: .evenOdd)
+                context.draw(layer, at: bounds.origin)
+                context.restoreGState()
+                for move in options.textMoves {
+                    context.saveGState()
+                    context.translateBy(x: move.delta.x, y: move.delta.y)
+                    context.clip(to: move.rect)
+                    context.draw(layer, at: bounds.origin)
+                    context.restoreGState()
+                }
+            }
         } else if bulletsOnly {
             return
         } else if options.showsPlaceholderPrompts, let placeholder = shape.placeholder, !placeholder.isFurniture {
@@ -724,7 +752,7 @@ public struct SlideRenderer {
             context.saveGState()
             context.addPath(path)
             context.clip(using: rule)
-            drawGradient(
+            Self.drawGradient(
                 gradient, cgGradient, outline: path, rule: rule, bounds: bounds, context: context,
                 color: { style.color($0, placeholder: placeholderColor) }
             )
@@ -808,7 +836,7 @@ public struct SlideRenderer {
     /// the way PowerPoint does: along a line, or outward from `fillToRect`
     /// in circles, rectangles or copies of `outline`. Beyond its tile, it
     /// carries on in its end colours.
-    private func drawGradient(
+    static func drawGradient(
         _ gradient: Fill.Gradient, _ cgGradient: CGGradient, outline: CGPath, rule: CGPathFillRule, bounds: CGRect,
         context: CGContext,
         color: (DrawingColor) -> RGBAColor
@@ -1093,11 +1121,20 @@ public struct SlideRenderer {
         let renderer = TextRenderer(style: style, slideNumber: slideNumber, presentation: presentation)
         let layout = TableLayout(table: table, frame: frame, style: style, presentation: presentation, slideNumber: slideNumber)
         let accent = style.color(.scheme("accent1"))
+        let cells = options.animation?.cells[shape.shapeID]
 
         for (rowIndex, row) in table.rows.enumerated() {
             for (columnIndex, cell) in row.cells.enumerated() where !cell.isMerged && columnIndex < layout.columnCount {
                 let position = TableCellPosition(row: rowIndex, column: columnIndex)
                 let rect = layout.rect(of: position)
+                let look = cells?[position]
+                if let look, look.opacity <= 0 { continue }
+                if look != nil { context.saveGState() }
+                let layer = look.map { Self.apply($0, to: rect, context: context) } ?? false
+                defer {
+                    if layer { context.endTransparencyLayer() }
+                    if look != nil { context.restoreGState() }
+                }
                 let path = CGPath(rect: rect, transform: nil)
                 let regions = table.regions(row: rowIndex, column: columnIndex)
 

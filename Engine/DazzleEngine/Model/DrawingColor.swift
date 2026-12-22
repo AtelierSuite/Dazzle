@@ -32,6 +32,13 @@ public struct DrawingColor: Equatable, Hashable, Sendable {
     public var transforms: [Transform] = []
 
     public static func rgb(_ value: UInt32) -> DrawingColor { DrawingColor(base: .rgb(value)) }
+    public static func rgb(_ value: UInt32, opacity: Double) -> DrawingColor {
+        var color = rgb(value)
+        let alpha = Int((min(max(opacity, 0), 1) * 100_000).rounded())
+        if alpha < 100_000 { color.transforms = [Transform(name: "alpha", value: alpha)] }
+        return color
+    }
+
     public static func scheme(_ name: String) -> DrawingColor { DrawingColor(base: .scheme(name)) }
 }
 

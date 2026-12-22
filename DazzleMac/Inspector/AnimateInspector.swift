@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import DazzleEngine
 
 /// The Animate tab: the slide's animations in the order a slideshow plays
@@ -6,7 +7,7 @@ import DazzleEngine
 /// effect and timing.
 extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
     private var slide: Slide? { deck.selectedSlide }
-    private var animations: [ShapeAnimation] { slide?.animations ?? [] }
+    private var animations: [ShapeAnimation] { slide?.editableAnimations ?? [] }
     private var selectedAnimation: ShapeAnimation? { animations.first { $0.id == selectedAnimationID } }
 
     func buildAnimate() {
@@ -16,7 +17,7 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
 
         let add = form.regular(NSPopUpButton(frame: .zero, pullsDown: true))
         add.addItem(withTitle: String(localized: "Animation.Add"))
-        for category in [ShapeAnimation.Category.entrance, .emphasis, .exit] {
+        for category in [ShapeAnimation.Category.entrance, .emphasis, .exit, .motionPath] {
             let header = NSMenuItem(title: category.label, action: nil, keyEquivalent: "")
             header.isEnabled = false
             add.menu?.addItem(header)
@@ -44,14 +45,14 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
                 state.previewAnimations(in: deck.presentation)
             }
         }
-        preview.isEnabled = !slide.animations.isEmpty
+        preview.isEnabled = !slide.editableAnimations.isEmpty
         let buttons = NSStackView(views: [add, preview])
         buttons.distribution = .fillProportionally
         buttons.spacing = 6
         form.add(buttons, fill: true)
         if !hasSelection, canEdit { form.note(String(localized: "Animation.SelectHint")) }
 
-        guard !slide.animations.isEmpty else { return }
+        guard !slide.editableAnimations.isEmpty else { return }
         form.section(String(localized: "Animation.Section.Order"))
         buildList()
         form.note(String(localized: "Mac.Animation.Footer"))
@@ -84,7 +85,15 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
         form.section(animation.label)
         let choices = ShapeAnimation.Effect.choices(for: animation.category)
         let isChoosable = animation.effect.isMadeByDazzle && choices.contains { $0.isKind(of: animation.effect) }
-        if isChoosable {
+        if case .path(let path) = animation.effect, let slide {
+            let editor = MotionEditor(presentation: deck.presentation, slide: slide, animation: animation, path: path) { [weak self] edited in
+                guard let self else { return }
+                self.edit { self.state.updateAnimation(id, in: &$0) { $0.effect = .path(edited) } }
+            }
+            let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 6) { editor }.disabled(!canEdit))
+            host.heightAnchor.constraint(equalToConstant: 222).isActive = true
+            form.add(host, fill: true)
+        } else if isChoosable {
             let effect = form.popup(choices.map { $0.label(in: animation.category) }, get: { [unowned self] in
                 guard let effect = selectedAnimation?.effect else { return nil }
                 return choices.firstIndex { $0.isKind(of: effect) }
@@ -95,7 +104,7 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
             effect.isEnabled = canEdit
             form.row(String(localized: "Animation.Effect"), effect)
             if animation.effect.direction != nil {
-                let directions = ShapeAnimation.Direction.allCases
+                let directions = animation.effect.directions
                 let direction = form.popup(directions.map(\.label), get: { [unowned self] in
                     selectedAnimation?.effect.direction.flatMap(directions.firstIndex(of:))
                 }, set: { [unowned self] index in
@@ -110,6 +119,12 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
             if !animation.effect.isMadeByDazzle { form.note(String(localized: "Animation.Custom.Footer")) }
         }
 
+        if let amount = animation.actionAmount {
+            form.row(animation.actionLabel, form.number(get: { [unowned self] in selectedAnimation?.actionAmount ?? amount },
+                set: { [unowned self] value in edit { state.updateAnimation(id, in: &$0) { $0.actionAmount = value } } },
+                range: animation.actionRange, step: 1, unit: animation.actionUnit))
+        }
+
         let triggers = ShapeAnimation.Trigger.allCases
         let start = form.popup(triggers.map(\.label), get: { [unowned self] in
             selectedAnimation.flatMap { triggers.firstIndex(of: $0.trigger) }
@@ -117,8 +132,41 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
             edit { state.updateAnimation(id, in: &$0) { $0.trigger = triggers[index] } }
         })
         start.isEnabled = canEdit
+        let curve = form.popup(ShapeAnimation.curveLabels, get: { [unowned self] in selectedAnimation?.curveIndex }, set: { [unowned self] index in
+            edit { state.updateAnimation(id, in: &$0) { $0.curveIndex = index } }
+        })
+        curve.isEnabled = canEdit
+        form.row(String(localized: "Animation.Curve"), curve)
+        let cycle = form.popup(ShapeAnimation.cycleLabels, get: { [unowned self] in selectedAnimation?.cycleIndex }, set: { [unowned self] index in
+            edit { state.updateAnimation(id, in: &$0) { $0.cycleIndex = index } }
+        })
+        cycle.isEnabled = canEdit
+        form.row(String(localized: "Animation.Repeat"), cycle)
         form.row(String(localized: "Animation.Start"), start)
-        if animation.effect != .appear {
+        let targets = slide?.animationTargets ?? []
+        let target = form.popup([String(localized: "Animation.Anywhere")] + targets.map { "\($0.name) #\($0.shapeID)" }, get: { [unowned self] in
+            guard let shape = selectedAnimation?.clickShapeID else { return 0 }
+            return targets.firstIndex { $0.shapeID == shape }.map { $0 + 1 } ?? 0
+        }, set: { [unowned self] index in
+            edit { state.updateAnimation(id, in: &$0) { $0.clickShapeID = index == 0 ? nil : targets[index - 1].shapeID } }
+        })
+        target.isEnabled = canEdit
+        form.row(String(localized: "Animation.ClickTarget"), target)
+        if animation.canSplitTable(targets.first(where: { $0.shapeID == animation.shapeID })) {
+            let table = form.popup(ShapeAnimation.tableLabels, get: { 0 }, set: { [unowned self] index in
+                edit { state.splitTableAnimation(id, by: index, in: &$0) }
+            })
+            table.isEnabled = canEdit
+            form.row(String(localized: "Animation.Table"), table)
+        }
+        if animation.effect == .appear, targets.first(where: { $0.shapeID == animation.shapeID })?.text != nil {
+            let delivery = form.popup(ShapeAnimation.deliveryLabels, get: { [unowned self] in selectedAnimation?.deliveryIndex }, set: { [unowned self] index in
+                edit { state.updateAnimation(id, in: &$0) { $0.deliveryIndex = index } }
+            })
+            delivery.isEnabled = canEdit
+            form.row(String(localized: "Animation.Delivery"), delivery)
+        }
+        if animation.effect != .appear || animation.textDelivery != nil {
             let duration = form.number(get: { [unowned self] in selectedAnimation?.duration ?? 0.5 }, set: { [unowned self] seconds in
                 edit { state.updateAnimation(id, in: &$0) { $0.duration = (seconds * 100).rounded() / 100 } }
             }, range: 0.1...60, step: 0.25, unit: String(localized: "Advance.Seconds"))
@@ -146,10 +194,8 @@ extension InspectorViewController: NSTableViewDataSource, NSTableViewDelegate {
         }
         order.isEnabled = canEdit
         delete.isEnabled = canEdit
-        let row = NSStackView(views: [order, delete])
-        row.distribution = .fillEqually
-        row.spacing = 6
-        form.row(nil, row)
+        form.row(nil, order)
+        form.row(nil, delete)
     }
 
     // MARK: - NSTableViewDataSource

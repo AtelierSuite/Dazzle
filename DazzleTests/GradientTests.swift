@@ -9,6 +9,18 @@ struct GradientTests {
         <a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst>
         """
 
+    @Test("Run fills distinguish inherited, transparent and gradient text")
+    func runFills() throws {
+        let xml = "<a:rPr cap=\"small\"><a:gradFill>\(redToBlue)<a:lin ang=\"5400000\"/></a:gradFill></a:rPr>"
+        let run = RunProperties(element: try XMLLite.parse(Data(xml.utf8)))
+        #expect(run.capitalization == "small")
+        guard case .gradient(let gradient)? = run.fill else { Issue.record("Missing gradient"); return }
+        #expect(gradient.stops.count == 2)
+        #expect(RunProperties().merged(over: run).fill == run.fill)
+        let outline = RunProperties(element: try XMLLite.parse(Data("<a:rPr><a:noFill/></a:rPr>".utf8)))
+        #expect(outline.merged(over: run).fill == Fill.none)
+    }
+
     private func gradient(_ xml: String) throws -> Fill.Gradient {
         let element = try XMLLite.parse(Data(xml.utf8))
         guard case .gradient(let gradient) = Fill.parse(element: element, image: { _ in nil }) else {

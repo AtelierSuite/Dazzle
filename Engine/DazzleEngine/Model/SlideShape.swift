@@ -78,6 +78,13 @@ public struct SlideShape: Identifiable, Equatable, Hashable, Sendable {
 
         /// The image's path inside the package; `nil` for a linked image.
         public var imagePath: String?
+        public var usdzPath: String?
+
+        static func modelXML(_ relationship: String) -> String {
+            """
+            <p:extLst><p:ext uri="{3D310E45-699B-44B9-A1CB-72F35D139439}"><dz:usdz xmlns:dz="https://ateliersuite.com/dazzle" r:embed="\(relationship)"/></p:ext></p:extLst>
+            """
+        }
         /// Fractions of the image cut from each edge.
         public var cropLeft = 0.0
         public var cropTop = 0.0

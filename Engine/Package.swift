@@ -19,9 +19,13 @@ let package = Package(
         .library(name: "DazzleBridge", targets: ["DazzleBridge"]),
         .library(name: "DazzleCore", type: .dynamic, targets: ["DazzleBridge"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/krzyzanowskim/CryptoSwift.git", exact: "1.9.0"),
+    ],
     targets: [
         .target(
             name: "DazzleEngine",
+            dependencies: ["CryptoSwift"],
             path: "DazzleEngine",
             // Compiled into the Apple framework by Xcode; the web app loads
             // the same strings as JSON instead.

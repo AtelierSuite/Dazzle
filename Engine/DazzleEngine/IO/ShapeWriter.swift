@@ -89,7 +89,13 @@ public struct ShapeWriter {
     // MARK: - Skeletons
 
     private mutating func element(for shape: SlideShape) -> XMLElement? {
-        if let source = shape.source { return fragment(source) }
+        if let source = shape.source {
+            let original = fragment(source)
+            if shape.edits.contains(.text), shape.text?.hasEquation == true, original?.name == "AlternateContent" {
+                return original?.firstDescendant(atPath: "Choice/sp")
+            }
+            return original
+        }
         return fragment(skeleton(for: shape))
     }
 
@@ -105,6 +111,13 @@ public struct ShapeWriter {
                 <p:grpSp><p:nvGrpSpPr>\(identity)<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>\
                 <a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm>\
                 </p:grpSpPr>\(members)</p:grpSp>
+                """
+        case .chart(let chart?) where chart.kind.isExtended:
+            let reference = relationshipID(for: chart.path, type: ChartWriter.extendedRelationship)
+            return """
+                <p:graphicFrame><p:nvGraphicFramePr>\(identity)<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+                <p:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></p:xfrm><a:graphic><a:graphicData uri="\(ChartWriter.extendedNamespace)">\
+                <cx:chart xmlns:cx="\(ChartWriter.extendedNamespace)" r:id="\(reference)"/></a:graphicData></a:graphic></p:graphicFrame>
                 """
         case .chart(let chart?) where !chart.kind.isExtended:
             let reference = relationshipID(for: chart.path, type: OOXML.RelationshipType.chart)
@@ -139,6 +152,9 @@ public struct ShapeWriter {
                     + "xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" r:embed=\"\(embed)\"/>"
                     + "</p:ext></p:extLst>"
                 action = "<a:hlinkClick r:id=\"\" action=\"ppaction://media\"/>"
+            }
+            if let model = picture.usdzPath {
+                media = SlideShape.Picture.modelXML(relationshipID(for: model, type: OOXML.RelationshipType.usdz))
             }
             let common = action.isEmpty ? identity
                 : "<p:cNvPr id=\"\(shape.shapeID)\" name=\"\(name)\"\(hidden)>\(action)</p:cNvPr>"
@@ -843,10 +859,8 @@ public struct ShapeWriter {
                 let id = run.fieldID ?? "{\(UUID().uuidString)}"
                 xml += "<a:fld id=\"\(XMLLite.escape(id))\" type=\"\(XMLLite.escape(type))\">\(properties)"
                     + "<a:t>\(XMLLite.escape(run.text))</a:t></a:fld>"
-            case .equation:
-                // An equation is only written from the XML it was read from,
-                // with its shape; on its own it is written as its text.
-                if !run.text.isEmpty { xml += "<a:r>\(properties)<a:t>\(XMLLite.escape(run.text))</a:t></a:r>" }
+            case .equation(let equation):
+                xml += equation.officeMath { self.runPropertiesXML($0, source: nil, name: "rPr") }
             case .text:
                 let lines = run.text.components(separatedBy: "\u{2028}")
                 for (index, line) in lines.enumerated() {
@@ -946,7 +960,7 @@ public struct ShapeWriter {
         if let strike = properties.strike { element.setAttribute("strike", strike.rawValue) }
         if let baseline = properties.baseline { element.setAttribute("baseline", baseline == 0 ? nil : String(baseline)) }
         if let spacing = properties.spacing { element.setAttribute("spc", spacing == 0 ? nil : String(spacing)) }
-        if let color = properties.color, let fill = fragment("<a:solidFill>\(color.xml)</a:solidFill>") {
+        if let paint = properties.fill, let fill = fragment(paint.xml) {
             for child in element.children where Fill.elementNames.contains(child.name) {
                 element.removeChild(child)
             }

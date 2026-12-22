@@ -7,6 +7,93 @@ import Testing
 @Suite("Media settings")
 @MainActor
 struct MediaSettingsTests {
+    @Test func cameraPlacement() throws {
+        var deck = Presentation.blank
+        let editor = EditorState()
+        editor.selectSlide(deck.slides[0].id)
+        editor.insertShape("dazzleCamera", in: &deck)
+        let shape = try #require(deck.slides[0].shapes.last)
+        let box = CGRect(x: 25, y: 33, width: 180, height: 120)
+        editor.setTransform(frame: box, rotation: 0, of: shape.id, in: &deck)
+        let reopened = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        #expect(reopened.slides[0].cameraFrame == box)
+        let data = try #require(try KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let keynote = try KeynoteImporter.presentation(from: data)
+        #expect(keynote.slides[0].cameraFrame == box)
+    }
+
+    @Test("Grouped narration retains its settings and respects the slideshow sound switch")
+    func groupedNarration() throws {
+        var deck = Presentation.blank
+        let editor = EditorState()
+        editor.selectSlide(deck.slides[0].id)
+        editor.insertShape("rect", in: &deck)
+        try #require(editor.insertAudio(Data([1, 2, 3]), fileExtension: "m4a", narration: true, in: &deck))
+        editor.setMedia(in: &deck) { $0.volume = 0.375 }
+        editor.selectedShapeIDs = deck.slides[0].shapes.suffix(2).map(\.id)
+        editor.groupSelectedShapes(in: &deck)
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let player = try #require(MediaPlayback.media(on: saved.slides[0]).first)
+        #expect(player.media.isNarration)
+        #expect(player.media.playsAutomatically)
+        #expect(player.media.hidesWhenNotPlaying)
+        #expect(player.media.volume == 0.375)
+        var silent = saved
+        editor.updateShowSettings(in: &silent) { $0.playsNarration = false }
+        let playback = MediaPlayback()
+        playback.show(silent.slides[0], in: silent)
+        #expect(playback.players[player.shape.id] != nil)
+        #expect(!playback.started.contains(player.shape.id))
+        playback.show(nil, in: nil)
+    }
+
+    @Test("Click and automatic commands address media inside a rotated group")
+    func groupedAudioCommands() throws {
+        var deck = Presentation.blank
+        let editor = EditorState()
+        editor.selectSlide(deck.slides[0].id)
+        try #require(editor.insertAudio(Data("ID3".utf8), fileExtension: "mp3", in: &deck))
+        var sound = try #require(deck.slides[0].shapes.last)
+        sound.frame = EMURect(points: CGRect(x: 0, y: 0, width: 80, height: 20))
+        var group = SlideShape(shapeID: deck.slides[0].nextShapeID, name: "Playback",
+                               kind: .group(.init(childFrame: sound.frame, children: [sound])),
+                               frame: EMURect(points: CGRect(x: 100, y: 100, width: 160, height: 40)))
+        group.rotation = 90
+        deck.slides[0].shapes = [group]
+        deck.slides[0].animations = [.playingMedia(shapeID: sound.shapeID, trigger: .afterPrevious)]
+        deck.slides[0].areAnimationsModified = true
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let slide = saved.slides[0]
+        let player = try #require(MediaPlayback.media(on: slide).first)
+        #expect(player.media.playsAutomatically)
+        #expect(slide.playableAnimations.first?.shapeID == player.shape.shapeID)
+        let session = PresentationSession()
+        session.start(saved, title: "Grouped audio", fromSlide: 0, owner: UUID())
+        defer { session.end() }
+        #expect(session.media.started.contains(player.shape.id))
+        #expect(session.mediaShape(at: CGPoint(x: 180, y: 180)) == player.shape.id)
+        #expect(session.mediaShape(at: CGPoint(x: 120, y: 120)) == nil)
+    }
+
+    @Test @MainActor func narration() throws {
+        var deck = Presentation.blank
+        let editor = EditorState()
+        editor.selectSlide(deck.slides[0].id)
+        #expect(editor.insertAudio(Data([1, 2, 3]), fileExtension: "m4a", narration: true, in: &deck))
+        let reopened = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let voice = try #require(reopened.slides[0].shapes.last)
+        guard case .picture(let picture) = voice.kind else { Issue.record("Missing recording"); return }
+        #expect(picture.media?.isNarration == true)
+        #expect(picture.media?.playsAutomatically == true)
+        #expect(voice.frame.x + voice.frame.width <= 0)
+        let data = try #require(try KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let saved = try KeynoteImporter.presentation(from: data)
+        guard case .picture(let audio) = saved.slides[0].shapes.last?.kind else { Issue.record("Missing audio"); return }
+        #expect(audio.media?.isNarration == true)
+        #expect(audio.media?.playsAutomatically == true)
+        #expect(audio.media?.hidesWhenNotPlaying == true)
+    }
+
     /// A blank deck with a two-second video inserted on its first slide, saved.
     private func deckWithVideo() async throws -> (data: Data, video: PreparedVideo) {
         let blank = Presentation.blank
@@ -19,6 +106,24 @@ struct MediaSettingsTests {
         state.selectSlide(presentation.slides[0].id)
         state.insertVideo(video, in: &presentation)
         return (try PPTXWriter.data(from: presentation), video)
+    }
+
+    @Test("Inserted audio retains its media and poster relationships")
+    func insertedAudio() throws {
+        var presentation = Presentation.blank
+        let state = EditorState()
+        state.selectSlide(presentation.slides[0].id)
+        let bytes = Data("ID3".utf8)
+        #expect(state.insertAudio(bytes, fileExtension: "MP3", in: &presentation))
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
+        let shape = try #require(saved.slides[0].shapes.last)
+        let sound = try #require(media(of: shape))
+        #expect(sound.kind == .audio)
+        let path = try #require(sound.path)
+        #expect(saved.package.parts[path] == bytes)
+        guard case .picture(let picture) = shape.kind else { Issue.record("Missing poster"); return }
+        let image = try #require(picture.imagePath)
+        #expect(saved.package.parts[image]?.starts(with: [137, 80, 78, 71]) == true)
     }
 
     private func media(of shape: SlideShape?) -> SlideShape.Media? {

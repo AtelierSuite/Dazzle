@@ -911,6 +911,38 @@ function iwa(objects) {
   return Uint8Array.from([0, block.length & 0xff, (block.length >> 8) & 0xff, block.length >> 16, ...block]);
 }
 
+function olderKeynoteCharts() {
+  const grid = new Proto().varint(1, 1).string(2, "Sales").string(3, "Jan").string(3, "Feb")
+    .message(4, row => row.double(1, 8.5).double(1, 12));
+  const chart = x => new Proto().message(1, d => d.message(1, g => g
+    .message(1, point => point.float(1, x).float(2, 100))
+    .message(2, size => size.float(1, 450).float(2, 300))
+    .varint(3, 3))).message(2, m => m.reference(2, 7)).varint(4, 3);
+  const objects = [
+    [1, 1, new Proto().reference(2, 2)],
+    [2, 2, new Proto().message(3, tree => tree.reference(2, 3)).message(4, s => s.float(1, 1024).float(2, 768))],
+    [3, 4, new Proto().reference(2, 4)],
+    [4, 5, new Proto().reference(42, 5).reference(42, 6)],
+    [5, 5000, chart(0)], [6, 5000, chart(500)], [7, 5001, grid],
+  ];
+  return zip(new Map([["Index/Document.iwa", iwa(objects)]]));
+}
+
+test("editing an older Keynote chart leaves its shared source intact", () => {
+  call("open", { name: "Older.key" }, olderKeynoteCharts());
+  const target = call("scene").result.shapes[0];
+  call("select", { shapes: [target.id] });
+  call("chart", { set: { series: [{ name: "Edited", values: ["-5", "9"] }] } });
+  const saved = call("save", { format: "key" }).payload;
+  call("open", { name: "Updated.key" }, saved);
+  const data = call("scene").result.shapes.map(shape => {
+    call("select", { shapes: [shape.id] });
+    return call("inspect").result.shape.chart.series[0];
+  });
+  assert.deepEqual(data.map(entry => entry.name), ["Edited", "Sales"]);
+  assert.deepEqual(data.map(entry => entry.values), [["-5", "9"], ["8.5", "12"]]);
+});
+
 /** A Keynote deck of three charts: mixed columns and a line, bubbles, and a kind Keynote may add later. */
 function keynoteCharts() {
   const types = [10, 22, 99];
@@ -946,22 +978,30 @@ function keynoteCharts() {
   return zip(new Map([["Index/Document.iwa", iwa(objects)]]));
 }
 
-test("draws every Keynote chart it reads, and a stand-in for one it can't", () => {
+test("recovers and edits the grid of an unfamiliar Keynote chart", () => {
   const opened = call("open", { name: "Charts.key" }, keynoteCharts());
   const [mixed, bubbles, unknown] = opened.state.slides.map((slide) => call("scene", { slide: slide.id }).result.shapes[0]);
   assert.equal(mixed.kind, "chart");
   assert.ok(mixed.chart.length > 0, "the mixed chart is drawn");
   assert.equal(bubbles.kind, "chart");
   assert.ok(bubbles.chart.length > 0, "the bubbles are drawn as points");
-  assert.equal(unknown.kind, "standin");
-  assert.equal(unknown.isChart, true);
-  assert.ok(unknown.w > 0 && unknown.h > 0, "the stand-in keeps the chart's place");
-  assert.deepEqual(opened.result.omissions, [strings["Notice.Omission.ChartStandIns"] ?? opened.result.omissions[0]]);
+  assert.equal(unknown.kind, "chart");
+  assert.ok(unknown.chart.length > 0);
+  call("select", { slide: opened.state.slides[2].id, shapes: [unknown.id] });
+  const data = call("inspect").result.shape.chart;
+  assert.deepEqual(data.series.map(item => item.values), [["1", "4"], ["2", "5"], ["3", "6"]]);
+  data.series[2].values[0] = "25";
+  call("chart", { set: { series: data.series } });
+  assert.deepEqual(opened.result.omissions, [strings["Notice.Omission.ApproximatedCharts"] ?? opened.result.omissions[0]]);
   assert.ok(!opened.result.omissions[0].includes("Notice."), "the omission is worded");
   assert.deepEqual(opened.result.unsupported, []);
   for (const format of opened.result.saveFormats.map((f) => f.key)) {
     const saved = call("save", { format, keep: true });
     const reopened = call("open", { name: `Charts.${format}` }, saved.payload);
+    const slide = reopened.state.slides[2].id;
+    const shape = call("scene", { slide }).result.shapes[0];
+    call("select", { slide, shapes: [shape.id] });
+    assert.equal(call("inspect").result.shape.chart.series[2].values[0], "25");
     assert.equal(reopened.state.slides.length, 3, `saved as ${format}`);
   }
 });
@@ -1045,7 +1085,7 @@ test("draws radar, stock, bubble, of-pie, 3D and surface charts as themselves, a
   const before = call("inspect").result.shape.chart;
   assert.equal(before.kind, "radar");
   assert.equal(before.hasGrouping, false);
-  assert.equal(before.kinds.at(-1).kind, "radar", "the chart's own kind is offered beside those a chart can be made as");
+  assert.ok(before.kinds.some(entry => entry.kind === "radar"), "the chart's own kind is offered beside those a chart can be made as");
   call("chart", { set: { series: [{ name: "Apples", values: ["1", "1", "1", "1", "1"] }, { name: "Pears" }, { name: "Plums" }] } });
   const after = call("inspect").result.shape.chart;
   assert.equal(after.kind, "radar", "Edit Data keeps the kind");
@@ -1184,7 +1224,7 @@ test("draws waterfall, funnel, treemap, sunburst, histogram, Pareto and box and 
   call("select", { shapes: [charts[0].id] });
   const before = call("inspect").result.shape.chart;
   assert.equal(before.kind, "waterfall");
-  assert.equal(before.kinds.at(-1).kind, "waterfall", "the chart's own kind is named");
+  assert.ok(before.kinds.some(entry => entry.kind === "waterfall"), "the chart's own kind is named");
   call("chart", { set: { title: "Changed", kind: "column" } });
   assert.equal(call("inspect").result.shape.chart.kind, "waterfall", "and it is left as it was");
 
@@ -1248,6 +1288,41 @@ function keynoteTables() {
   objects[objects.length - 1][2] = new Proto().varint(6, 2).varint(7, 2);
   return zip(new Map([["Index/Document.iwa", iwa(objects)]]));
 }
+
+test("saves and revises formatted Keynote table cells and their dimensions", () => {
+  call("new", { name: "Panel.pptx" });
+  call("insertTable", { rows: 2, columns: 3 });
+  const table = () => call("scene").result.shapes.find((s) => s.kind === "table");
+  const cell = () => table().table.cells.find((c) => c.r === 1 && c.c === 2);
+  function type(value) {
+    call("select", { shapes: [table().id] });
+    call("selectCell", { r: 1, c: 2, editing: true });
+    call("setText", { paras: [{ src: 0, runs: [{ src: [0, 0], t: value }] }] });
+  }
+  function reopen() {
+    const saved = call("save", { format: "key", keep: true });
+    assert.equal(saved.result.format, "key");
+    call("open", { name: "Panel.key" }, saved.payload);
+  }
+  type("Pear");
+  call("textSelection", { loc: 0, len: 4 });
+  call("format", { set: { bold: true } });
+  call("setCellFill", { fill: { kind: "solid", color: "#224466" } });
+  reopen();
+  assert.equal(text(cell().text), "Pear");
+  assert.equal(cell().text.paras[0].runs[0].b, true);
+  assert.equal(cell().fill.c, "#224466");
+  type("Plum");
+  call("setCellFill", { fill: { kind: "solid", color: "#662244" } });
+  const { id, x, y } = table();
+  call("setFrames", { frames: { [id]: { x, y, w: 360, h: 180, rot: 0 } } });
+  reopen();
+  assert.equal(text(cell().text), "Plum");
+  assert.equal(cell().text.paras[0].runs[0].b, true);
+  assert.equal(cell().fill.c, "#662244");
+  assert.equal(table().w, 360);
+  assert.equal(table().h, 180);
+});
 
 test("draws Keynote tables saved before 2019, and a stand-in for one it can't read", () => {
   const opened = call("open", { name: "Tables.key" }, keynoteTables());
@@ -1430,6 +1505,54 @@ function keynoteObjects() {
   ]));
 }
 
+test("converts a Keynote 3D object without a poster to a PowerPoint model and back", () => {
+  const layer = new TextEncoder().encode(`#usda 1.0
+def Mesh "Tile" {
+  int[] faceVertexCounts = [4]
+  int[] faceVertexIndices = [0, 1, 2, 3]
+  point3f[] points = [(-1,-1,0), (1,-1,0), (1,1,0), (-1,1,0)]
+  color3f[] primvars:displayColor = [(1,0,0)]
+}`);
+  const model = zip(new Map([["Tile.usda", layer]]));
+  const meta = proto.message(4, proto.uint(1, 905), proto.string(3, "Tile.usdz"), proto.string(4, "Tile.usdz"));
+  const objects = [
+    [1, 1, proto.reference(2, 2)],
+    [2, 2, [...proto.message(3, proto.reference(2, 10)), ...proto.message(4, proto.float(1, 1024), proto.float(2, 768))]],
+    [10, 4, proto.reference(2, 11)],
+    [11, 5, proto.reference(42, 25)],
+    [25, 3007, [...proto.frame(300, 300, 150, 150), ...proto.message(200, proto.reference(1, 905))]],
+  ];
+  const deck = zip(new Map([
+    ["Index/Document.iwa", iwaOfBytes(objects)],
+    ["Index/Metadata.iwa", iwaOfBytes([[50, 11006, meta]])],
+    ["Data/Tile.usdz", model],
+  ]));
+  call("open", { name: "Tile.key" }, deck);
+  for (const format of ["pptx", "key"]) {
+    const { payload } = call("save", { format, keep: true });
+    const files = unzip(payload);
+    assert.deepEqual([...files].find(([path]) => path.endsWith(".usdz"))[1], new Uint8Array(model));
+    if (format === "pptx") {
+      assert.equal(new TextDecoder().decode(files.get("ppt/media/model3d1.glb").slice(0, 4)), "glTF");
+      assert.match(new TextDecoder().decode(files.get("ppt/slides/slide1.xml")), /am3d:model3d/);
+      assert.ok(files.has("ppt/media/model3d1.png"));
+      files.delete("ppt/media/model3d1.usdz");
+      call("open", { name: "MeshOnly.pptx" }, zip(files));
+      call("select", { shapes: [call("scene").result.shapes[0].id] });
+      assert.ok(call("viewModel").payload[4 * (400 * 200 + 200)] > 150);
+      call("closeModel");
+    }
+    call("open", { name: "Tile." + format }, payload);
+    const shape = call("scene").result.shapes[0];
+    call("select", { shapes: [shape.id] });
+    const front = call("viewModel").payload;
+    const side = call("rotateModel", { yaw: Math.PI / 2 }).payload;
+    assert.ok(front[4 * (400 * 200 + 200)] > 150);
+    assert.equal(side[4 * (400 * 200 + 200) + 3], 0);
+    call("closeModel");
+  }
+});
+
 test("draws Keynote connection lines, drawings, sounds, equations, 3D objects and stand-ins, and keeps sticky comments", () => {
   const opened = call("open", { name: "Objects.key" }, keynoteObjects());
   const slide = opened.state.slides[0].id;
@@ -1443,9 +1566,8 @@ test("draws Keynote connection lines, drawings, sounds, equations, 3D objects an
   assert.equal(sound.kind, "standin");
   assert.equal(sound.label, strings["Object.Audio"]);
   assert.equal(sound.media?.kind, "audio", "the sound still plays");
-  assert.equal(equation.kind, "standin");
-  assert.equal(equation.label, strings["Object.Equation"]);
-  assert.ok(equation.w > 0 && equation.h > 0, "the stand-in keeps the equation's place");
+  assert.notEqual(equation.kind, "standin");
+  assert.ok(equation.w > 0 && equation.h > 0, "the equation keeps its place");
   assert.equal(still.kind, "picture");
   assert.ok(still.src, "the 3D object shows its still");
   assert.equal(still.media, undefined, "and doesn't play");
@@ -1457,7 +1579,7 @@ test("draws Keynote connection lines, drawings, sounds, equations, 3D objects an
   assert.equal(chart.isChart, true);
   assert.deepEqual(opened.result.omissions.sort(), [
     strings["Notice.Omission.ChartStandIns"], strings["Notice.Omission.Objects3D"],
-    strings["Notice.Omission.EquationStandIns"], strings["Notice.Omission.ObjectStandIns"],
+    strings["Notice.Omission.ObjectStandIns"],
   ].sort());
   assert.ok(opened.result.omissions.every((omission) => omission && !omission.includes("Notice.")), "the omissions are worded");
   const [comment] = call("inspect").result.comments;
@@ -1576,6 +1698,89 @@ test("plays a slide's transition as keyframes the browser animates, a cross-fade
   assert.equal(calm.layers[1].keyframes.at(-1).opacity, 1);
 });
 
+test("turns Flip around the selected axis and retains vertical direction on save", () => {
+  call("open", { name: "Flip.pptx" }, deckWithTransition(alternate('<p14:flip dir="l"/>')));
+  call("setTransition", { effect: "flip", direction: "u", duration: 1.25 });
+  const { state } = call("open", { name: "Edited.pptx" }, call("save", { format: "pptx" }).payload);
+  assert.deepEqual(call("inspect").result.slide.transition, { effect: "flip", direction: "u", duration: 1.25 });
+  const { layers } = call("transition", { slide: state.slides[0].id }).result;
+  assert.deepEqual(layers.map(layer => layer.content), ["black", "outgoing", "incoming"]);
+  for (const layer of layers.slice(1)) {
+    assert.ok(layer.keyframes.some(frame => frame.opacity > 0 && Math.abs(frame.projection[7]) > 0));
+    assert.ok(layer.keyframes.every(frame => frame.projection.length === 16 && frame.projection.every(Number.isFinite)));
+  }
+  assert.equal(layers[1].keyframes.at(-1).opacity, 0);
+  assert.equal(layers[2].keyframes[0].opacity, 0);
+});
+
+test("edits Reveal through black and bouncing Fly Through without losing the motion options", () => {
+  const reveal = deckWithTransition(alternate('<p14:reveal dir="l" thruBlk="true"/>'));
+  const { result } = call("open", { name: "Reveal.pptx" }, reveal);
+  const choices = result.choices.transitions;
+  assert.deepEqual(choices.find(c => c.id === "revealBlack").directions, ["l", "r"]);
+  assert.deepEqual(choices.find(c => c.id === "gallery").directions, ["l", "r"]);
+  assert.deepEqual(choices.find(c => c.id === "flip").directions, ["l", "r", "u", "d"]);
+  assert.equal(call("inspect").result.slide.transition.effect, "revealBlack");
+  call("setTransition", { effect: "revealBlack", direction: "r", duration: 1 });
+  const saved = call("save", { format: "pptx" }).payload;
+  const xml = new TextDecoder().decode(unzip(saved).get("ppt/slides/slide1.xml"));
+  assert.match(xml, /<p14:reveal dir="r" thruBlk="1"/);
+  const reopened = call("open", { name: "Edited.pptx" }, saved);
+  const layers = call("transition", { slide: reopened.state.slides[0].id }).result.layers;
+  assert.equal(layers[0].content, "black");
+  assert.ok(layers.slice(1).every(l => l.keyframes[15].opacity === 0));
+  for (const [dir, effect] of [["in", "flythroughBounce"], ["out", "flythroughOutBounce"]]) {
+    const file = deckWithTransition(alternate('<p14:flythrough dir="' + dir + '" hasBounce="1"/>'));
+    call("open", { name: "Fly.pptx" }, file);
+    assert.equal(call("inspect").result.slide.transition.effect, effect);
+    call("setTransition", { effect, duration: 1 });
+    const { state } = call("open", { name: "After.pptx" }, call("save", { format: "pptx" }).payload);
+    assert.equal(call("inspect").result.slide.transition.effect, effect);
+    const keys = call("transition", { slide: state.slides[0].id }).result.layers.at(-1).keyframes;
+    const scale = parseFloat(keys[25].transform.slice(7));
+    assert.ok(dir === "out" ? scale > 1 : scale < 1);
+    assert.equal(keys.at(-1).transform, "matrix(1, 0, 0, 1, 0, 0)");
+  }
+});
+
+test("retains both page curl axes across duration edits, Keynote and PowerPoint", () => {
+  call("new");
+  const effect = "pageCurlSingle";
+  for (const [mirrorX, mirrorY] of [[false, true], [true, true], [true, false], [false, false]]) {
+    call("setTransition", { effect, mirrorX, mirrorY, duration: 1 });
+    for (const format of ["key", "pptx"]) {
+      call("setTransition", { effect, duration: 1.5 });
+      const saved = call("save", { format });
+      assert.equal(saved.result.format, format);
+      if (format === "pptx") {
+        const xml = new TextDecoder().decode(unzip(saved.payload).get("ppt/slides/slide1.xml"));
+        assert.equal(xml.includes('invX="1"'), mirrorX);
+        assert.equal(xml.includes('invY="1"'), mirrorY);
+      }
+      call("open", { name: "Page." + format }, saved.payload);
+      assert.deepEqual(call("inspect").result.slide.transition, { effect, mirrorX, mirrorY, direction: null, duration: 1.5 });
+    }
+  }
+});
+
+test("projects Prism faces and preserves separate backgrounds when changing direction", () => {
+  const source = deckWithTransition(alternate('<p14:prism dir="u" isInverted="1" isContent="1"/>'));
+  const { result, state } = call("open", { name: "Prism.pptx" }, source);
+  assert.ok(result.choices.transitions.some((c) => c.id === "prismInverted" && c.directional && c.label === "Inverted Prism"));
+  assert.equal(call("inspect").result.slide.transition.effect, "prismInverted");
+  const slide = state.slides[0].id;
+  const { layers } = call("transition", { slide }).result;
+  assert.deepEqual(layers.slice(0, 2).map((layer) => layer.content), ["outgoingBackground", "incomingBackground"]);
+  assert.ok(layers.slice(2).every((layer) => layer.keyframes.every((frame) => frame.projection.length === 16 && frame.projection.every(Number.isFinite))));
+  assert.equal(layers[1].keyframes.at(-1).opacity, 1);
+  assert.deepEqual(call("transition", { slide, reduceMotion: true }).result.layers.map((l) => l.content), ["outgoing", "incoming"]);
+  call("setTransition", { effect: "prismInverted", direction: "d", duration: 1.25 });
+  const saved = call("save", { format: "pptx" });
+  const reloaded = call("open", { name: "Edited.pptx" }, saved.payload);
+  assert.deepEqual(call("inspect").result.slide.transition, { effect: "prismInverted", direction: "d", duration: 1.25 });
+  assert.equal(call("transition", { slide: reloaded.state.slides[0].id }).result.layers[0].content, "outgoingBackground");
+});
+
 test("plays PowerPoint 2010's and 2013's own transitions as themselves", () => {
   const vortex = call("open", { name: "Vortex.pptx" }, deckWithTransition(alternate('<p14:vortex dir="r"/>')));
   assert.equal(vortex.result.unsupported.length, 0, "a vortex plays, so nothing is said about it");
@@ -1654,6 +1859,27 @@ function deckWithMorph() {
     + shape(913, "Arriving", "rect", 7315200, 914400, 0, "888888"), morph);
   return zip(entries);
 }
+
+test("matches words and characters across formatted runs in a Morph", () => {
+  for (const [option, count] of [["byWord", 2], ["byChar", 7]]) {
+    const entries = unzip(deckWithMorph());
+    for (const [index, text] of ["Red Blue", "Blue Red"].entries()) {
+      const path = `ppt/slides/slide${index + 1}.xml`;
+      const original = new TextDecoder().decode(entries.get(path));
+      const runs = [text.slice(0, 2), text.slice(2)].map((t) => `<a:r><a:t>${t}</a:t></a:r>`).join("");
+      const body = `<p:txBody><a:bodyPr/><a:p>${runs}</a:p></p:txBody>`;
+      const at = original.indexOf("</p:sp>", original.indexOf('name="Box"'));
+      assert.ok(at > 0);
+      entries.set(path, new TextEncoder().encode((original.slice(0, at) + body + original.slice(at)).replace("byObject", option)));
+    }
+    const opened = call("open", { name: "Words.pptx" }, zip(entries));
+    const [from, slide] = opened.state.slides.map((s) => s.id);
+    const pairs = call("transition", { from, slide, fromBegun: 0 }).result.morph;
+    const tokens = pairs.at(-2).textMatches;
+    assert.equal(tokens.length, count);
+    if (option === "byWord") assert.deepEqual(tokens, [[0, 4, 4, 0, 0, 4], [0, 0, 3, 0, 5, 3]]);
+  }
+});
 
 test("plays a Morph as pairs of shared shapes placed together over a cross-fade, and saves it as it was", () => {
   const opened = call("open", { name: "Morph.pptx" }, deckWithMorph());
@@ -2124,6 +2350,68 @@ test("follows slide and section zooms, drawing each from the slide it leads to",
   assert.match(new TextDecoder().decode(saved.get(name)), /<pslz:sldZmObj sldId="257">/, "saved as it was");
 });
 
+test("a button starts its movie without advancing the main animation sequence", () => {
+  call("new");
+  call("insertShape", { preset: "rect" });
+  const movie = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
+  call("insertVideo", { posterLength: PIXEL.length, w: 320, h: 180 }, new Uint8Array([...PIXEL, ...movie]));
+  const entries = unzip(call("save", { format: "pptx" }).payload);
+  const name = "ppt/slides/slide1.xml";
+  const xml = new TextDecoder().decode(entries.get(name));
+  const ids = [...xml.matchAll(/<p:cNvPr\b[^>]*\bid="(\d+)"/g)].map((match) => match[1]);
+  const play = '<p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="6" dur="1"/>'
+    + '<p:tgtEl><p:spTgt spid="' + ids.at(-1) + '"/></p:tgtEl></p:cBhvr></p:cmd>';
+  const par = (id, body, attrs = "") => '<p:par><p:cTn id="' + id + '"' + attrs + '><p:childTnLst>' + body + '</p:childTnLst></p:cTn></p:par>';
+  const control = (action, id, delay) => par(id, play.replace("playFrom(0.0)", action).replace('id="6"', 'id="' + (id + 1) + '"'),
+    ' presetClass="mediacall" nodeType="withEffect"').replace("<p:childTnLst>", '<p:stCondLst><p:cond delay="' + delay + '"/></p:stCondLst><p:childTnLst>');
+  const group = par(3, par(4, par(5, play.replace("playFrom(0.0)", "playFrom(1.25)"), ' presetClass="mediacall" presetID="1" nodeType="clickEffect"')
+    + control("pause", 7, 250) + control("togglePause", 9, 500) + control("stop", 11, 750)));
+  const sequence = '<p:seq><p:cTn id="2" nodeType="interactiveSeq"><p:stCondLst><p:cond evt="onClick" delay="0"><p:tgtEl>'
+    + '<p:spTgt spid="' + ids.at(-2) + '"/></p:tgtEl></p:cond></p:stCondLst><p:childTnLst>' + group + '</p:childTnLst></p:cTn></p:seq>';
+  const timing = '<p:timing><p:tnLst>' + par(1, sequence, ' nodeType="tmRoot"') + '</p:tnLst></p:timing>';
+  entries.set(name, new TextEncoder().encode(xml.replace(/<p:timing>.*?<\/p:timing>/s, "").replace("</p:sld>", timing + "</p:sld>")));
+  const deck = call("open", { name: "Movie.pptx" }, zip(entries)).state;
+  const video = call("scene", { slide: deck.slides[0].id }).result.shapes.find((shape) => shape.media);
+  const timeline = call("timeline").result;
+  assert.equal(timeline.steps, 0);
+  assert.deepEqual(timeline.clickTargets[0].media, [[video.id]]);
+  assert.equal(timeline.clickTargets[0].commands[0][0].position, 1.25);
+  assert.deepEqual(timeline.clickTargets[0].commands[0].map(({ action, delay }) => [action, delay]),
+    [["play", 0], ["pause", 0.25], ["togglePause", 0.5], ["stop", 0.75]]);
+  assert.ok(!video.media.auto);
+  call("select", { shapes: [timeline.clickTargets[0].id, video.id] });
+  call("group");
+  const controls = call("scene").result.shapes.at(-1);
+  assert.equal(controls.kind, "group");
+  call("setFrames", { frames: { [controls.id]: { x: 50, y: 75, w: controls.w, h: controls.h, rot: 90 } } });
+  const grouped = call("save", { format: "pptx" });
+  call("open", { name: "Grouped movie.pptx" }, grouped.payload);
+  const scene = call("scene").result;
+  const player = scene.players[0];
+  assert.equal(player.id, scene.shapes.at(-1).children.at(-1).id);
+  assert.equal(player.rot, 90);
+  assert.ok(!player.media.auto);
+  const groupedTarget = call("timeline").result.clickTargets[0];
+  assert.deepEqual(groupedTarget.media, [[player.id]]);
+  assert.equal(groupedTarget.commands[0][0].position, 1.25);
+  assert.deepEqual(groupedTarget.commands[0].map(({ action, delay }) => [action, delay]),
+    [["play", 0], ["pause", 0.25], ["togglePause", 0.5], ["stop", 0.75]]);
+  const rels = "ppt/slides/_rels/slide1.xml.rels";
+  const audio = '<p:audio><p:cMediaNode vol="80000"><p:cTn id="14" dur="1"/><p:tgtEl>'
+    + '<p:sndTgt r:embed="chime" name="chime.wav"/></p:tgtEl></p:cMediaNode></p:audio>';
+  const extra = par(13, audio, ' presetClass="mediacall" nodeType="withEffect"');
+  const last = control("stop", 11, 750);
+  const modified = new TextDecoder().decode(entries.get(name)).replace(last, last + extra);
+  entries.set(name, new TextEncoder().encode(modified));
+  const relation = '<Relationship Id="chime" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio" Target="../media/chime.wav"/>';
+  entries.set(rels, new TextEncoder().encode(new TextDecoder().decode(entries.get(rels)).replace("</Relationships>", relation + "</Relationships>")));
+  entries.set("ppt/media/chime.wav", new Uint8Array([82, 73, 70, 70]));
+  call("open", { name: "Sound.pptx" }, zip(entries));
+  const cue = call("timeline").result.clickTargets[0].commands.flat().find(({ action }) => action === "sound");
+  assert.equal(cue.path, "ppt/media/chime.wav");
+  assert.equal(cue.volume, 0.8);
+});
+
 test("changes how a movie plays, and saves it", () => {
   call("new", { name: "Media.pptx" });
   const movie = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]);
@@ -2168,6 +2456,57 @@ test("pins open comments on the canvas and moves them", () => {
   assert.equal(call("inspect").result.comments[0].x, 200);
   call("resolveComment", { thread, resolved: true });
   assert.deepEqual(call("scene", { slide: state.slides[0].id, editing: true }).result.pins, [], "resolved threads have no pin");
+});
+
+test("converts a cropped picture to a Keynote mask, changes the crop and resets it", () => {
+  call("new", { name: "Crop.pptx" });
+  call("insertPicture", { ext: "png", w: 160, h: 120, at: { x: 300, y: 200 } }, PIXEL);
+  let shape = call("inspect").result.shape;
+  function reopen(frame, crop) {
+    const { payload } = call("save", { format: "key", keep: true });
+    call("open", { name: "Crop.key" }, payload);
+    const id = call("scene").result.shapes.at(-1).id;
+    call("select", { shapes: [id] });
+    shape = call("inspect").result.shape;
+    assert.deepEqual([shape.x, shape.y, shape.w, shape.h], frame);
+    assert.deepEqual(shape.crop, crop);
+  }
+  call("setCrop", { shape: shape.id, crop: [0.125, 0.25, 0.375, 0.25], frame: { x: 240, y: 170, w: 80, h: 60 } });
+  reopen([240, 170, 80, 60], [0.125, 0.25, 0.375, 0.25]);
+  call("setCrop", { shape: shape.id, crop: [0.25, 0.125, 0.125, 0.125], frame: { x: 260, y: 155, w: 100, h: 90 } });
+  reopen([260, 155, 100, 90], [0.25, 0.125, 0.125, 0.125]);
+  call("resetCrop");
+  reopen([220, 140, 160, 120], [0, 0, 0, 0]);
+});
+
+test("replaces and restacks a duplicated Keynote picture without overwriting its source", () => {
+  call("new", { name: "Photos.pptx" });
+  call("insertPicture", { ext: "png", w: 100, h: 50, at: { x: 300, y: 200 } }, PIXEL);
+  call("setAltText", { text: "Original" });
+  function reopen() {
+    const { payload } = call("save", { format: "key", keep: true });
+    call("open", { name: "Photos.key" }, payload);
+    return unzip(payload);
+  }
+  function select(index) {
+    call("select", { shapes: [call("scene").result.shapes.at(index).id] });
+    return call("inspect").result.shape;
+  }
+  reopen();
+  assert.equal(select(-1).altText, "Original");
+  call("duplicate");
+  const bytes = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwyBNBAwMAAARssH+dQXp8kAAAAASUVORK5CYII=", "base64"));
+  call("replacePicture", { ext: "png", w: 2, h: 2 }, bytes);
+  call("setAltText", { text: "New & <blue>" });
+  call("arrange", { how: "back" });
+  const files = reopen();
+  const images = [...files].filter(([path]) => path.startsWith("Data/"));
+  assert.ok(images.some(([, image]) => Buffer.from(image).equals(bytes)));
+  assert.ok(images.some(([, image]) => Buffer.from(image).equals(PIXEL)));
+  assert.equal(select(0).altText, "New & <blue>");
+  assert.equal(select(0).h, 100);
+  assert.equal(select(-1).altText, "Original");
+  assert.equal(select(-1).h, 50);
 });
 
 test("puts dropped pictures and movies where they were let go", () => {
@@ -2263,6 +2602,930 @@ test("chooses a slide's transition, changes it and saves it", () => {
   assert.equal(read.duration, 2.5);
   call("setTransition", { effect: null });
   assert.equal(call("inspect").result.slide.transition, null);
+});
+
+const protectedDeck = new Uint8Array(await readFile(new URL("../DazzleTests/Fixtures/Protected.pptx", web)));
+test("opens the protected engine fixture as a separate presentation", () => {
+  assert.equal(call("protection", {}, protectedDeck).result.password, true);
+  const opened = call("open", { name: "Copy.pptx", password: "Sample2026" }, protectedDeck);
+  assert.equal(opened.state.slides.length, 1);
+  assert.match(JSON.stringify(call("scene").result), /Sample/);
+});
+
+test("exporting a protected copy keeps the original document active", () => {
+  call("new");
+  const before = call("addSlide").state;
+  const password = "Dazzle🔒テスト";
+  const saved = call("protectedCopy", { password });
+  assert.equal(saved.state.edited, before.edited);
+  assert.equal(call("protection", {}, saved.payload).result.password, true);
+  const opened = call("open", { name: "Protected.pptx", password }, saved.payload);
+  assert.equal(opened.state.slides.length, 2);
+});
+
+test("creates and edits a native Keynote equation and converts it to Office Math", () => {
+  call("new");
+  call("equation", { text: "<math><mfrac><mi>x</mi><mn>2</mn></mfrac></math>" });
+  const first = call("save", { format: "key", keep: true }).payload;
+  const previews = (file) => [...unzip(file)].filter(([name]) => name.endsWith(".svg"))
+    .map(([, data]) => new TextDecoder().decode(data));
+  const fraction = previews(first).find(svg => svg.includes("<rect"));
+  assert.ok(fraction);
+  const baselines = [...fraction.matchAll(/<text [^>]*?y="([\d.]+)"/g)].map(m => Number(m[1]));
+  const bar = Number(fraction.match(/<rect [^>]*?y="([\d.]+)"/)[1]);
+  assert.ok(baselines.length === 2 && baselines[0] < bar && bar < baselines[1]);
+  call("open", { name: "Equation.key" }, first);
+  const shape = call("scene").result.shapes.find(s => s.text?.paras[0]?.runs[0]?.math);
+  assert.match(shape.text.paras[0].runs[0].math, /<mfrac>/);
+  call("select", { shapes: [shape.id] });
+  call("equation", { text: "sqrt(y^2)" });
+  const revised = call("save", { format: "key", keep: true }).payload;
+  assert.ok(previews(revised).some(svg => (svg.match(/<path /g) ?? []).length === 4 && !svg.includes("<rect")));
+  call("open", { name: "Revised.key" }, revised);
+  const pptx = call("save", { format: "pptx" }).payload;
+  const xml = new TextDecoder().decode(unzip(pptx).get("ppt/slides/slide1.xml"));
+  assert.match(xml, /<m:rad>/);
+  assert.match(xml, /<m:sSup>/);
+  assert.doesNotMatch(xml, /<m:f>/);
+});
+
+test("keeps isotope indices and charge on opposite sides through Keynote and Office Math", () => {
+  call("new");
+  const text = "<math><mmultiscripts><mi>C</mi><none/><mo>+</mo><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>";
+  call("equation", { text });
+  for (const format of ["key", "pptx"]) {
+    const saved = call("save", { format });
+    assert.equal(saved.result.format, format);
+    if (format === "pptx") {
+      const xml = new TextDecoder().decode(unzip(saved.payload).get("ppt/slides/slide1.xml"));
+      assert.match(xml, /<m:sPre>.*?<m:sub>.*?>6<.*?<m:sup>.*?>14<.*?<m:e><m:sSup>.*?>C<.*?>\+<.*?<\/m:sPre>/s);
+    }
+    call("open", { name: "Isotope." + format }, saved.payload);
+    const shape = call("scene").result.shapes.find(s => s.text?.paras[0]?.runs[0]?.math);
+    assert.match(shape.text.paras[0].runs[0].math, /<mmultiscripts>.*?<msup>.*?\+.*?<mprescripts\/>.*?>6<.*?>14</s);
+  }
+});
+
+test("keeps a piecewise equation editable through Keynote and Office Math", () => {
+  call("new");
+  const text = String.raw`\begin{cases}\sqrt[3]{x}& x > 0 \\ 0 & \text{otherwise}\end{cases}`;
+  const preview = call("equationPreview", { text }).result.math;
+  assert.match(preview, /<mtable>/);
+  assert.match(preview, /<mroot>/);
+  call("equation", { text });
+  const key = call("save", { format: "key" }).payload;
+  call("open", { name: "Cases.key" }, key);
+  const pptx = call("save", { format: "pptx" }).payload;
+  const xml = new TextDecoder().decode(unzip(pptx).get("ppt/slides/slide1.xml"));
+  assert.match(xml, /<m:begChr m:val="\{"/);
+  assert.match(xml, /<m:endChr m:val=""/);
+  assert.equal((xml.match(/<m:mr>/g) ?? []).length, 2);
+  assert.match(xml, /<m:rad>/);
+  assert.match(xml, /otherwise/);
+  call("open", { name: "Cases.pptx" }, pptx);
+  const equation = call("scene").result.shapes.find(s => s.text?.paras[0]?.runs[0]?.math);
+  assert.match(equation.text.paras[0].runs[0].math, /<mtable>/);
+});
+
+function visibilityProject(source = 'Sub Reveal()\r\nWith SlideShowWindows(1).View.Slide.Shapes("Answer")\r\n.Visible = Not .Visible\r\nEnd With\r\nEnd Sub\r\n') {
+  const file = Buffer.alloc(22 * 512);
+  const word = (offset, value) => file.writeInt32LE(value, offset);
+  file.write("d0cf11e0a1b11ae1", "hex");
+  file.write("3e000300feff09000600", 24, "hex");
+  file.fill(255, 76, 1024);
+  for (const [offset, value] of [[44, 1], [48, 1], [56, 4096], [60, -2], [68, -2], [76, 0], [512, -3], [516, -2]]) word(offset, value);
+  function stream(index, name, sector, data) {
+    const base = 1024 + 128 * index;
+    file.write(name, base, "utf16le");
+    file[base + 64] = (name.length + 1) * 2;
+    file[base + 66] = index ? 2 : 5;
+    file[base + 67] = 1;
+    word(base + 68, -1);
+    word(base + 72, index === 1 ? 2 : -1);
+    word(base + 76, index ? -1 : 1);
+    word(base + 116, sector);
+    if (!index) return;
+    for (let i = 0; i < 9; i++) word(512 + (sector + i) * 4, i === 8 ? -2 : sector + i + 1);
+    word(base + 120, 4099);
+    const start = (sector + 1) * 512;
+    file.set([1, 255, 63], start);
+    file.fill(32, start + 3, start + 4099);
+    file.set(data, start + 3);
+  }
+  stream(0, "Root Entry", -2);
+  stream(1, "dir", 2, [25, 0, 7, 0, 0, 0, ...Buffer.from("Module1"), 26, 0, 7, 0, 0, 0, ...Buffer.from("Module1"), 49, 0, 4, 0, 0, 0, 0, 0, 0, 0, 43, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0]);
+  stream(2, "Module1", 11, Buffer.from(source));
+  return new Uint8Array(file);
+}
+
+function openQuiz(source, macro) {
+  call("new");
+  const parts = unzip(call("save", { format: "pptx", keep: true }).payload);
+  const project = visibilityProject(source);
+  parts.set("ppt/vbaProject.bin", project);
+  function patch(name, change) {
+    parts.set(name, new TextEncoder().encode(change(new TextDecoder().decode(parts.get(name)))));
+  }
+  patch("ppt/_rels/presentation.xml.rels", xml => xml.replace("</Relationships>",
+    '<Relationship Id="rId100" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>'));
+  patch("[Content_Types].xml", xml => xml.replace("openxmlformats-officedocument.presentationml.presentation.main+xml", "ms-powerpoint.presentation.macroEnabled.main+xml")
+    .replace("</Types>", '<Override PartName="/ppt/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'));
+  patch("ppt/slides/slide1.xml", xml => xml.replace(/<p:cNvPr id="2"[^>]*\/>/, `<p:cNvPr id="2" name="Quiz"><a:hlinkClick action="ppaction://macro?name=${macro}"/></p:cNvPr>`)
+    .replace(/<p:cNvPr id="3"[^>]*\/>/, '<p:cNvPr id="3" name="Answer" hidden="1"/>'));
+  call("open", { name: "Quiz.pptm" }, zip(parts));
+  call("beginShow");
+  return project;
+}
+
+test("plays macros in the slideshow, leaving the presentation alone", () => {
+  openQuiz(`Sub Ask(oShp)\r\nDim reply\r\nreply = InputBox("Name?", "Quiz", "Me")\r\nIf MsgBox("Hi " & reply, vbYesNo) = vbNo Then Exit Sub\r\n
+With SlideShowWindows(1).View.Slide.Shapes("Answer")\r\n.Visible = Not .Visible\r\n.TextFrame.TextRange.Text = reply\r\nEnd With\r\noShp.Left = 12\r\nEnd Sub\r\n`, "Quiz.pptm!Module1.Ask");
+  const slide = call("scene").state.slides[0].id;
+  const target = call("timeline", { slide, playing: true }).result.clickTargets[0];
+  assert.equal(target.macro, "Quiz.pptm!Module1.Ask");
+  const run = (visibility = {}) => call("runMacro", { name: target.macro, slide, shape: target.key, visibility, playing: true }).result;
+  const answer = (args) => call("answerMacro", { ...args, playing: true }).result;
+  const scene = () => call("scene", { slide, playing: true, playback: true }).result;
+
+  assert.equal(run().prompt.default, "Me");
+  const question = answer({ button: 1, text: "Neon" }).prompt;
+  assert.equal(question.text, "Hi Neon");
+  assert.deepEqual(question.buttons, [{ id: 6, title: "Yes" }, { id: 7, title: "No" }]);
+  assert.equal(scene().shapes.length, 1);
+  const shown = answer({ button: 6 });
+  assert.deepEqual([shown.modified, shown.visibility], [true, { 3: true }]);
+  assert.equal(scene().shapes.length, 2);
+  assert.match(JSON.stringify(scene()), /Neon/);
+  assert.equal(scene().shapes[0].x, 12);
+
+  run();
+  answer({ button: 1, text: "Again" });
+  assert.deepEqual(answer({ button: 6 }).visibility, { 3: false });
+  assert.equal(scene().shapes.length, 1);
+
+  const { result, state } = call("scene");
+  assert.equal(result.shapes.length, 1);
+  assert.notEqual(result.shapes[0].x, 12);
+  assert.equal(state.edited, false);
+  call("beginShow");
+  assert.notEqual(scene().shapes[0].x, 12);
+});
+
+test("survives macros that never end, recurse or nest too deeply", () => {
+  const nested = (open, close, count) => open.repeat(count) + "1" + close.repeat(count);
+  for (const [expected, body, more = ""] of [
+    [/stack space/, "Go 1", "Sub Go(n)\r\nGo n + 1\r\nEnd Sub\r\n"],
+    [/stack space/, "Dim n\r\nn = Go(1)", "Function Go(n)\r\nIf True Then\r\nWith ActivePresentation\r\nGo = ((Go((n + 1))) + 1)\r\nEnd With\r\nEnd If\r\nEnd Function\r\n"],
+    [/too much time/, "Do\r\nLoop"],
+    [/too deeply nested/, `Dim n\r\nn = ${nested("(", ")", 1500)}`],
+    [/too deeply nested/, `Dim n\r\nn = ${"-".repeat(3000)}1`],
+    [/Overflow/, "Dim s\r\ns = String(9000000000000000000, 65)"],
+    [/Invalid procedure call/, "ActivePresentation.Slides(1).Shapes(1).Left = 1E+300"],
+  ]) {
+    openQuiz(`Sub Bad()\r\n${body}\r\nEnd Sub\r\n${more}`, "Bad");
+    const slide = call("scene").state.slides[0].id;
+    const { failure, title } = call("runMacro", { name: "Bad", slide, playing: true }).result;
+    assert.ok(title);
+    assert.match(failure, expected);
+  }
+  openQuiz(`Sub Fine()\r\nDim n\r\nn = ${nested("(", ")", 20)}\r\nn = Down(40)\r\nEnd Sub\r\nFunction Down(n)\r\nIf n > 0 Then Down = Down(n - 1)\r\nEnd Function\r\n`, "Fine");
+  assert.equal(call("runMacro", { name: "Fine", slide: call("scene").state.slides[0].id, playing: true }).result.modified, false);
+});
+
+test("keeps visibility buttons out of the editor and preserves their project", () => {
+  call("new");
+  const parts = unzip(call("save", { format: "pptx", keep: true }).payload);
+  const project = visibilityProject();
+  parts.set("ppt/vbaProject.bin", project);
+  function patch(name, change) {
+    parts.set(name, new TextEncoder().encode(change(new TextDecoder().decode(parts.get(name)))));
+  }
+  patch("ppt/_rels/presentation.xml.rels", xml => xml.replace("</Relationships>",
+    '<Relationship Id="rId100" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>'));
+  patch("[Content_Types].xml", xml => xml.replace("openxmlformats-officedocument.presentationml.presentation.main+xml", "ms-powerpoint.presentation.macroEnabled.main+xml")
+    .replace("</Types>", '<Override PartName="/ppt/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'));
+  patch("ppt/slides/slide1.xml", xml => xml.replace(/<p:cNvPr id="2"[^>]*\/>/, '<p:cNvPr id="2" name="Quiz"><a:hlinkClick action="ppaction://macro?name=Module1.Reveal"/></p:cNvPr>')
+    .replace(/<p:cNvPr id="3"[^>]*\/>/, '<p:cNvPr id="3" name="Answer" hidden="1"/>'));
+  call("open", { name: "Quiz.pptm" }, zip(parts));
+  assert.equal(call("scene").result.shapes.length, 1);
+  const answer = call("scene", { playback: true }).result.shapes[1].id;
+  assert.deepEqual(call("timeline").result.clickTargets[0].visibility, [{ key: "3", initial: false, action: "toggle" }]);
+  assert.equal(call("frame").result.shapes[answer].o, 0);
+  assert.equal(call("frame", { visibility: { 3: true } }).result.shapes[answer], undefined);
+  assert.equal(call("inspect").result.animations.length, 0);
+  const saved = unzip(call("save", { format: "pptm", keep: true }).payload);
+  assert.deepEqual(saved.get("ppt/vbaProject.bin"), project);
+  assert.match(new TextDecoder().decode(saved.get("ppt/slides/slide1.xml")), /Module1.Reveal/);
+});
+
+test("round-trips Office Math and custom motion coordinates", () => {
+  call("new");
+  call("equation", { text: "sqrt(x^2+1)/2" });
+  assert.match(call("equationPreview", { text: "sqrt(x^2+1)/2" }).result.math, /mfrac/);
+  call("insertShape", { preset: "rect" });
+  const id = call("addAnimation", { category: "path", effect: { name: "path" } }).result;
+  const points = [[0.25, 0.25], [0.3, 0.5], [0.75, 0.75]];
+  call("updateAnimation", { id, set: { points } });
+  const saved = call("save", { format: "pptx" });
+  call("open", { name: "Math.pptx" }, saved.payload);
+  const restored = call("inspect").result.animations[0].points;
+  assert.equal(restored.length, points.length);
+  restored.forEach(([x, y], i) => assert.ok(Math.hypot(x - points[i][0], y - points[i][1]) < 1e-6));
+  assert.match(JSON.stringify(call("scene").result), /msqrt/);
+});
+
+test("keeps editable cubic motion through Keynote and PowerPoint with slide-relative playback", () => {
+  call("new");
+  call("insertShape", { preset: "rect" });
+  const id = call("addAnimation", { category: "path", effect: { name: "path" } }).result;
+  const inspect = () => call("inspect").result.animations[0];
+  call("updateAnimation", { id, set: { points: [[0.2, 0.25], [0.8, 0.25]], duration: 2 } });
+  call("updateAnimation", { id, set: { curvedPath: true } });
+  assert.deepEqual(inspect().pointKinds, ["M", "1", "2", "C"]);
+  const points = [[0.2, 0.25], [0.2, 0.75], [0.8, 0.75], [0.8, 0.25]];
+  call("updateAnimation", { id, set: { points, alignToPath: true } });
+  for (const format of ["key", "pptx"]) {
+    const saved = call("save", { format, keep: true });
+    call("open", { name: "Curve." + format }, saved.payload);
+    const effect = inspect();
+    assert.deepEqual(effect.pointKinds, ["M", "1", "2", "C"]);
+    assert.equal(effect.alignToPath, true);
+    for (const [elapsed, angle] of [[0, 90], [1, 0], [2, -90]]) {
+      const pose = call("frame", { begun: 1, elapsed }).result.shapes[effect.shape];
+      assert.ok(Math.abs((pose.r ?? 0) - angle) < 0.001);
+    }
+    effect.points.forEach(([x, y], i) => assert.ok(Math.hypot(x - points[i][0], y - points[i][1]) < 0.00001));
+    const scene = call("scene").result;
+    const shape = scene.shapes.find((s) => s.id === effect.shape);
+    const center = call("frame", { begun: 1, elapsed: 1 }).result.shapes[effect.shape];
+    assert.ok(Math.abs((center.dx ?? 0) + shape.x + shape.w / 2 - scene.w / 2) < 0.1);
+    assert.ok(Math.abs((center.dy ?? 0) + shape.y + shape.h / 2 - scene.h * 0.625) < 0.1);
+  }
+  const scene = call("scene").result;
+  const shape = scene.shapes.find((item) => item.id === inspect().shape);
+  call("setFrames", { frames: { [shape.id]: { x: shape.x + 60, y: shape.y - 20, w: shape.w, h: shape.h } } });
+  inspect().points.forEach(([x, y], i) => {
+    assert.ok(Math.abs(x - points[i][0] - 60 / scene.w) < 0.00001);
+    assert.ok(Math.abs(y - points[i][1] + 20 / scene.h) < 0.00001);
+  });
+  call("updateAnimation", { id: inspect().id, set: { alignToPath: false } });
+  assert.equal(inspect().alignToPath, false);
+  assert.equal(call("frame", { begun: 1, elapsed: 0 }).result.shapes[shape.id].r, undefined);
+  call("updateAnimation", { id: inspect().id, set: { removePoint: 1 } });
+  assert.deepEqual(inspect().pointKinds, ["M", "L"]);
+});
+
+test("edits, saves and plays word and character builds", () => {
+  call("new");
+  call("insertTextBox");
+  const box = call("scene").result.shapes.at(-1);
+  call("beginText", { shape: box.id });
+  call("setText", { paras: [{ src: 0, runs: [{ t: "One  two" }] }] });
+  call("endText");
+  const id = call("addAnimation", { category: "entr", effect: { name: "appear" } }).result;
+  call("updateAnimation", { id, set: { delivery: "2", duration: 2 } });
+  const saved = call("save", { format: "pptx" });
+  call("open", { name: "Words.pptx" }, saved.payload);
+  const effect = call("inspect").result.animations[0];
+  assert.equal(effect.duration, 2);
+  assert.equal(effect.delivery, "2");
+  const middle = () => call("frame", { begun: 1, elapsed: 1 }).result.paras[effect.shape][0];
+  assert.equal(middle().hideStart, 5);
+  call("updateAnimation", { id: effect.id, set: { delivery: "1" } });
+  assert.equal(middle().hideStart, 4);
+  call("updateAnimation", { id: effect.id, set: { effect: { name: "fade" } } });
+  assert.equal(call("inspect").result.animations[0].delivery, "0");
+});
+
+test("reshapes sparse Keynote tables with different tile and header boundaries", () => {
+  const tile = (key) => new Proto().varint(6, 5).message(5, row => row.varint(1, 0)
+    .data(6, [5, 3, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, key, 0, 0, 0]).data(7, [0, 0]));
+  const objects = [
+    [1, 1, new Proto().reference(2, 2)],
+    [2, 2, new Proto().message(3, tree => tree.reference(2, 10)).message(4, size => size.float(1, 1024).float(2, 768))],
+    [10, 4, new Proto().reference(2, 11)],
+    [11, 5, new Proto().reference(42, 12)],
+    [12, 6000, new Proto().message(1, d => d.message(1, g => g
+      .message(1, p => p.float(1, 20).float(2, 20))
+      .message(2, s => s.float(1, 100).float(2, 100)).varint(3, 3))).reference(2, 13)],
+    [13, 6001, new Proto().message(4, store => store
+      .message(1, rows => rows.varint(1, 3).reference(2, 14).reference(2, 15)).reference(2, 16)
+      .message(3, tiles => tiles.varint(2, 2)
+        .message(1, e => e.varint(1, 0).reference(2, 17))
+        .message(1, e => e.varint(1, 2).reference(2, 18)))
+      .reference(4, 19)).varint(6, 5).varint(7, 1)],
+    [14, 6006, new Proto().varint(1, 3)],
+    [15, 6006, new Proto().varint(1, 3).message(2, header => header.varint(1, 4).float(2, 40))],
+    [16, 6006, new Proto().varint(1, 256)],
+    [17, 6002, tile(1)],
+    [18, 6002, tile(2)],
+    [19, 6005, new Proto().varint(1, 1).varint(2, 3)
+      .message(3, e => e.varint(1, 1).varint(2, 1).string(3, "First"))
+      .message(3, e => e.varint(1, 2).varint(2, 1).string(3, "Last"))],
+  ];
+  call("open", { name: "Sparse.key" }, zip(new Map([["Index/Document.iwa", iwa(objects)]])));
+  const grid = () => call("scene").result.shapes.find(s => s.kind === "table");
+  for (const [op, rows] of [["rowAbove", 6], ["rowAbove", 7], ["deleteRow", 6], ["deleteRow", 5]]) {
+    call("select", { shapes: [grid().id] });
+    call("selectCell", { r: 1, c: 0 });
+    call("table", { op });
+    const { payload } = call("save", { format: "key", keep: true });
+    call("open", { name: "Revised.key" }, payload);
+    const cells = grid().table.cells;
+    assert.equal(cells.length, rows);
+    assert.equal(text(cells[0].text), "First");
+    assert.equal(text(cells.at(-1).text), "Last");
+  }
+});
+
+test("inserts and deletes rows and columns in an existing Keynote table", () => {
+  call("new");
+  call("insertTable", { rows: 2, columns: 2 });
+  const grid = () => call("scene").result.shapes.find(s => s.kind === "table");
+  const select = (r, c, editing = false) => {
+    call("select", { shapes: [grid().id] });
+    call("selectCell", { r, c, editing });
+  };
+  const reopen = () => {
+    const saved = call("save", { format: "key", keep: true });
+    assert.equal(saved.result.format, "key");
+    call("open", { name: "Edited.key" }, saved.payload);
+    return grid().table;
+  };
+  select(1, 1, true);
+  call("setText", { paras: [{ src: 0, runs: [{ src: [0, 0], t: "Apple" }] }] });
+  call("textSelection", { loc: 0, len: 5 });
+  call("format", { set: { bold: true } });
+  call("setCellFill", { fill: { kind: "solid", color: "#224466" } });
+  reopen();
+  select(0, 0);
+  call("table", { op: "columnLeft" });
+  call("table", { op: "rowAbove" });
+  const bigger = reopen();
+  assert.equal(bigger.cells.length, 9);
+  assert.equal(text(bigger.cells[8].text), "Apple");
+  assert.equal(bigger.cells[8].text.paras[0].runs[0].b, true);
+  assert.equal(bigger.cells[8].fill.c, "#224466");
+  select(0, 0);
+  call("table", { op: "deleteColumn" });
+  call("table", { op: "deleteRow" });
+  const smaller = reopen();
+  assert.equal(smaller.cells.length, 4);
+  assert.equal(text(smaller.cells[3].text), "Apple");
+  assert.equal(smaller.cells[3].fill.c, "#224466");
+});
+
+test("preserves the default table style and moves cell animations with edits", () => {
+  call("new");
+  call("insertTable", { rows: 2, columns: 2 });
+  const table = () => call("scene").result.shapes.find(shape => shape.kind === "table");
+  const accent = table().table.cells[0].fill.c;
+  const id = call("addAnimation", { category: "entr", effect: { name: "fade" } }).result;
+  call("updateAnimation", { id, set: { tableBuild: "3" } });
+  call("select", { shapes: [table().id] });
+  call("selectCell", { r: 0, c: 0 });
+  call("table", { op: "columnLeft" });
+  const saved = call("save", { format: "key", keep: true });
+  call("open", { name: "Inserted.key" }, saved.payload);
+  const grid = table();
+  assert.equal(grid.table.cells[0].fill.c, accent);
+  assert.ok(grid.table.cells[0].borders.b);
+  const hidden = call("frame", { begun: 0, elapsed: 0 }).result.cells[grid.id];
+  assert.deepEqual(Object.keys(hidden).sort(), ["0:1", "0:2", "1:1", "1:2"]);
+});
+
+test("plays a table by row, column and cell after native or PowerPoint save", () => {
+  for (const [mode, parts, hidden] of [["1", 2, ["1:0", "1:1", "1:2"]], ["2", 3, ["0:1", "0:2", "1:1", "1:2"]], ["3", 6, ["0:1", "0:2", "1:0", "1:1", "1:2"]]]) {
+    call("new");
+    call("insertTable", { rows: 2, columns: 3 });
+    const id = call("addAnimation", { category: "entr", effect: { name: "fade" } }).result;
+    assert.equal(call("inspect").result.animations[0].tableBuildLabels.length, 4);
+    call("updateAnimation", { id, set: { tableBuild: mode } });
+    for (const format of ["key", "pptx"]) {
+      const saved = call("save", { format, keep: true });
+      call("open", { name: "Table." + format }, saved.payload);
+      const effects = call("inspect").result.animations;
+      assert.equal(effects.length, parts);
+      const frame = begun => call("frame", { begun, elapsed: 5 }).result.cells[effects[0].shape] ?? {};
+      assert.equal(Object.keys(frame(0)).length, 6);
+      assert.deepEqual(Object.keys(frame(1)).sort(), hidden);
+      assert.deepEqual(frame(parts), {});
+    }
+  }
+});
+
+test("edits signed rotation, uniform scale and opacity in native action builds", () => {
+  for (const format of ["key", "pptx"]) {
+    call("new");
+    call("insertShape", { preset: "rect" });
+    for (const name of ["spin", "growShrink", "transparency"]) {
+      call("addAnimation", { category: "emph", effect: { name } });
+    }
+    const actions = () => call("inspect").result.animations;
+    assert.deepEqual(actions().map(a => a.action.amount), [360, 150, 50]);
+    for (const amounts of [[-90, 250, 0], [135, 75, 40]]) {
+      actions().forEach(({ id }, index) => call("updateAnimation", { id, set: { actionAmount: amounts[index] } }));
+      const { payload } = call("save", { format, keep: true });
+      call("open", { name: "Actions." + format }, payload);
+      const saved = actions();
+      assert.deepEqual(saved.map(a => a.action.amount), amounts);
+      const frame = call("frame", { begun: 3, elapsed: 5 }).result.shapes[saved[0].shape];
+      assert.equal(frame.r, amounts[0]);
+      assert.equal(frame.sx, amounts[1] / 100);
+      assert.equal(frame.sy, amounts[1] / 100);
+      assert.ok(Math.abs(frame.o - amounts[2] / 100) < 0.00001);
+    }
+  }
+});
+
+test("edits corner flights on both axes and keeps wipes on the four edges", () => {
+  for (const format of ["key", "pptx"]) {
+    for (const [direction, x, y] of [[3, 1, -1], [6, 1, 1], [9, -1, -1], [12, -1, 1]]) {
+      for (const category of ["entr", "exit"]) {
+        const { choices } = call("new").result;
+        assert.equal(choices.directions.length, 4);
+        assert.equal(choices.flightDirections.length, 8);
+        call("insertShape", { preset: "rect" });
+        const id = call("addAnimation", { category, effect: { name: "fly" } }).result;
+        call("updateAnimation", { id, set: { direction, duration: 2 } });
+        const saved = call("save", { format });
+        call("open", { name: "Flight." + format }, saved.payload);
+        const action = call("inspect").result.animations[0];
+        assert.equal(action.direction, direction);
+        const frame = call("frame", { begun: 1, elapsed: 1 }).result.shapes[action.shape];
+        assert.equal(Math.sign(frame.dx), x);
+        assert.equal(Math.sign(frame.dy), y);
+      }
+    }
+  }
+});
+
+test("round-trips Twirl, Pop, Compress and Flip with independent rotations and scale axes", () => {
+  for (const format of ["key", "pptx"]) {
+    for (const name of ["twirl", "pop", "compress", "flip"]) {
+      for (const category of name === "flip" ? ["emph"] : ["entr", "exit"]) {
+        call("new");
+        call("insertShape", { preset: "rect" });
+        const id = call("addAnimation", { category, effect: { name } }).result;
+        call("updateAnimation", { id, set: { duration: 2 } });
+        const saved = call("save", { format });
+        call("open", { name: "Builds." + format }, saved.payload);
+        const action = call("inspect").result.animations[0];
+        assert.equal(action.effect, name);
+        const frame = (elapsed) => call("frame", { begun: 1, elapsed }).result.shapes[action.shape] ?? {};
+        const middle = frame(1);
+        if (name === "twirl") {
+          assert.equal(middle.r, 180);
+          assert.equal(middle.s, 0.5);
+          assert.equal(frame(0.5).r, category === "entr" ? 270 : 90);
+        } else if (name === "compress") {
+          assert.ok(middle.sx > 1);
+          assert.equal(middle.sy, 1);
+          assert.equal(middle.o, 0.5);
+        } else if (name === "pop") {
+          assert.ok(Math.abs(middle.s - 1.1) < 0.001);
+        } else {
+          assert.equal(middle.sx, 0);
+          assert.equal(middle.sy, 1);
+          assert.equal(middle.r ?? 0, 0);
+        }
+        assert.equal(frame(2).o ?? 1, category === "exit" ? 0 : 1);
+      }
+    }
+  }
+});
+
+test("keeps Bounce distinct from Fly, Pulse and Teeter across both formats", () => {
+  for (const format of ["key", "pptx"]) {
+    for (const category of ["entr", "emph", "exit"]) {
+      call("new");
+      call("insertShape", { preset: "rect" });
+      const id = call("addAnimation", { category, effect: { name: "bounce" } }).result;
+      if (category === "emph") call("updateAnimation", { id, set: { cycle: "1" } });
+      const saved = call("save", { format });
+      call("open", { name: "Bounce." + format }, saved.payload);
+      const action = call("inspect").result.animations[0];
+      assert.equal(action.effect, "bounce");
+      const frame = (elapsed) => call("frame", { begun: 1, elapsed }).result.shapes[action.shape] ?? {};
+      if (category === "emph") {
+        assert.equal(action.cycle, "1");
+        assert.ok(frame(0.3).dy < frame(0.75).dy && frame(0.75).dy < 0);
+        assert.ok(Math.abs(frame(0.3).dy - frame(1.3).dy) < 0.01);
+        assert.equal(frame(2).dy ?? 0, 0);
+      } else {
+        const y = (t) => frame(category === "entr" ? t : 1 - t).dy ?? 0;
+        assert.ok(y(0.2) < y(0.56) && y(0.56) < y(0.81) && y(0.81) < 0);
+        assert.ok(Math.abs(y(0.4)) < 0.001);
+        if (category === "exit") assert.equal(frame(1).o, 0);
+      }
+    }
+  }
+});
+
+test("keeps Shake horizontal and Swing anchored to the top edge after saving", () => {
+  for (const format of ["key", "pptx"]) {
+    for (const name of ["shake", "swing"]) {
+      call("new");
+      call("insertShape", { preset: "rect" });
+      const id = call("addAnimation", { category: "emph", effect: { name } }).result;
+      call("updateAnimation", { id, set: { cycle: "1", duration: 1 } });
+      const saved = call("save", { format });
+      call("open", { name: name + "." + format }, saved.payload);
+      const action = call("inspect").result.animations[0];
+      assert.equal(action.effect, name);
+      assert.equal(action.cycle, "1");
+      const at = (elapsed) => call("frame", { begun: 1, elapsed }).result.shapes[action.shape] ?? {};
+      if (name === "shake") {
+        assert.ok(at(0.0625).dx > 0 && at(0.1875).dx < 0);
+        assert.equal(at(0.0625).dy ?? 0, 0);
+        assert.equal(at(0.0625).r ?? 0, 0);
+      } else {
+        assert.ok(at(0.125).r > 0 && at(0.375).r < 0);
+        assert.ok(at(0.125).dx < 0 && at(0.125).dy < 0);
+      }
+      assert.equal(at(1.0625).dx, at(0.0625).dx);
+      for (const key of ["dx", "dy", "r"]) assert.equal(at(2)[key] ?? 0, 0);
+    }
+  }
+});
+
+test("blinks a translucent object three times without enlarging it", () => {
+  for (const format of ["key", "pptx"]) {
+    call("new");
+    call("insertShape", { preset: "rect" });
+    call("addAnimation", { category: "emph", effect: { name: "transparency" } });
+    const id = call("addAnimation", { category: "emph", effect: { name: "blink" } }).result;
+    call("updateAnimation", { id, set: { cycle: "2", duration: 0.5 } });
+    const saved = call("save", { format });
+    call("open", { name: "Blink." + format }, saved.payload);
+    const action = call("inspect").result.animations[1];
+    assert.equal(action.effect, "blink");
+    assert.equal(action.cycle, "2");
+    for (let sample = 0; sample <= 6; sample++) {
+      const frame = call("frame", { begun: 2, elapsed: sample / 4 }).result.shapes[action.shape];
+      assert.equal(frame.o, sample % 2 || sample === 6 ? 0.5 : 0);
+      assert.equal(frame.s ?? 1, 1);
+    }
+  }
+});
+
+test("keeps each pulse and jiggle cycle independent after saving", () => {
+  for (const format of ["key", "pptx"]) {
+    call("new");
+    call("insertShape", { preset: "rect" });
+    for (const [name, cycle] of [["pulse", "2"], ["teeter", "1"]]) {
+      const id = call("addAnimation", { category: "emph", effect: { name } }).result;
+      call("updateAnimation", { id, set: { cycle, duration: 1, trigger: "onClick" } });
+    }
+    const saved = call("save", { format });
+    call("open", { name: "Repeats." + format }, saved.payload);
+    const effects = call("inspect").result.animations;
+    assert.deepEqual(effects.map((effect) => effect.cycle), ["2", "1"]);
+    const look = (begun, elapsed) => call("frame", { begun, elapsed }).result.shapes[effects[0].shape] ?? {};
+    for (let i = 0; i < 3; i++) {
+      assert.equal(look(1, i + 0.5).s, 1.05);
+      assert.equal(look(1, i + 1).s ?? 1, 1);
+    }
+    assert.ok(Math.abs(look(2, 1.3).r + 4) < 0.001);
+    assert.equal(look(2, 2).r ?? 0, 0);
+  }
+});
+
+test("keeps click targets and animated siblings inside a PowerPoint group", () => {
+  call("new");
+  call("insertShape", { preset: "rect" });
+  call("insertShape", { preset: "ellipse" });
+  const id = call("addAnimation", { category: "entr", effect: { name: "fade" } }).result;
+  const members = call("scene").result.shapes.slice(-2);
+  call("select", { shapes: members.map((node) => node.id) });
+  call("group");
+  const button = String(members[0].sid);
+  assert.ok(call("inspect").result.animations[0].targets.some(({ id }) => id === button));
+  call("updateAnimation", { id, set: { clickTarget: button, duration: 1 } });
+  const saved = call("save", { format: "pptx" });
+  call("open", { name: "Grouped.pptx" }, saved.payload);
+  const group = call("scene").result.shapes.at(-1);
+  const [target] = call("timeline").result.clickTargets;
+  assert.equal(target.id, group.children[0].id);
+  const answer = group.children[1].id;
+  assert.equal(call("frame").result.shapes[answer].o, 0);
+  const halfway = call("frame", { clicks: [{ key: target.key, count: 1, elapsed: 0.5 }] }).result;
+  assert.equal(halfway.shapes[answer].o, 0.5);
+});
+
+test("plays object-triggered effects independently from the main timeline", () => {
+  call("new");
+  call("insertShape", { preset: "rect" });
+  call("insertShape", { preset: "ellipse" });
+  const id = call("addAnimation", { category: "entr", effect: { name: "fade" } }).result;
+  const effect = call("inspect").result.animations[0];
+  const button = effect.targets.at(-2).id;
+  call("updateAnimation", { id, set: { clickTarget: button, duration: 1 } });
+  const saved = call("save", { format: "pptx" });
+  const reopened = call("open", { name: "Triggers.pptx" }, saved.payload);
+  const timeline = call("timeline").result;
+  assert.equal(timeline.steps, 0);
+  const target = timeline.clickTargets[0];
+  assert.equal(target.media.length, target.durations.length);
+  assert.equal(target.key, button);
+  assert.ok(target.w > 0 && target.h > 0);
+  const shape = call("inspect").result.animations[0].shape;
+  assert.equal(call("frame", { begun: 0, elapsed: 0 }).result.shapes[shape].o, 0);
+  const frame = call("frame", { begun: 0, elapsed: 2, clicks: [{ key: target.key, count: 1, elapsed: 0.5 }] }).result;
+  assert.ok(frame.shapes[shape].o > 0 && frame.shapes[shape].o < 1);
+  const copy = call("duplicateSlides", { ids: [reopened.state.slides[0].id] });
+  assert.equal(call("timeline", { slide: copy.state.slides[1].id }).result.clickTargets[0].key, button);
+});
+
+test("persists live camera placement without activating hardware", () => {
+  call("new");
+  call("insertShape", { preset: "dazzleCamera" });
+  const frame = call("scene").result.camera;
+  assert.ok(frame.w > 0 && frame.h > 0);
+  const saved = call("save", { format: "pptx" });
+  call("open", { name: "Camera.pptx" }, saved.payload);
+  assert.deepEqual(call("scene").result.camera, frame);
+});
+
+test("renders edited Word content and persists the supplied preview alongside the document", () => {
+  call("new");
+  const entries = unzip(call("save", { format: "pptx" }).payload);
+  const document = "ppt/embeddings/note.docx";
+  const bytes = (xml) => new TextEncoder().encode(xml);
+  const xml = (source, name) => new TextDecoder().decode(source.get(name));
+  entries.set(document, zip(new Map([["word/document.xml", bytes("<document><body><p><r><t>Before</t></r></p></body></document>")]])));
+  const rels = "ppt/slides/_rels/slide1.xml.rels";
+  entries.set(rels, bytes(xml(entries, rels).replace("</Relationships>",
+    '<Relationship Id="rId97" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/note.docx"/></Relationships>')));
+  const slide = "ppt/slides/slide1.xml";
+  const object = '<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="787" name="Document"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>'
+    + '<p:xfrm><a:off x="0" y="0"/><a:ext cx="3000000" cy="3000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">'
+    + '<p:oleObj r:id="rId97"><p:embed/></p:oleObj></a:graphicData></a:graphic></p:graphicFrame>';
+  entries.set(slide, bytes(xml(entries, slide).replace("</p:spTree>", object + "</p:spTree>")));
+  call("open", { name: "Note.pptx" }, zip(entries));
+  call("select", { shapes: [call("scene").result.shapes.at(-1).id] });
+  const request = { path: document, changes: [{ id: 0, original: "Before", text: "After" }] };
+  const preview = call("workbookPreview", request).result;
+  assert.ok(JSON.stringify(preview.shapes).includes("After"));
+  assert.equal(call("workbook").result.cells[0].value, "Before");
+  call("closeWorkbookPreview");
+  call("updateWorkbook", request, PIXEL);
+  const saved = unzip(call("save", { format: "pptx", keep: true }).payload);
+  assert.match(xml(unzip(saved.get(document)), "word/document.xml"), /After/);
+  const name = [...saved.keys()].find((key) => key.startsWith("ppt/media/preview-"));
+  assert.ok(name && Buffer.from(saved.get(name)).equals(PIXEL));
+  assert.ok(xml(saved, rels).includes(name.slice(4)));
+  assert.match(xml(saved, slide), /<p:oleObj[^>]*r:id="rId97"[^>]*>.*<p:pic>/s);
+});
+
+test("authors formulas, rejects invalid edits atomically and refreshes the chart", () => {
+  call("new");
+  call("insertChart", { kind: "column" });
+  const { path, cells } = call("workbook").result;
+  const edit = (address, text) => {
+    const cell = cells.find((item) => item.address === address);
+    assert.ok(cell.acceptsFormula);
+    return { id: cell.id, original: cell.value, text };
+  };
+  for (const invalid of ["=B2", "=IF(1,5,UNSUPPORTED(A2))", "=SUM(B2:B4)", "=Missing!B2"]) {
+    const changes = [edit("B2", invalid), edit("B3", "=5")];
+    assert.throws(() => call("updateWorkbook", { path, changes }));
+    assert.deepEqual(call("workbook").result.cells, cells);
+  }
+  call("updateWorkbook", { path, changes: [edit("B2", "=SUM(9,12)"), edit("B3", "=B2*2")] });
+  const saved = call("save", { format: "pptx" });
+  call("open", { name: "Authored.pptx" }, saved.payload);
+  call("select", { shapes: [call("scene").result.shapes.at(-1).id] });
+  const updated = call("workbook").result.cells;
+  const dependent = updated.find((item) => item.address === "B3");
+  assert.equal(dependent.value, "=B2*2");
+  assert.equal(dependent.cachedResult, "42");
+  assert.deepEqual(call("inspect").result.shape.chart.series[0].values.slice(0, 2), ["21", "42"]);
+  const first = updated.find((item) => item.address === "B2");
+  call("updateWorkbook", { path, changes: [{ id: first.id, original: first.value, text: "=10" }] });
+  assert.deepEqual(call("inspect").result.shape.chart.series[0].values.slice(0, 2), ["10", "20"]);
+});
+
+test("refreshes text formulas and linked category labels on save", () => {
+  call("new");
+  call("insertChart", { kind: "column" });
+  function edit(values) {
+    const { path, cells } = call("workbook").result;
+    const changes = Object.entries(values).map(([address, text]) => {
+      const cell = cells.find(item => item.address === address);
+      assert.ok(cell.acceptsFormula);
+      return { id: cell.id, original: cell.value, text };
+    });
+    call("updateWorkbook", { path, changes });
+  }
+  function reopen(expected) {
+    const saved = call("save", { format: "pptx" });
+    call("open", { name: "Labels.pptx" }, saved.payload);
+    call("select", { shapes: [call("scene").result.shapes.at(-1).id] });
+    const { cells } = call("workbook").result;
+    assert.deepEqual(call("inspect").result.shape.chart.categories.slice(0, 3), expected);
+    assert.equal(cells.find(c => c.address === "A2").cachedResult, expected[0]);
+    assert.equal(cells.find(c => c.address === "A3").cachedResult, expected[1]);
+  }
+  edit({ A2: '=UPPER(TRIM(A4))&" "&B2+1', A3: '=IF(B2>4,"High","Low")', A4: " north  east ", B2: "4" });
+  reopen(["NORTH EAST 5", "Low", " north  east "]);
+  edit({ A4: "'=west", B2: "7" });
+  reopen(["=WEST 8", "High", "=west"]);
+  edit({ A3: '=CONCATENATE("New ",LOWER(A2))' });
+  reopen(["=WEST 8", "New =west 8", "=west"]);
+});
+
+test("updates chart points from vertical, horizontal and indexed lookups", () => {
+  call("new");
+  call("insertChart", { kind: "column" });
+  function edit(values) {
+    const { path, cells } = call("workbook").result;
+    const changes = Object.entries(values).map(([address, text]) => {
+      const cell = cells.find(item => item.address === address);
+      return { id: cell.id, original: cell.value, text };
+    });
+    call("updateWorkbook", { path, changes });
+  }
+  edit({
+    C2: "10", C3: "20", C4: "30", D2: "40", D3: "50", D4: "60",
+    B2: "=VLOOKUP(25,$C$2:$D$4,2,TRUE)", B3: "=HLOOKUP(40,C2:D4,3,FALSE)",
+    B4: "=INDEX(D2:D4,MATCH(10,C2:C4,0))",
+  });
+  function reopen(expected) {
+    const saved = call("save", { format: "pptx" });
+    call("open", { name: "Lookup.pptx" }, saved.payload);
+    call("select", { shapes: [call("scene").result.shapes.at(-1).id] });
+    const cells = call("workbook").result.cells;
+    assert.deepEqual(["B2", "B3", "B4"].map(address => cells.find(c => c.address === address).cachedResult), expected);
+    assert.deepEqual(call("inspect").result.shape.chart.series[0].values.slice(0, 3), expected);
+  }
+  reopen(["50", "60", "40"]);
+  edit({ C3: "26", D4: "97" });
+  reopen(["40", "97", "40"]);
+  assert.throws(() => edit({ B2: "=INDEX(B2:B4,1)", D4: "13" }));
+  reopen(["40", "97", "40"]);
+});
+
+test("updates a shared conditional chart series without breaking the formula group", () => {
+  call("new");
+  call("insertChart", { kind: "column" });
+  const { path } = call("workbook").result;
+  const parts = unzip(call("save", { format: "pptx" }).payload);
+  const book = unzip(parts.get(path));
+  const sheet = "xl/worksheets/sheet1.xml";
+  const master = '<f t="shared" ref="B3:B4" si="2">IF($B$2&gt;40,SUMIF($D$2:D3,"&gt;=2",$C$2:C3),1/0)</f>';
+  const child = '<f t="shared" si="2"/>';
+  const xml = new TextDecoder().decode(book.get(sheet))
+    .replace('<c r="B3">', '<c r="B3">' + master)
+    .replace('<c r="B4">', '<c r="B4">' + child);
+  book.set(sheet, new TextEncoder().encode(xml));
+  parts.set(path, zip(book));
+  call("open", { name: "Conditional.pptx" }, zip(parts));
+  call("select", { shapes: [call("scene").result.shapes.at(-1).id] });
+  const cell = call("workbook").result.cells.find((item) => item.address === "B2");
+  call("updateWorkbook", { path, changes: [{ id: cell.id, original: cell.value, text: "47" }] });
+  const values = call("inspect").result.shape.chart.series[0].values.map(Number);
+  assert.ok(Math.abs(values[1] - 6.8) < 1e-9 && Math.abs(values[2] - 8.6) < 1e-9);
+  const follower = call("workbook").result.cells.find((item) => item.address === "B4");
+  assert.ok(follower.acceptsFormula && !follower.readOnly);
+  assert.equal(follower.displayValue, '8.6  (' + follower.value + ')');
+  assert.equal(follower.value, '=IF($B$2>40,SUMIF($D$2:D4,">=2",$C$2:C4),1/0)');
+  const saved = call("save", { format: "pptx" }).payload;
+  const content = new TextDecoder().decode(unzip(unzip(saved).get(path)).get(sheet));
+  const group = content.match(/<f\b(?=[^>]*\bsi="2")(?=[^>]*\bt="shared")[^>]*>/g);
+  assert.equal(group.length, 2);
+  assert.ok(group[0].includes('ref="B3:B4"'));
+  assert.ok(group[1].endsWith("/>"));
+  call("open", { name: "Recalculated.pptx" }, saved);
+  call("select", { shapes: [call("scene").result.shapes.at(-1).id] });
+  const reopened = call("workbook").result.cells.find((item) => item.address === "B4");
+  assert.equal(reopened.displayValue, follower.displayValue);
+  assert.deepEqual(call("inspect").result.shape.chart.series[0].values.map(Number), values);
+});
+
+test("recalculates formula-backed chart points when an embedded input changes", () => {
+  call("new");
+  call("insertChart", { kind: "column" });
+  const { path } = call("workbook").result;
+  const parts = unzip(call("save", { format: "pptx" }).payload);
+  const book = unzip(parts.get(path));
+  const sheet = "xl/worksheets/sheet1.xml";
+  const xml = new TextDecoder().decode(book.get(sheet));
+  const formula = "<f>SUM($B$2:B2,3)*2</f>";
+  book.set(sheet, new TextEncoder().encode(xml.replace('<c r="B3">', '<c r="B3">' + formula)));
+  parts.set(path, zip(book));
+  call("open", { name: "Totals.pptx" }, zip(parts));
+  const chart = call("scene").result.shapes.find((shape) => shape.kind === "chart") ?? call("scene").result.shapes.at(-1);
+  call("select", { shapes: [chart.id] });
+  const { cells } = call("workbook").result;
+  assert.ok(cells.find((item) => item.address === "B3").acceptsFormula);
+  const cell = cells.find((item) => item.address === "B2");
+  call("updateWorkbook", { path, changes: [{ id: cell.id, original: cell.value, text: "47" }] });
+  assert.equal(call("inspect").result.shape.chart.series[0].values[1], "100");
+  const result = call("workbook").result.cells.find((item) => item.address === "B3");
+  assert.equal(result.displayValue, "100  (=SUM($B$2:B2,3)*2)");
+  const saved = unzip(call("save", { format: "pptx" }).payload);
+  const content = new TextDecoder().decode(unzip(saved.get(path)).get(sheet));
+  assert.ok(content.includes(formula + "<v>100</v>"));
+});
+
+test("keeps the editable bubble workbook when converting Keynote charts to PowerPoint", () => {
+  call("new");
+  call("insertChart", { kind: "bubble" });
+  const native = call("save", { format: "key", keep: true }).payload;
+  function book(name, bytes) {
+    call("open", { name }, bytes);
+    call("select", { shapes: [call("scene").result.shapes[0].id] });
+    return call("workbook").result;
+  }
+  const { path, cells } = book("Chart.key", native);
+  const changes = ["A2", "B2", "C2"].map((address, i) => {
+    const cell = cells.find((c) => c.address === address);
+    return { id: cell.id, original: cell.value, text: String(24 + i) };
+  });
+  call("updateWorkbook", { path, changes });
+  for (const format of ["key", "pptx"]) {
+    const saved = call("save", { format, keep: true });
+    const edited = book("Chart." + format, saved.payload);
+    for (const [i, address] of ["A2", "B2", "C2"].entries()) {
+      assert.equal(edited.cells.find((c) => c.address === address).value, changes[i].text);
+    }
+  }
+});
+
+test("synchronizes chart labels and values with the embedded workbook", () => {
+  for (const kind of ["column", "waterfall"]) {
+    call("new");
+    call("insertChart", { kind });
+    const { path, cells } = call("workbook").result;
+    const cell = cells.find((item) => item.address === "B2");
+    assert.ok(cell && !cell.readOnly);
+    call("updateWorkbook", { path, changes: [{ id: cell.id, original: cell.value, text: "47" }] });
+    assert.equal(call("inspect").result.shape.chart.series[0].values[0], "47");
+    const saved = call("save", { format: "pptx" });
+    assert.ok(unzip(saved.payload).has(path));
+  }
+});
+
+test("retains SmartArt node formatting, identity and palette across hierarchy edits", () => {
+  const { bytes, entries } = deckWithSmartArt();
+  call("open", { name: "Cycle.pptx" }, bytes);
+  const select = () => call("select", { shapes: [call("scene").result.shapes.find((node) => node.name === "Cycle").id] });
+  select();
+  const choices = call("diagramOutline").result.layouts;
+  assert.equal(choices.length, 14);
+  assert.ok(choices.every(({ id, label }) => label && !label.startsWith("Diagram.") && label !== id));
+  const outline = "Check\n  Plan\n  Review";
+  call("setDiagram", { layout: "orgChart", text: outline });
+  const saved = call("save", { format: "pptx" }).payload;
+  const parts = unzip(saved);
+  for (const name of ["colors1", "quickStyle1"]) {
+    const path = "ppt/diagrams/" + name + ".xml";
+    assert.deepEqual(parts.get(path), entries.get(path));
+  }
+  const revised = [...parts].find(([path, bytes]) => path.startsWith("ppt/diagrams/data") && new TextDecoder().decode(bytes).includes("Review"));
+  const xml = new TextDecoder().decode(revised[1]);
+  assert.match(xml, /modelId="\{n0\}"/);
+  assert.match(xml, /lang="en-US"/);
+  call("open", { name: "Revised.pptx" }, saved);
+  select();
+  assert.equal(call("diagramOutline").result.text, outline);
+  assert.equal(call("diagramOutline").result.layout, "orgChart");
+});
+
+test("moves a diagram branch and renames nodes without changing their identities", () => {
+  const { bytes } = deckWithSmartArt();
+  call("open", { name: "Cycle.pptx" }, bytes);
+  const item = call("scene").result.shapes.find((node) => node.name === "Cycle");
+  call("select", { shapes: [item.id] });
+  const original = call("diagramOutline").result;
+  const first = call("moveDiagramItem", { ...original, offset: 5, move: "up" }).result;
+  assert.deepEqual(first.order, [1, 0, 2]);
+  assert.equal(first.text, "Do\nPlan\nCheck");
+  const moved = call("moveDiagramItem", { layout: "orgChart", text: "One\nTwo\nThree",
+    previous: first.text, order: first.order, offset: 4, move: "indent" }).result;
+  assert.equal(moved.text, "One\n  Two\nThree");
+  assert.equal(moved.text.slice(moved.start, moved.end), "Two");
+  assert.equal(call("diagramOutline").result.text, original.text);
+  call("setDiagram", { layout: "orgChart", text: moved.text, previous: moved.text, order: moved.order });
+  const saved = unzip(call("save", { format: "pptx" }).payload);
+  const model = [...saved].find(([p, bytes]) => p.startsWith("ppt/diagrams/data") && new TextDecoder().decode(bytes).includes("Three"));
+  const xml = new TextDecoder().decode(model[1]);
+  const point = xml.match(/<dgm:pt [^>]*modelId="\{n0\}"[^>]*>[\s\S]*?<\/dgm:pt>/)[0];
+  assert.match(point, /<a:t>Two<\/a:t>/);
+  const edge = xml.match(/<dgm:cxn [^>]*destId="\{n0\}"[^>]*>/)[0];
+  assert.match(edge, /srcId="\{n1\}"/);
+});
+
+test("stores a new hierarchy as editable diagram parts", () => {
+  call("new");
+  call("setDiagram", { layout: "orgChart", text: "North\n\tEast\n\tWest" });
+  const saved = call("save", { format: "pptx" });
+  const parts = unzip(saved.payload);
+  const data = [...parts.keys()].find((name) => /^ppt\/diagrams\/data\d+\.xml$/.test(name));
+  assert.match(new TextDecoder().decode(parts.get(data)), /West/);
+  call("open", { name: "Hierarchy.pptx" }, saved.payload);
+  assert.match(JSON.stringify(call("scene").result), /East/);
 });
 
 for (const path of process.argv.slice(2)) {

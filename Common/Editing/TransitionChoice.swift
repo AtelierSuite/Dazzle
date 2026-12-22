@@ -7,7 +7,8 @@ struct TransitionChoice: Hashable, Identifiable, Sendable {
 
     private static let basic = [
         "fade", "fadeBlack", "push", "wipe", "cover", "uncover", "split", "zoom", "dissolve", "blinds", "checkerboard",
-        "circle", "diamond", "plus", "bars", "wedge", "wheel", "comb", "flash", "morph", "random",
+        "revealBlack", "flythroughOut", "flythroughBounce", "flythroughOutBounce", "warpOut",
+        "circle", "diamond", "plus", "bars", "wedge", "wheel", "comb", "flash", "morph", "morphWord", "morphCharacter", "random", "prismInverted",
     ]
     private static let patterns = [
         "dissolve": "dissolve", "blinds": "blinds(horizontal)", "checkerboard": "checkerboard(across)",
@@ -46,17 +47,34 @@ struct TransitionChoice: Hashable, Identifiable, Sendable {
         case .zoom, .newsflash: "zoom"
         case .comb: "comb"
         case .pattern(let filter): Self.patterns.first { $0.value.hasPrefix(filter.kind) }?.key
-        case .morph: "morph"
+        case .morph: transition.morphOption == .word ? "morphWord" : transition.morphOption == .character ? "morphCharacter" : "morph"
         case .random: "random"
-        case .preset(let preset): preset.kind.rawValue
+        case .preset(let preset):
+            switch preset.kind {
+            case .prism where preset.isReversed: "prismInverted"
+            case .reveal where preset.throughBlack: "revealBlack"
+            case .warp where preset.isReversed: "warpOut"
+            case .flythrough where preset.hasBounce: preset.isReversed ? "flythroughOutBounce" : "flythroughBounce"
+            case .flythrough where preset.isReversed: "flythroughOut"
+            default: preset.kind.rawValue
+            }
         case .cut, .zoomObject: nil
         }
         self.init(named: name)
     }
 
-    var hasDirection: Bool { ["push", "wipe", "cover", "uncover"].contains(id) }
+    var availableDirections: [SlideTransition.Direction] {
+        switch id {
+        case "push", "wipe", "cover", "uncover", "prism", "prismInverted", "pan", "vortex", "glitter", "flip": Self.directions
+        case "reveal", "revealBlack", "switch", "gallery", "conveyor", "ferris": [.left, .right]
+        default: []
+        }
+    }
+
+    var hasDirection: Bool { !availableDirections.isEmpty }
 
     func transition(direction: SlideTransition.Direction = .left, duration: Double? = nil) -> SlideTransition {
+        let direction = availableDirections.contains(direction) ? direction : .left
         let effect: SlideTransition.Effect = switch id {
         case "fade": .fade(throughBlack: false)
         case "fadeBlack": .fade(throughBlack: true)
@@ -68,19 +86,29 @@ struct TransitionChoice: Hashable, Identifiable, Sendable {
         case "split": .split(vertical: true, outward: true)
         case "zoom": .zoom(outward: false)
         case "comb": .comb(vertical: false)
-        case "morph": .morph
+        case "morph", "morphWord", "morphCharacter": .morph
         case "random": .random
+        case "revealBlack": .preset(.init(.reveal, direction: direction, throughBlack: true))
+        case "flythroughBounce", "flythroughOutBounce", "flythroughOut":
+            .preset(.init(.flythrough, isReversed: id != "flythroughBounce", hasBounce: id != "flythroughOut"))
+        case "warpOut": .preset(.init(.warp, isReversed: true))
+        case "prismInverted": .preset(.init(.prism, direction: direction, isReversed: true))
         default:
             if let filter = Self.patterns[id].flatMap(AnimationFilter.init) {
                 .pattern(filter)
             } else {
-                .preset(SlideTransition.Preset(SlideTransition.Preset.Kind(rawValue: id) ?? .vortex))
+                .preset(SlideTransition.Preset(SlideTransition.Preset.Kind(rawValue: id) ?? .vortex, direction: hasDirection ? direction : nil))
             }
         }
-        return SlideTransition(effect: effect, duration: duration)
+        let option: SlideTransition.MorphOption = id == "morphWord" ? .word : id == "morphCharacter" ? .character : .object
+        return SlideTransition(effect: effect, duration: duration, morphOption: option)
     }
 
     var label: String {
+        if id == "morphWord" || id == "morphCharacter" {
+            let unit = id == "morphWord" ? String(localized: "Animation.Word") : String(localized: "Animation.Character")
+            return "\(String(localized: "Transition.Effect.Morph")) · \(unit)"
+        }
         let key = Self.sharedLabels[id].map { "Animation.Effect." + $0 } ?? "Transition.Effect." + id.prefix(1).uppercased() + id.dropFirst()
         return String(localized: String.LocalizationValue(key))
     }
@@ -92,10 +120,34 @@ extension Slide {
 }
 
 extension SlideTransition {
+    var canMirror: Bool {
+        guard case .preset(let preset) = effect else { return false }
+        return preset.kind.isPresetTransition
+    }
+
+    var mirroredHorizontally: Bool {
+        get { if case .preset(let preset) = effect { return canMirror && preset.isReversed }; return false }
+        set {
+            guard case .preset(var preset) = effect, canMirror else { return }
+            preset.isReversed = newValue
+            effect = .preset(preset)
+        }
+    }
+
+    var mirroredVertically: Bool {
+        get { if case .preset(let preset) = effect { return canMirror && preset.isMirroredVertically }; return false }
+        set {
+            guard case .preset(var preset) = effect, canMirror else { return }
+            preset.isMirroredVertically = newValue
+            effect = .preset(preset)
+        }
+    }
+
     /// The way a pushed, wiped, covered or uncovered slide travels.
     var travelDirection: Direction? {
         switch effect {
         case .push(let direction), .wipe(let direction), .cover(let direction), .uncover(let direction): direction
+        case .preset(let preset) where TransitionChoice(self)?.hasDirection == true: preset.direction ?? .left
         default: nil
         }
     }

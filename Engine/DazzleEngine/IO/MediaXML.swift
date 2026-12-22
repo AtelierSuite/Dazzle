@@ -102,6 +102,10 @@ public enum MediaXML {
         }
         timing?.setAttribute("repeatCount", media.loops ? "indefinite" : nil)
         timing?.setAttribute("fill", media.rewinds ? "remove" : "hold")
+        if node.name == "audio" && media.isNarration {
+            node.setAttribute("isNarration", "1")
+            timing?.firstDescendant(atPath: "stCondLst/cond")?.setAttribute("delay", "0")
+        }
         if node.name == "video" { node.setAttribute("fullScrn", media.playsFullScreen ? "1" : nil) }
     }
 

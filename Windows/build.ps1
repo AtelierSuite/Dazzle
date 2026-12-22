@@ -131,5 +131,6 @@ foreach ($architecture in $Architecture) {
         "publish", (Join-Path $windows "Dazzle\Dazzle.csproj"), "-c", $Configuration, "-r", "win-$architecture",
         "-p:Platform=$platform", "-o", (Join-Path $build "Dazzle-$architecture"), "-nologo", "-v", "q"
     )
+    Copy-Item (Join-Path $root "Web\CryptoSwift-LICENSE.txt") (Join-Path $build "Dazzle-$architecture")
 }
 Write-Host "Built Dazzle into $build"

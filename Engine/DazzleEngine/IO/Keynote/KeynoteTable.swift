@@ -25,46 +25,40 @@ public struct KeynoteTable {
         var richText: UInt32?
         var cellStyle: UInt32?
         var textStyle: UInt32?
+        var formula: UInt32?
         var numberFormat: UInt32?
         var currencyFormat: UInt32?
         var dateFormat: UInt32?
     }
 
-    private struct Merge {
+    struct Merge {
         var rowSpan: Int
         var columnSpan: Int
     }
 
-    /// The `a:graphic` for a table model, with its size in points.
-    public func graphic(model: KeynoteArchive.Object) -> (xml: String, size: CGSize)? {
-        let message = model.message
-        guard model.type == KeynoteType.tableModel, let store = message.message(4) else { return nil }
+    struct Layout {
+        let rows: [(size: Double, hidden: Bool)]
+        let columns: [(size: Double, hidden: Bool)]
+        let visibleRows: [Int]
+        let visibleColumns: [Int]
+        let spans: [[Int]: Merge]
+        let mergedFrom: [[Int]: [Int]]
+        let coveredBy: [[Int]: [Int]]
+    }
+
+    static func layout(_ message: ProtoMessage, archive: KeynoteArchive) -> Layout? {
+        guard let store = message.message(4) else { return nil }
         let rowCount = message.int(6) ?? 0
         let columnCount = message.int(7) ?? 0
         // A table too big to draw on a slide is left to its stand-in.
-        guard rowCount > 0, columnCount > 0, rowCount * columnCount <= Self.maximumCells else { return nil }
-        let headerRows = message.int(9) ?? 0
-        let headerColumns = message.int(10) ?? 0
-        let footerRows = message.int(11) ?? 0
-
+        guard rowCount > 0, columnCount > 0, rowCount <= Self.maximumCells / columnCount else { return nil }
         // Sizes and visibility: an entry only for a row or column that differs.
         let rowHeaders = store.message(1)?.references(2).compactMap { archive[$0]?.message } ?? []
         let rows = headers(rowHeaders, count: rowCount, default: message.float(16) ?? 20)
         let columns = headers(archive[store.reference(2)].map { [$0.message] } ?? [], count: columnCount,
                               default: message.float(17) ?? 100)
 
-        let strings = list(store.reference(4)) { $0.string(3) }
-        let cellStyles = list(store.reference(5)) { $0.reference(4) }
-        let formats = list(store.reference(22) ?? store.reference(11)) { $0.message(6) }
-        let richTexts = list(store.reference(17)) { $0.reference(9) ?? $0.reference(4) }
-        let cells = self.cells(store.message(3))
-        let merges = self.merges(owner: message.message(47)).merging(self.merges(archive[store.reference(13)]?.message)) { kept, _ in kept }
-
-        let tableStyle = message.reference(3)
-        func tableProperty<Value>(_ read: (ProtoMessage) -> Value?) -> Value? {
-            styles.resolve(tableStyle) { $0.type == KeynoteType.tableStyle ? $0.message.message(11).flatMap(read) : nil }
-        }
-        let bandedFill = tableProperty { $0.bool(1) } == true ? tableProperty { $0.message(2) } : nil
+        let merges = Self.merges(owner: message.message(47)).merging(Self.merges(archive[store.reference(13)]?.message)) { kept, _ in kept }
 
         let visibleRows = rows.indices.filter { !rows[$0].hidden }
         let visibleColumns = columns.indices.filter { !columns[$0].hidden }
@@ -76,11 +70,12 @@ public struct KeynoteTable {
         var mergedFrom: [[Int]: [Int]] = [:]
         var coveredBy: [[Int]: [Int]] = [:]
         for (origin, merge) in merges.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            guard rows.indices.contains(origin[0]), columns.indices.contains(origin[1]) else { continue }
             let rowRange = origin[0]..<min(origin[0] + merge.rowSpan, rowCount)
             let columnRange = origin[1]..<min(origin[1] + merge.columnSpan, columnCount)
             let shownRows = rowRange.filter { !rows[$0].hidden }
             let shownColumns = columnRange.filter { !columns[$0].hidden }
-            guard let top = shownRows.first, let left = shownColumns.first, shownRows.count * shownColumns.count > 1 else { continue }
+            guard let top = shownRows.first, let left = shownColumns.first else { continue }
             let range = rowRange.flatMap { row in columnRange.map { [row, $0] } }
             guard range.allSatisfy({ coveredBy[$0] == nil && spans[$0] == nil }) else { continue }
             let anchor = [top, left]
@@ -88,6 +83,39 @@ public struct KeynoteTable {
             mergedFrom[anchor] = origin
             for cell in range where cell != anchor { coveredBy[cell] = anchor }
         }
+
+        return Layout(rows: rows, columns: columns, visibleRows: visibleRows, visibleColumns: visibleColumns,
+                      spans: spans, mergedFrom: mergedFrom, coveredBy: coveredBy)
+    }
+
+    /// The `a:graphic` for a table model, with its size in points.
+    public func graphic(model: KeynoteArchive.Object) -> (xml: String, size: CGSize)? {
+        let message = model.message
+        guard model.type == KeynoteType.tableModel, let store = message.message(4) else { return nil }
+        guard let layout = Self.layout(message, archive: archive) else { return nil }
+        let rowCount = layout.rows.count
+        let rows = layout.rows, columns = layout.columns
+        let visibleRows = layout.visibleRows, visibleColumns = layout.visibleColumns
+        let spans = layout.spans, coveredBy = layout.coveredBy, mergedFrom = layout.mergedFrom
+        let headerRows = message.int(9) ?? 0
+        let headerColumns = message.int(10) ?? 0
+        let footerRows = message.int(11) ?? 0
+
+        let strings = list(store.reference(4)) { $0.string(3) }
+        let cellStyles = list(store.reference(5)) { $0.reference(4) }
+        let formats = list(store.reference(22) ?? store.reference(11)) { $0.message(6) }
+        let richTexts = list(store.reference(17)) { $0.reference(9) ?? $0.reference(4) }
+        let referenceErrors = list(store.reference(6)) { entry -> Bool? in
+            guard let nodes = entry.message(5)?.message(1)?.messages(1), nodes.count == 1,
+                  let type = nodes[0].int(1), type == 30 || type == 46 else { return nil }
+            return true
+        }
+        let cells = self.cells(store.message(3))
+        let tableStyle = message.reference(3)
+        func tableProperty<Value>(_ read: (ProtoMessage) -> Value?) -> Value? {
+            styles.resolve(tableStyle) { $0.type == KeynoteType.tableStyle ? $0.message.message(11).flatMap(read) : nil }
+        }
+        let bandedFill = tableProperty { $0.bool(1) } == true ? tableProperty { $0.message(2) } : nil
 
         var rowXML = ""
         for row in visibleRows {
@@ -119,7 +147,9 @@ public struct KeynoteTable {
                 }
 
                 let paragraphs: String
-                if cell.type == 9, let key = cell.richText, let payload = archive[richTexts[key]],
+                if let key = cell.formula, referenceErrors[key] == true {
+                    paragraphs = text.paragraphs(plain: "#REF!", style: textStyle)
+                } else if cell.type == 9, let key = cell.richText, let payload = archive[richTexts[key]],
                    let rich = text.paragraphs(archive[payload.message.reference(1)]) {
                     paragraphs = rich
                 } else {
@@ -171,11 +201,11 @@ public struct KeynoteTable {
         let message = model.message
         let rowCount = message.int(6) ?? 0
         let columnCount = message.int(7) ?? 0
-        guard rowCount > 0, columnCount > 0, rowCount * columnCount <= Self.maximumCells else { return nil }
+        guard rowCount > 0, columnCount > 0, rowCount <= Self.maximumCells / columnCount else { return nil }
         let store = message.message(4)
-        let rows = headers(store?.message(1)?.references(2).compactMap { archive[$0]?.message } ?? [], count: rowCount,
+        let rows = Self.headers(store?.message(1)?.references(2).compactMap { archive[$0]?.message } ?? [], count: rowCount,
                            default: message.float(16) ?? 20)
-        let columns = headers(archive[store?.reference(2)].map { [$0.message] } ?? [], count: columnCount,
+        let columns = Self.headers(archive[store?.reference(2)].map { [$0.message] } ?? [], count: columnCount,
                               default: message.float(17) ?? 100)
         let size = CGSize(
             width: columns.filter { !$0.hidden }.reduce(0) { $0 + $1.size },
@@ -192,7 +222,7 @@ public struct KeynoteTable {
     // MARK: - Data store
 
     /// Row or column sizes, in points, and whether each is hidden.
-    private func headers(_ buckets: [ProtoMessage], count: Int, default size: Double) -> [(size: Double, hidden: Bool)] {
+    private static func headers(_ buckets: [ProtoMessage], count: Int, default size: Double) -> [(size: Double, hidden: Bool)] {
         var result = Array(repeating: (size: size, hidden: false), count: count)
         for bucket in buckets {
             for header in bucket.messages(2) {
@@ -219,10 +249,13 @@ public struct KeynoteTable {
     private func cells(_ tiles: ProtoMessage?) -> [[Int]: Cell] {
         guard let tiles else { return [:] }
         let tileSize = tiles.int(2) ?? 256
+        guard (1...Self.maximumCells).contains(tileSize) else { return [:] }
         var result: [[Int]: Cell] = [:]
         for entry in tiles.messages(1) {
             guard let tile = archive[entry.reference(2)]?.message else { continue }
-            let firstRow = (entry.int(1) ?? 0) * tileSize
+            let index = entry.int(1) ?? 0
+            guard (0...Self.maximumCells / tileSize).contains(index) else { continue }
+            let firstRow = index * tileSize
             for row in tile.messages(5) {
                 // Cells as Keynote has kept them since 2019, then as it kept them before.
                 let storage: (buffer: [UInt8], offsets: [UInt8])
@@ -234,6 +267,7 @@ public struct KeynoteTable {
                     continue
                 }
                 let scale = row.bool(8) == true ? 4 : 1
+                guard (0..<tileSize).contains(row.int(1) ?? 0) else { continue }
                 for column in 0..<(storage.offsets.count / 2) {
                     let raw = Int(storage.offsets[column * 2]) | Int(storage.offsets[column * 2 + 1]) << 8
                     guard raw != 0xFFFF, let cell = Self.cell(storage.buffer, at: raw * scale) else { continue }
@@ -276,6 +310,7 @@ public struct KeynoteTable {
             case 0x10: cell.richText = key
             case 0x20: cell.cellStyle = key
             case 0x40: cell.textStyle = key
+            case 0x200: cell.formula = key
             case 0x2000: cell.numberFormat = key
             case 0x4000: cell.currencyFormat = key
             case 0x8000: cell.dateFormat = key
@@ -337,7 +372,7 @@ public struct KeynoteTable {
     /// Merged ranges by their top-left cell, `[row, column]`, as current
     /// files keep them: one formula per range, its node a colon tract
     /// naming the columns and rows it spans.
-    private func merges(owner: ProtoMessage?) -> [[Int]: Merge] {
+    private static func merges(owner: ProtoMessage?) -> [[Int]: Merge] {
         var result: [[Int]: Merge] = [:]
         for pair in owner?.message(2)?.messages(3) ?? [] {
             guard let formula = pair.message(2) else { continue }
@@ -350,13 +385,16 @@ public struct KeynoteTable {
                         return (begin, range.int(2) ?? begin)
                     }
                     if let range = tract.messages(relative).first, let begin = range.int(1) {
-                        return (host + begin, host + (range.int(2) ?? begin))
+                        let (first, firstOverflow) = host.addingReportingOverflow(begin)
+                        let (last, lastOverflow) = host.addingReportingOverflow(range.int(2) ?? begin)
+                        return firstOverflow || lastOverflow ? nil : (first, last)
                     }
                     return nil
                 }
                 guard let columns = span(absolute: 3, relative: 1, host: hostColumn),
                       let rows = span(absolute: 4, relative: 2, host: hostRow),
-                      columns.1 >= columns.0, rows.1 >= rows.0 else { continue }
+                      columns.0 >= 0, rows.0 >= 0, columns.1 >= columns.0, rows.1 >= rows.0,
+                      columns.1 < Int.max, rows.1 < Int.max else { continue }
                 result[[rows.0, columns.0]] = Merge(rowSpan: rows.1 - rows.0 + 1, columnSpan: columns.1 - columns.0 + 1)
             }
         }
@@ -364,7 +402,7 @@ public struct KeynoteTable {
     }
 
     /// Merged ranges as older files keep them, in a region map.
-    private func merges(_ map: ProtoMessage?) -> [[Int]: Merge] {
+    private static func merges(_ map: ProtoMessage?) -> [[Int]: Merge] {
         var result: [[Int]: Merge] = [:]
         for range in map?.messages(1) ?? [] {
             guard let origin = range.message(1)?.uint(1), let size = range.message(2)?.uint(1) else { continue }

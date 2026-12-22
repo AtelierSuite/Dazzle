@@ -11,6 +11,7 @@ struct SlideNavigator: View {
     var axis: Axis
     var play: (Int) -> Void
 
+    @State private var selectingSlides = false
     @State private var dropTargetID: Slide.ID?
     /// The layout being renamed, and the name typed for it so far.
     @State private var renamingID: Slide.ID?
@@ -134,15 +135,26 @@ struct SlideNavigator: View {
                     .id(slide.id)
             }
         }
+        let toggle = Group {
+            if !presentation.isInMasterView {
+                Button(selectingSlides ? "Common.Done" : "Slide.Select", systemImage: "checkmark.circle") {
+                    selectingSlides.toggle()
+                    if !selectingSlides { state.selectSlide(state.selectedSlideID) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .tint(selectingSlides ? .accentColor : .secondary)
+            }
+        }
         if axis == .vertical {
-            LazyVStack(spacing: 14) { items }
+            LazyVStack(spacing: 14) { toggle; items }
         } else {
-            LazyHStack(spacing: 8) { items }
+            LazyHStack(spacing: 8) { toggle; items }
         }
     }
 
     private func item(for slide: Slide, at index: Int) -> some View {
-        let isSelected = slide.id == state.selectedSlideID
+        let isSelected = slide.id == state.selectedSlideID || state.additionalSlides.contains(slide.id)
         let thumbnail = SlideThumbnail(presentation: presentation, slide: slide, number: index + 1, isSelected: isSelected)
         return Group {
             if presentation.isInMasterView {
@@ -171,7 +183,20 @@ struct SlideNavigator: View {
             }
         }
         .contentShape(.rect)
-        .onTapGesture { state.selectSlide(slide.id) }
+        .gesture(SlideTap { modifiers in
+            guard !presentation.isInMasterView, let primary = state.selectedSlideID,
+                  let anchor = presentation.index(of: primary) else { return state.selectSlide(slide.id) }
+            if modifiers.contains(.shift) {
+                let range = min(index, anchor)...max(index, anchor)
+                state.selectSlides(Set(presentation.slides[range].map(\.id)), primary: primary)
+            } else if selectingSlides || modifiers.contains(.command) {
+                var ids = state.additionalSlides.union([primary])
+                if !ids.insert(slide.id).inserted, ids.count > 1 { ids.remove(slide.id) }
+                state.selectSlides(ids, primary: ids.contains(primary) ? primary : presentation.slides.first { ids.contains($0.id) }!.id)
+            } else {
+                state.selectSlide(slide.id)
+            }
+        })
         .contextMenu { menu(for: slide, at: index) }
         .draggable(slide.id.uuidString) {
             SlideThumbnail(presentation: presentation, slide: slide, number: index + 1, isSelected: true)
@@ -182,7 +207,7 @@ struct SlideNavigator: View {
             guard let raw = items.first, let id = UUID(uuidString: raw), id != slide.id,
                   let target = presentation.index(of: slide.id) else { return false }
             withAnimation(.snappy(duration: 0.22)) {
-                state.moveSlide(id, to: target, in: &presentation)
+                state.moveSelection(at: id, before: target + ((presentation.index(of: id) ?? target) < target ? 1 : 0), in: &presentation)
             }
             return true
         } isTargeted: { isTargeted in
@@ -258,7 +283,7 @@ struct SlideNavigator: View {
                         state.moveSection(moving, to: target, in: &presentation)
                     }
                 } else if let id = UUID(uuidString: raw) {
-                    state.moveSlides([id], toSection: section.id, in: &presentation)
+                    state.moveSlides(state.slideIDs(for: id, in: presentation), toSection: section.id, in: &presentation)
                 }
             }
             return true
@@ -308,7 +333,7 @@ struct SlideNavigator: View {
                 ForEach(presentation.sections) { section in
                     Button(section.name.isEmpty ? SlideSection.untitledName : section.name) {
                         withAnimation(.snappy(duration: 0.22)) {
-                            state.moveSlides([slide.id], toSection: section.id, in: &presentation)
+                            state.moveSlides(state.slideIDs(for: slide.id, in: presentation), toSection: section.id, in: &presentation)
                         }
                     }
                     .disabled(section.id == current)
@@ -378,41 +403,51 @@ struct SlideNavigator: View {
     private func slideMenu(for slide: Slide, at index: Int) -> some View {
         Button("Slide.Menu.Play", systemImage: "play") { play(index) }
         Button("Slide.Menu.Duplicate", systemImage: "plus.square.on.square") {
-            state.duplicateSlide(slide.id, in: &presentation)
+            state.duplicateSlides(at: slide.id, in: &presentation)
         }
         Section {
             Button("Edit.Copy", systemImage: "doc.on.doc") {
-                state.copySlides([slide.id], in: presentation)
+                state.copySlides(state.slideIDs(for: slide.id, in: presentation), in: presentation)
             }
             Button("Edit.Cut", systemImage: "scissors") {
                 state.cutSlide(slide.id, in: &presentation)
             }
-            .disabled(presentation.slides.count < 2)
+            .disabled(presentation.slides.count <= state.slideIDs(for: slide.id, in: presentation).count)
             Button("Edit.PasteAfter", systemImage: "doc.on.clipboard") {
                 state.selectSlide(slide.id)
                 state.paste(in: &presentation)
             }
         }
         Button(slide.isHidden ? "Slide.Menu.Show" : "Slide.Menu.Hide", systemImage: slide.isHidden ? "eye" : "eye.slash") {
-            state.toggleHidden(slide.id, in: &presentation)
+            state.toggleSlidesHidden(at: slide.id, in: &presentation)
         }
         Section { sectionMenu(for: slide) }
         Section {
             Button("Slide.Menu.MoveUp", systemImage: axis == .vertical ? "arrow.up" : "arrow.left") {
-                state.moveSlide(slide.id, to: index - 1, in: &presentation)
+                state.stepSlides(at: slide.id, forward: false, in: &presentation)
             }
-            .disabled(index == 0)
+            .disabled(!state.canStepSlides(at: slide.id, forward: false, in: presentation))
             Button("Slide.Menu.MoveDown", systemImage: axis == .vertical ? "arrow.down" : "arrow.right") {
-                state.moveSlide(slide.id, to: index + 1, in: &presentation)
+                state.stepSlides(at: slide.id, forward: true, in: &presentation)
             }
-            .disabled(index == presentation.slides.count - 1)
+            .disabled(!state.canStepSlides(at: slide.id, forward: true, in: presentation))
         }
         Section {
             Button("Slide.Menu.Delete", systemImage: "trash", role: .destructive) {
-                state.deleteSlide(slide.id, in: &presentation)
+                state.deleteSlides(at: slide.id, in: &presentation)
             }
-            .disabled(presentation.slides.count < 2)
+            .disabled(presentation.slides.count <= state.slideIDs(for: slide.id, in: presentation).count)
         }
+    }
+}
+
+private struct SlideTap: UIGestureRecognizerRepresentable {
+    let action: (UIKeyModifierFlags) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer { UITapGestureRecognizer() }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UITapGestureRecognizer, context: Context) {
+        action(recognizer.modifierFlags)
     }
 }
 

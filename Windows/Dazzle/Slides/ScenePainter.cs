@@ -28,24 +28,28 @@ public sealed class ScenePainter
     /// How a slideshow's animations leave each shape for now.
     public JsonElement? Frame;
     JsonElement? paragraphLooks;
+    internal List<(Rect Bounds, Vector2 Delta)>? TextMoves;
+    internal float TextProgress;
 
     public ScenePainter(MediaStore media)
     {
         this.media = media;
     }
 
-    public void Draw(CanvasDrawingSession session, JsonElement scene)
+    public void Draw(CanvasDrawingSession session, JsonElement scene, bool background = true, bool shapes = true)
     {
         var view = session.Transform;
         var size = new Rect(0, 0, scene.Num("w"), scene.Num("h"));
         // A zoom's picture of a slide without its background has none.
-        if (scene.Get("bg") is JsonElement background)
+        if (background && scene.Get("bg") is JsonElement fill)
         {
             session.FillRectangle(size, Microsoft.UI.Colors.White);
             using var area = CanvasGeometry.CreateRectangle(session, size);
-            Fill(session, area, background, size);
+            Fill(session, area, fill, size);
         }
-        foreach (var node in scene.Items("art")) Node(session, node, Matrix3x2.Identity, view);
+        if (background)
+            foreach (var node in scene.Items("art")) Node(session, node, Matrix3x2.Identity, view);
+        if (!shapes) { session.Transform = view; return; }
         foreach (var node in scene.Items("shapes"))
         {
             if (Skipped != null && node.Str("id") is string id && Skipped.Contains(id)) continue;
@@ -80,7 +84,13 @@ public sealed class ScenePainter
         recolour = null;
         paragraphLooks = null;
 
-        float x = node.Num("x"), y = node.Num("y"), width = node.Num("w"), height = node.Num("h");
+        DrawAnimated(session, list, how, opacity, node.Box(), Turn(node), view);
+    }
+
+    static void DrawAnimated(CanvasDrawingSession session, CanvasCommandList list, JsonElement how, float opacity,
+                             Rect bounds, Matrix3x2 turn, Matrix3x2 view)
+    {
+        float x = (float)bounds.X, y = (float)bounds.Y, width = (float)bounds.Width, height = (float)bounds.Height;
         var centre = new Vector2(x + width / 2, y + height / 2);
         float scaleX = how.Num("s", 1) * how.Num("sx", 1), scaleY = how.Num("s", 1) * how.Num("sy", 1);
         var matrix = Matrix3x2.CreateScale(Math.Max(scaleX, 0.0001f), Math.Max(scaleY, 0.0001f), centre)
@@ -89,7 +99,7 @@ public sealed class ScenePainter
         session.Transform = matrix * view;
 
         CanvasGeometry? clip = null;
-        var own = Matrix3x2.CreateTranslation(x, y) * Turn(node);
+        var own = Matrix3x2.CreateTranslation(x, y) * turn;
         if (how.Get("reveal") is JsonElement reveal)
         {
             const float far = 4000;
@@ -270,7 +280,16 @@ public sealed class ScenePainter
         var kind = node.Str("kind");
         if (kind == "group")
         {
-            foreach (var child in node.Items("children")) Node(session, child, chain, view);
+            var groupColor = recolour;
+            var groupParagraphs = paragraphLooks;
+            foreach (var child in node.Items("children"))
+            {
+                if (Skipped != null && child.Str("id") is string id && Skipped.Contains(id)) continue;
+                if (Frame == null) Node(session, child, chain, view);
+                else Animated(session, child, chain * view);
+                recolour = groupColor;
+                paragraphLooks = groupParagraphs;
+            }
             return;
         }
         // Its own space: the frame's top left corner at the origin.
@@ -914,10 +933,36 @@ public sealed class ScenePainter
         if (node.Get("table") is not JsonElement table) return;
         var grid = Grid(session, table);
         var nominalRows = table.Items("rows").Select(height => (float)height.GetDouble()).ToArray();
-        foreach (var cell in table.Items("cells"))
+        var looks = Frame?.Get("cells")?.Get(node.Str("id") ?? "");
+        foreach (var cell in table.Items("cells")) DrawCell(cell, false);
+        foreach (var cell in table.Items("cells")) DrawCell(cell, true);
+
+        void DrawCell(JsonElement cell, bool borders)
         {
+            if (borders && !cell.Has("borders")) return;
             int row = (int)cell.Num("r"), column = (int)cell.Num("c");
             var rect = grid.Cell(row, column, (int)cell.Num("rs", 1), (int)cell.Num("cs", 1));
+            if (looks?.Get($"{row}:{column}") is not JsonElement look)
+            {
+                if (borders) Borders(session, cell, rect);
+                else Paint(session, cell, rect, row, column);
+                return;
+            }
+            var opacity = Math.Clamp(look.Num("o", 1), 0, 1);
+            if (borders || opacity <= 0) return;
+            using var list = new CanvasCommandList(session);
+            using (var recording = list.CreateDrawingSession())
+            {
+                Paint(recording, cell, rect, row, column);
+                Borders(recording, cell, rect);
+            }
+            var saved = session.Transform;
+            DrawAnimated(session, list, look, opacity, rect, Matrix3x2.Identity, saved);
+            session.Transform = saved;
+        }
+
+        void Paint(CanvasDrawingSession session, JsonElement cell, Rect rect, int row, int column)
+        {
             if (cell.Get("fill") is JsonElement fill)
             {
                 using var area = CanvasGeometry.CreateRectangle(session, rect);
@@ -934,10 +979,9 @@ public sealed class ScenePainter
             }
         }
         // Borders over the grid, so a cell's fill never covers its neighbour's line.
-        foreach (var cell in table.Items("cells"))
+        static void Borders(CanvasDrawingSession session, JsonElement cell, Rect rect)
         {
-            if (cell.Get("borders") is not JsonElement borders) continue;
-            var rect = grid.Cell((int)cell.Num("r"), (int)cell.Num("c"), (int)cell.Num("rs", 1), (int)cell.Num("cs", 1));
+            if (cell.Get("borders") is not JsonElement borders) return;
             float l = (float)rect.Left, t = (float)rect.Top, r = (float)rect.Right, b = (float)rect.Bottom;
             foreach (var border in borders.EnumerateObject())
             {
@@ -1014,7 +1058,9 @@ public sealed class ScenePainter
         }
         var wraps = body.Get("wrap") is not JsonElement wrap || wrap.ValueKind != JsonValueKind.False;
         setter.Looks = paragraphLooks;
-        setter.Draw(session, box, body.Str("anchor"), wraps ? null : body.Items("paras").FirstOrDefault().Str("align"));
+        var alignment = wraps ? null : body.Items("paras").FirstOrDefault().Str("align");
+        if (TextMoves is { Count: > 0 }) setter.DrawMoving(session, box, body.Str("anchor"), alignment, TextMoves, TextProgress);
+        else setter.Draw(session, box, body.Str("anchor"), alignment);
         session.Transform = saved;
     }
 }

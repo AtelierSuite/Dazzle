@@ -15,7 +15,7 @@ import Testing
 enum KeynoteObjectFixture {
     static let soundBytes = Data("not really a sound".utf8)
 
-    static func deck() throws -> Data {
+    static func deck(model: Data = Data("not really a model".utf8)) throws -> Data {
         var objects: [(id: UInt64, type: UInt32, message: ProtoWriter)] = []
         func add(_ id: UInt64, _ type: UInt32, _ build: (inout ProtoWriter) -> Void) {
             var writer = ProtoWriter()
@@ -113,7 +113,8 @@ enum KeynoteObjectFixture {
         add(23, KeynoteType.image) { equation in
             drawable(&equation, x: 50, y: 50, width: 200, height: 60)
             equation.reference(11, 903)
-            equation.string(103, "x^2 + y^2 = z^2")
+            equation.string(103, "<math><unsupported/></math>")
+            equation.string(100, "x^2 + y^2 = z^2")
         }
         add(24, KeynoteType.image) { equation in
             drawable(&equation, x: 50, y: 200, width: 200, height: 60)
@@ -185,7 +186,7 @@ enum KeynoteObjectFixture {
             ("Data/equation.png", KeynoteFixture.png),
             // Not a picture any platform draws.
             ("Data/equation.pdf", Data("not really a PDF".utf8)),
-            ("Data/model.usdz", Data("not really a model".utf8)),
+            ("Data/model.usdz", model),
         ])
     }
 }
@@ -247,16 +248,78 @@ struct KeynoteObjectTests {
         #expect(SlideShape.Picture().standInLabel == label("Object.Picture"))
     }
 
-    @Test("An equation shows its picture, or a stand-in where it can't")
+    @Test("Keynote equations retain editable math even without a usable picture")
     func equations() throws {
         let shapes = presentation.slides[1].shapes
-        guard case .picture(let typeset) = shapes[0].kind else {
-            Issue.record("Expected the equation's picture")
+        #expect(shapes[0].text?.hasEquation == true)
+        #expect(shapes[0].text?.plainText == "x^2 + y^2 = z^2")
+        #expect(shapes[1].text?.hasEquation == true)
+        #expect(shapes[1].text?.plainText.contains("iπ") == true)
+        let nested = try #require(MathEquation(tex: #"\frac{\sqrt{x^2}}{\alpha}"#))
+        #expect(nested.editingText == "frac(sqrt(x^2),α)")
+        #expect(MathEquation(tex: #"\unknown{x}"#) == nil)
+        #expect(shapes[1].frame == EMURect(x: points(50), y: points(200), width: points(200), height: points(60)))
+    }
+
+    @Test func unsupportedModelWithoutThumbnail() throws {
+        let layer = Data("#usda 1.0\ndef Xform \"Root\" {}".utf8)
+        let package = try ZipArchive.archive(entries: [("Scene.usda", layer)], compresses: false)
+        let key = try KeynoteObjectFixture.deck(model: package)
+        let deck = try KeynoteImporter.presentation(from: key)
+        let pptx = try PPTXWriter.data(from: deck)
+        let converted = try PPTXReader.presentation(from: pptx)
+        let slide = converted.slides[1]
+        let shape = try #require(slide.shapes.last)
+        #expect(converted.modelData(for: shape, on: slide) == package)
+        #expect(shape.source?.contains("am3d:model3d") == false)
+        guard case .picture(let picture) = shape.kind, let path = picture.imagePath else {
+            Issue.record("Missing fallback icon for a model without a mesh")
             return
         }
-        #expect(presentation.data(at: try #require(typeset.imagePath)) == KeynoteFixture.png)
-        #expect(shapes[1].kind == .unsupported(label("Object.Equation")))
-        #expect(shapes[1].frame == EMURect(x: points(50), y: points(200), width: points(200), height: points(60)))
+        #expect(converted.data(at: path)?.starts(with: [137, 80, 78, 71]) == true)
+    }
+
+    @Test func modelConversion() throws {
+        let layer = """
+        #usda 1.0
+        def Mesh "Panel" {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-1,-1,0), (1,-1,0), (1,1,0), (-1,1,0)]
+            color3f[] primvars:displayColor = [(0, 1, 0)]
+        }
+        """
+        let package = try ZipArchive.archive(entries: [("Scene.usda", Data(layer.utf8))], compresses: false)
+        let key = try KeynoteObjectFixture.deck(model: package)
+        let deck = try KeynoteImporter.presentation(from: key)
+        let pptx = try PPTXWriter.data(from: deck)
+        let parts = try ZipArchive.entries(in: pptx)
+        let glb = try #require(parts["ppt/media/model3d1.glb"])
+        #expect(parts.keys.filter { $0.hasSuffix(".glb") }.count == 1)
+        #expect(parts["ppt/media/model3d1.usdz"] == package)
+        let mesh = try #require(EmbeddedModel(glb))
+        let original = try #require(EmbeddedModel(package))
+        #expect(mesh.rgba(yaw: 0.4, pitch: 0.2, size: 64) == original.rgba(yaw: 0.4, pitch: 0.2, size: 64))
+        let converted = try PPTXReader.presentation(from: pptx)
+        let slide = converted.slides[1]
+        for shape in slide.shapes.suffix(2) {
+            #expect(converted.modelData(for: shape, on: slide) == package)
+            #expect(shape.source?.contains("am3d:model3d") == true)
+        }
+        let model = try #require(slide.shapes.last)
+        guard case .picture(let picture) = model.kind, let poster = picture.imagePath else {
+            Issue.record("The model without a thumbnail needs a generated picture")
+            return
+        }
+        #expect(converted.data(at: poster)?.starts(with: [137, 80, 78, 71]) == true)
+        var isolated = converted
+        isolated.slides = [slide]
+        isolated.slides[0].shapes = [model]
+        let restored = try #require(try KeynoteWriter.fileWrapper(for: isolated).regularFileContents)
+        let copy = try KeynoteImporter.presentation(from: restored)
+        let first = try #require(copy.slides.first)
+        let shape = try #require(first.shapes.first)
+        #expect(copy.modelData(for: shape, on: first) == package)
     }
 
     @Test("A 3D object shows its still picture, or a stand-in when it has none")
@@ -280,7 +343,7 @@ struct KeynoteObjectTests {
         #expect(shapes[0].frame == EMURect(x: points(100), y: points(100), width: points(400), height: points(200)))
         #expect(shapes[1].kind == .chart(nil))
         #expect(presentation.unsupportedFeatures.omissions == [
-            .chartStandIns, .objects3D, .equationStandIns, .objectStandIns, .otherObjects,
+            .chartStandIns, .objects3D, .objectStandIns, .otherObjects,
         ])
         #expect(presentation.unsupportedFeatures.features.isEmpty)
         for omission in [UnsupportedFeatureReport.Omission.objects3D, .equationStandIns, .objectStandIns] {
@@ -313,7 +376,8 @@ struct KeynoteObjectTests {
         } else {
             Issue.record("Expected the drawing")
         }
-        #expect(copy.slides[1].shapes[1].kind == .unsupported(label("Object.Equation")))
+        #expect(copy.slides[1].shapes[1].text?.hasEquation == true)
+        #expect(copy.slides[1].shapes[1].text?.plainText.contains("iπ") == true)
         #expect(copy.slides[1].shapes[3].kind == .unsupported(label("Object.3D")))
         #expect(copy.slides[2].shapes[0].kind == .unsupported(label("Object.Other")))
         #expect(copy.slides[2].shapes[0].frame == presentation.slides[2].shapes[0].frame)

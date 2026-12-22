@@ -1174,6 +1174,14 @@ export function runStyle(element, run, scale = 1) {
   element.style.fontFamily = fontStack(run.f, run.ea, run.cs);
   element.style.fontSize = `${size}px`;
   element.style.color = run.c;
+  if (run.smallCaps) element.style.fontVariantCaps = "small-caps";
+  if (run.gradient?.stops?.length) {
+    const stops = run.gradient.stops.map(([o, c]) => c + " " + o * 100 + "%").join(", ");
+    element.style.backgroundImage = run.gradient.t === "linear"
+      ? "linear-gradient(" + (run.gradient.angle + 90) + "deg, " + stops + ")" : "radial-gradient(" + stops + ")";
+    element.style.backgroundClip = "text";
+    element.style.color = "transparent";
+  }
   if (run.b) element.style.fontWeight = "700";
   if (run.i) element.style.fontStyle = "italic";
   // CSS gives one style to all of an element's lines; an underline's style wins over a strikethrough's.
@@ -1441,19 +1449,21 @@ export function layoutColumns(box) {
 
 /** Draws each table cell's borders over the grid, once its rows have their heights. */
 export function drawTableBorders(grid) {
-  const lines = grid.querySelector(".table__lines");
+  const lines = grid.querySelector(":scope > .table__lines");
   if (!lines) return;
   lines.replaceChildren();
+  for (const part of grid.querySelectorAll(".table__cell > .table__lines")) part.remove();
   for (const cell of grid.querySelectorAll(".table__cell[data-borders]")) {
     const borders = JSON.parse(cell.dataset.borders);
-    const x = cell.offsetLeft;
-    const y = cell.offsetTop;
+    const group = grid.dataset.cellBuild
+      ? svg("svg", { class: "table__lines", overflow: "visible", "aria-hidden": "true" }, cell)
+      : svg("g", { transform: `translate(${cell.offsetLeft} ${cell.offsetTop})` }, lines);
     const w = cell.offsetWidth;
     const h = cell.offsetHeight;
-    const edges = { t: [x, y, x + w, y], b: [x, y + h, x + w, y + h], l: [x, y, x, y + h], r: [x + w, y, x + w, y + h], d: [x, y, x + w, y + h], u: [x, y + h, x + w, y] };
+    const edges = { t: [0, 0, w, 0], b: [0, h, w, h], l: [0, 0, 0, h], r: [w, 0, w, h], d: [0, 0, w, h], u: [0, h, w, 0] };
     for (const [key, line] of Object.entries(borders)) {
       const [x1, y1, x2, y2] = edges[key];
-      svg("line", { x1, y1, x2, y2, stroke: line.c, "stroke-width": line.w, "stroke-dasharray": line.dash?.join(" ") }, lines);
+      svg("line", { x1, y1, x2, y2, stroke: line.c, "stroke-width": line.w, "stroke-dasharray": line.dash?.join(" ") }, group);
     }
   }
 }
@@ -1468,16 +1478,69 @@ const FAR = 4000;
  * fading and recolouring each shape and paragraph. Shapes the frame leaves
  * out are drawn as they sit.
  */
+function revealText(paragraph, look) {
+  const key = look?.hideEnd == null ? "" : [look.hideStart, look.hideEnd].join("-");
+  if ((paragraph.dataset.hiddenText ?? "") === key) return;
+  paragraph.dataset.hiddenText = key;
+  let offset = 0;
+  for (const run of paragraph.querySelectorAll(".text__run, br[data-r]")) {
+    if (run.tagName === "BR") {
+      offset++;
+      continue;
+    }
+    const text = run.textContent;
+    const start = Math.max(0, (look?.hideStart ?? 0) - offset);
+    const end = Math.min(text.length, (look?.hideEnd ?? 0) - offset);
+    offset += text.length;
+    if (run.classList.contains("text__math")) continue;
+    if (run.dataset.buildHighlight) {
+      run.style.backgroundColor = run.dataset.buildHighlight;
+      delete run.dataset.buildHighlight;
+    }
+    if (end <= start) {
+      if (run.firstElementChild) run.textContent = text;
+      continue;
+    }
+    const hidden = document.createElement("span");
+    hidden.style.visibility = "hidden";
+    hidden.textContent = text.slice(start, end);
+    if (run.style.backgroundColor) {
+      run.dataset.buildHighlight = run.style.backgroundColor;
+      run.style.backgroundColor = "";
+      const visible = document.createElement("span");
+      visible.style.backgroundColor = run.dataset.buildHighlight;
+      visible.textContent = start ? text.slice(0, start) : text.slice(end);
+      if (start) run.replaceChildren(visible, hidden);
+      else run.replaceChildren(hidden, visible);
+    } else {
+      run.replaceChildren(text.slice(0, start), hidden, text.slice(end));
+    }
+  }
+}
+
 export function applyFrame(root, frame) {
-  for (const element of root.querySelectorAll(".shape.is-own")) {
+  for (const element of root.querySelectorAll(".shape.is-own, .shape.is-own .shape")) {
     const look = frame?.shapes?.[element.dataset.id];
     appearance(element, look, element.offsetWidth || parseFloat(element.style.width), element.offsetHeight || parseFloat(element.style.height));
     recolour(element, look);
+    const cells = frame?.cells?.[element.dataset.id];
+    const grid = element.querySelector(".table");
+    if (grid && (cells || grid.dataset.cellBuild)) {
+      if (!!cells !== !!grid.dataset.cellBuild) {
+        if (cells) grid.dataset.cellBuild = "1";
+        else delete grid.dataset.cellBuild;
+        drawTableBorders(grid);
+      }
+      for (const cell of grid.querySelectorAll(".table__cell")) {
+        appearance(cell, cells?.[cell.dataset.r + ":" + cell.dataset.c], cell.offsetWidth, cell.offsetHeight);
+      }
+    }
     const paragraphs = frame?.paras?.[element.dataset.id];
     for (const paragraph of element.querySelectorAll(".text__p")) {
       const paragraphLook = paragraphs?.[paragraph.dataset.i];
       appearance(paragraph, paragraphLook, paragraph.offsetWidth, paragraph.offsetHeight);
       recolour(paragraph, paragraphLook);
+      revealText(paragraph, paragraphLook);
     }
   }
 }

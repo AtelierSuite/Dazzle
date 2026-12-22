@@ -77,6 +77,80 @@ final class DeckClipboard {
         #endif
     }
 
+    static var formattedText: TextBody? {
+        #if canImport(UIKit)
+        let rtf = UIPasteboard.general.data(forPasteboardType: UTType.rtf.identifier)
+        let html = UIPasteboard.general.data(forPasteboardType: UTType.html.identifier)
+        #else
+        let rtf = NSPasteboard.general.data(forType: .rtf)
+        let html = NSPasteboard.general.data(forType: .html)
+        #endif
+        for (bytes, type) in [(rtf, NSAttributedString.DocumentType.rtf), (html, .html)] {
+            guard let bytes, let string = try? NSAttributedString(data: bytes, options: [.documentType: type],
+                                                                  documentAttributes: nil), string.length > 0 else { continue }
+            return importedText(string)
+        }
+        return nil
+    }
+
+    static func importedText(_ string: NSAttributedString) -> TextBody {
+        var paragraphs = [Paragraph(runs: [])]
+        let text = string.string as NSString
+        string.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
+            var properties = RunProperties()
+            if let font = attributes[.font] as? PlatformFont {
+                properties.latinFont = font.familyName
+                properties.size = Int((font.pointSize * 100).rounded())
+                #if canImport(UIKit)
+                properties.isBold = font.fontDescriptor.symbolicTraits.contains(.traitBold)
+                properties.isItalic = font.fontDescriptor.symbolicTraits.contains(.traitItalic)
+                #else
+                properties.isBold = font.fontDescriptor.symbolicTraits.contains(.bold)
+                properties.isItalic = font.fontDescriptor.symbolicTraits.contains(.italic)
+                #endif
+            }
+            if let color = attributes[.foregroundColor] as? PlatformColor,
+               let rgb = color.cgColor.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
+               let components = rgb.components, components.count >= 3 {
+                let value = RGBAColor(red: components[0], green: components[1], blue: components[2])
+                properties.color = .rgb(value.hexValue, opacity: rgb.alpha)
+            }
+            if let raw = attributes[.link] {
+                let url = (raw as? URL) ?? (raw as? String).flatMap(URL.init(string:))
+                if let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { properties.link = .url(url.absoluteString) }
+            }
+            if let underline = attributes[.underlineStyle] as? Int { properties.isUnderlined = underline != 0 }
+            if let strike = attributes[.strikethroughStyle] as? Int { properties.isStruckThrough = strike != 0 }
+            let style = attributes[.paragraphStyle] as? NSParagraphStyle
+            let parts = text.substring(with: range).replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
+            for (offset, part) in parts.enumerated() {
+                if offset > 0 { paragraphs.append(Paragraph(runs: [])) }
+                guard !part.isEmpty else { continue }
+                let index = paragraphs.count - 1
+                var content = part
+                if let list = style?.textLists.last {
+                    let numbered = list.markerFormat.rawValue.contains("decimal")
+                    paragraphs[index].properties.bullet = numbered ? .autoNumber(scheme: "arabicPeriod", startAt: 1) : .character("•")
+                    paragraphs[index].properties.level = min(8, (style?.textLists.count ?? 1) - 1)
+                    if paragraphs[index].runs.isEmpty, content.hasPrefix("\t"), let tab = content.dropFirst().firstIndex(of: "\t") {
+                        content = String(content[content.index(after: tab)...])
+                    }
+                }
+                if let style {
+                    paragraphs[index].properties.alignment = switch style.alignment {
+                    case .left: .left
+                    case .right: .right
+                    case .center: .center
+                    case .justified: .justified
+                    default: nil
+                    }
+                }
+                if !content.isEmpty { paragraphs[index].runs.append(TextRun(text: content, properties: properties)) }
+            }
+        }
+        return TextBody(paragraphs: paragraphs)
+    }
+
     /// Text another app put on the system pasteboard, or the address of a
     /// link it copied.
     static var systemText: String? {
@@ -132,7 +206,7 @@ extension EditorState {
     func copySelection(in presentation: Presentation) {
         guard let slide = selectedSlide(in: presentation) else { return }
         let shapes = selectedShapes(in: presentation)
-        guard !shapes.isEmpty else { return copySlides([slide.id], in: presentation) }
+        guard !shapes.isEmpty else { return copySlides(slideIDs(for: slide.id, in: presentation), in: presentation) }
         let text = shapes.compactMap { $0.text?.plainText.nilIfEmpty }.joined(separator: "\n")
         DeckClipboard.shared.copy(
             .shapes(shapes, slide: slide, presentation: presentation),
@@ -163,9 +237,8 @@ extension EditorState {
 
     func cutSlide(_ id: Slide.ID, in presentation: inout Presentation) {
         guard !presentation.isInMasterView else { return }
-        guard presentation.slides.count > 1 else { return copySlides([id], in: presentation) }
-        copySlides([id], in: presentation)
-        deleteSlide(id, in: &presentation)
+        copySlides(slideIDs(for: id, in: presentation), in: presentation)
+        deleteSlides(at: id, in: &presentation)
     }
 
     // MARK: - Pasting
@@ -186,6 +259,11 @@ extension EditorState {
     private func pasteFromSystem(into presentation: inout Presentation) {
         if let data = DeckClipboard.systemImage, let media = PreparedMedia(data: data) {
             insertPicture(media, in: &presentation)
+        } else if var body = DeckClipboard.formattedText {
+            insertTextBox(in: &presentation)
+            body.properties.autofit = .shape
+            setTextBody(body, in: &presentation)
+            endEditingText()
         } else if let text = DeckClipboard.systemText, !text.isEmpty {
             insertTextBox(in: &presentation)
             setText(text, in: &presentation)

@@ -14,9 +14,17 @@ struct DazzleDocument: FileDocument {
     ]
 
     var presentation: Presentation
+    var protectedData: Data?
+    var needsDesign = false
+    // The document browser writes and reopens a new file before presenting its editor.
+    private static let newFile = Result {
+        let entries = PresentationTemplate.parts().sorted { $0.key < $1.key }
+        return try ZipArchive.archive(entries: entries.map { ($0.key, $0.value) }, compresses: false)
+    }
 
     init() {
         presentation = .blank
+        needsDesign = true
     }
 
     init(presentation: Presentation) {
@@ -31,17 +39,25 @@ struct DazzleDocument: FileDocument {
         guard let data = configuration.file.regularFileContents else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        presentation = try PPTXReader.presentation(from: data)
+        if ProtectedPresentation.requiresPassword(data) {
+            protectedData = data
+            presentation = .blank
+        } else {
+            presentation = try PPTXReader.presentation(from: data)
+            needsDesign = data == (try? Self.newFile.get())
+        }
     }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        if let protectedData { return FileWrapper(regularFileWithContents: protectedData) }
         // A Keynote file is written back as Keynote, never as PowerPoint.
         if Self.isKeynote(configuration.contentType) {
             return try KeynoteWriter.fileWrapper(for: presentation)
         }
         // Saved as by the name comments are signed with, if one was given.
         let author = UserDefaults.standard.string(forKey: "commentAuthorName")
-        return FileWrapper(regularFileWithContents: try PPTXWriter.data(from: presentation.stampedForSaving(by: author)))
+        let data = try needsDesign ? Self.newFile.get() : PPTXWriter.data(from: presentation.stampedForSaving(by: author))
+        return FileWrapper(regularFileWithContents: data)
     }
 
     private static func isKeynote(_ type: UTType) -> Bool {

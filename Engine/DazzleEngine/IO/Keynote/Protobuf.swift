@@ -271,6 +271,11 @@ public struct ProtoFields: Sendable, Equatable {
 
     public mutating func setBool(_ number: Int, _ value: Bool) { setVarint(number, value ? 1 : 0) }
 
+    public mutating func setDouble(_ number: Int, _ value: Double) {
+        let raw = value.bitPattern
+        replace(number, wireType: 1, with: [(0..<8).map { UInt8(truncatingIfNeeded: raw >> (8 * $0)) }])
+    }
+
     public mutating func setFloat(_ number: Int, _ value: Float) {
         let raw = value.bitPattern
         replace(number, wireType: 5, with: [(0..<4).map { UInt8(truncatingIfNeeded: raw >> (8 * $0)) }])

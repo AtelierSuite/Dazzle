@@ -11,7 +11,7 @@ enum TransitionXML {
     /// The effect element, as PowerPoint 2007 reads it, and as PowerPoint
     /// 2010 and later do when that differs (`p15:` for one only PowerPoint
     /// 2013 and later read).
-    static func elements(for effect: SlideTransition.Effect) -> (plain: String, p14: String?) {
+    static func elements(for effect: SlideTransition.Effect, morphOption: SlideTransition.MorphOption = .object) -> (plain: String, p14: String?) {
         func dir(_ direction: SlideTransition.Direction, default fallback: SlideTransition.Direction = .left) -> String {
             direction == fallback ? "" : " dir=\"\(direction.rawValue)\""
         }
@@ -30,7 +30,7 @@ enum TransitionXML {
         case .newsflash: return ("<p:newsflash/>", nil)
         case .comb(let vertical): return ("<p:comb\(orientation(vertical))/>", nil)
         case .random: return ("<p:random/>", nil)
-        case .morph: return ("<p:fade/>", "<p159:morph option=\"byObject\"/>")
+        case .morph: return ("<p:fade/>", "<p159:morph option=\"\(morphOption.rawValue)\"/>")
         case .preset(let preset): return ("<p:fade/>", preset.xml)
         // Only ever played, for a zoom; its slide keeps its own transition.
         case .zoomObject: return ("<p:fade/>", nil)
@@ -45,7 +45,9 @@ enum TransitionXML {
             case "diamond": return ("<p:diamond/>", nil)
             case "plus": return ("<p:plus/>", nil)
             case "wedge": return ("<p:wedge/>", nil)
-            case "wheel": return ("<p:wheel\(filter.subtype == "4" ? "" : " spokes=\"\(filter.subtype)\"")/>", nil)
+            case "wheel":
+                let spokes = filter.subtype == "4" ? "" : " spokes=\"\(filter.subtype)\""
+                return ("<p:wheel\(spokes)/>", filter.reverseWheel ? "<p14:wheelReverse\(spokes)/>" : nil)
             case "strips":
                 let direction = switch filter.subtype {
                 case "upRight": "ru"
@@ -74,7 +76,7 @@ enum TransitionXML {
             return sound.isEmpty ? "<p:transition\(advance)/>" : "<p:transition\(advance)>\(sound)</p:transition>"
         }
         let speed = transition.duration < 0.625 ? "fast" : transition.duration < 0.875 ? "med" : "slow"
-        let (plain, newer) = elements(for: transition.effect)
+        let (plain, newer) = elements(for: transition.effect, morphOption: transition.morphOption)
         let milliseconds = Int((transition.duration * 1_000).rounded())
         // The newest effects are offered only to readers that know them: Morph is PowerPoint 2019's.
         let isMorph = transition.effect == .morph

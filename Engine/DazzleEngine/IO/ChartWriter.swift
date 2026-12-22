@@ -27,8 +27,7 @@ public enum ChartWriter {
     /// relationship to an embedded workbook, for a new part. With
     /// `keepsReferences`, series whose data kept its shape keep their formulas.
     public static func data(for chart: Chart, original: Data?, workbookRelationship: String? = nil, keepsReferences: Bool = false) -> Data? {
-        // Office 2016's kinds are in a format of their own, which is left as it was.
-        guard !chart.kind.isExtended else { return nil }
+        if chart.kind.isExtended { return extendedData(chart, original: original, workbook: workbookRelationship) }
         let root = original.flatMap { try? XMLLite.parse($0) } ?? fragment(skeleton(workbookRelationship: workbookRelationship))
         guard let root, let chartElement = root.firstChild(named: "chart"),
               let area = chartElement.firstChild(named: "plotArea") else { return nil }
@@ -204,12 +203,14 @@ public enum ChartWriter {
             if axis === gridlineAxis { writeValueAxis(axis, chart: chart) }
         }
 
-        var column = 1
+        var column = 1, firstSeries = 0
+        let xColumns = chart.separateXColumns
         for (index, plot) in chart.plots.enumerated() {
             guard let element = plotElement(
-                plot, chart: chart, firstColumn: column, axisIDs: axisIDs, references: references?[index]
+                plot, chart: chart, firstColumn: column, firstSeries: firstSeries, xColumns: xColumns, axisIDs: axisIDs, references: references?[index]
             ) else { continue }
             area.insertChild(element, at: firstPlot + index)
+            firstSeries += plot.series.count
             column += plot.series.count * (plot.kind == .bubble ? 2 : 1)
         }
     }
@@ -221,6 +222,14 @@ public enum ChartWriter {
         """
 
     private static func writeValueAxis(_ axis: XMLElement, chart: Chart) {
+        if let scaling = axis.firstChild(named: "scaling") {
+            for (name, value) in [("max", chart.maximum), ("min", chart.minimum)] {
+                if let current = scaling.firstChild(named: name) { scaling.removeChild(current) }
+                if let value, value.isFinite, let limit = fragment("<c:\(name) val=\"\(number(value))\"/>") {
+                    scaling.insertChild(limit, at: scaling.children.firstIndex { $0.name == "extLst" } ?? scaling.children.count)
+                }
+            }
+        }
         let gridlines = axis.firstChild(named: "majorGridlines")
         if chart.showsGridlines, gridlines == nil, let new = fragment("<c:majorGridlines/>") {
             // After axId, scaling, delete and axPos.
@@ -257,7 +266,7 @@ public enum ChartWriter {
     ]
 
     private static func plotElement(
-        _ plot: Chart.Plot, chart: Chart, firstColumn: Int, axisIDs: [String], references: [SeriesCells]?
+        _ plot: Chart.Plot, chart: Chart, firstColumn: Int, firstSeries: Int, xColumns: [Int: Int], axisIDs: [String], references: [SeriesCells]?
     ) -> XMLElement? {
         let name = elementName(for: plot)
         // A plot of the same element keeps its own XML; an of-pie chart only if it is still a pie or still a bar.
@@ -325,9 +334,10 @@ public enum ChartWriter {
         let insertion = element.children.firstIndex { afterSeries.contains($0.name) } ?? element.children.count
         let width = plot.kind == .bubble ? 2 : 1
         for (offset, series) in plot.series.enumerated() {
-            let index = firstColumn - 1 + offset
+            let index = firstSeries + offset
+            let column = firstColumn + offset * width
             guard let seriesElement = seriesElement(
-                series, kind: plot.kind, index: index, column: firstColumn + offset * width, chart: chart, cells: references?[offset]
+                series, kind: plot.kind, index: index, column: column, xColumn: xColumns[column], chart: chart, cells: references?[offset]
             ) else { continue }
             element.insertChild(seriesElement, at: insertion + offset)
         }
@@ -417,7 +427,7 @@ public enum ChartWriter {
     }
 
     private static func seriesElement(
-        _ series: Chart.Series, kind: Chart.Kind, index: Int, column: Int, chart: Chart, cells: SeriesCells?
+        _ series: Chart.Series, kind: Chart.Kind, index: Int, column: Int, xColumn: Int?, chart: Chart, cells: SeriesCells?
     ) -> XMLElement? {
         let order = seriesChildOrder(kind)
         // A series keeps its formatting if it is still in a plot of the kind it was.
@@ -434,7 +444,8 @@ public enum ChartWriter {
         let count = chart.categories.count
         let last = count + 1
         let nameFormula = cells?.name.formula ?? "\(sheet)!$\(letter)$1"
-        let categoryFormula = cells?.categories.formula ?? "\(sheet)!$A$2:$A$\(last)"
+        let xLetter = xColumn.map(columnLetter) ?? "A"
+        let categoryFormula = cells?.categories.formula ?? "\(sheet)!$\(xLetter)$2:$\(xLetter)$\(last)"
         let valueFormula = cells?.values.formula ?? "\(sheet)!$\(letter)$2:$\(letter)$\(last)"
         var parts = [
             "<c:idx val=\"\(index)\"/>", "<c:order val=\"\(index)\"/>",
@@ -443,7 +454,7 @@ public enum ChartWriter {
         ]
         let values = (0..<count).map { series.values.indices.contains($0) ? series.values[$0] : nil }
         if kind.isXY {
-            parts.append("<c:xVal>" + numberReference(categoryFormula, chart.categories.map { Double($0) }) + "</c:xVal>")
+            parts.append("<c:xVal>" + numberReference(categoryFormula, chart.xCoordinates(for: series)) + "</c:xVal>")
             parts.append("<c:yVal>" + numberReference(valueFormula, values) + "</c:yVal>")
             if kind == .bubble {
                 let sizes = (0..<count).map { series.sizes.indices.contains($0) ? series.sizes[$0] : nil }
@@ -466,7 +477,24 @@ public enum ChartWriter {
         let isLine = [.line, .scatter, .radar, .stock].contains(kind)
         if kept == nil, kind == .stock, series.hasLine != true {
             parts.append("<c:spPr><a:ln w=\"19050\" cap=\"rnd\"><a:noFill/><a:round/></a:ln></c:spPr>")
-        } else if kept == nil, let color = series.color {
+        } else if let properties = kept?.firstChild(named: "spPr") {
+            if let color = series.color, Chart.color(in: properties, kind: kind) != color,
+               let fill = fragment("<a:solidFill>\(color.xml)</a:solidFill>") {
+                let target: XMLElement
+                if isLine, let line = properties.firstChild(named: "ln") ?? fragment("<a:ln/>") {
+                    if properties.firstChild(named: "ln") == nil {
+                        let end = properties.children.firstIndex { ["effectLst", "effectDag", "scene3d", "sp3d", "extLst"].contains($0.name) }
+                        properties.insertChild(line, at: end ?? properties.children.count)
+                    }
+                    target = line
+                } else { target = properties }
+                for child in target.children where ["noFill", "solidFill", "gradFill", "pattFill", "blipFill", "grpFill"].contains(child.name) {
+                    target.removeChild(child)
+                }
+                let index = target.children.prefix { ["xfrm", "prstGeom", "custGeom"].contains($0.name) }.count
+                target.insertChild(fill, at: index)
+            }
+        } else if let color = series.color {
             let properties = isLine
                 ? "<c:spPr><a:ln w=\"28575\" cap=\"rnd\"><a:solidFill>\(color.xml)</a:solidFill><a:round/></a:ln></c:spPr>"
                 : "<c:spPr><a:solidFill>\(color.xml)</a:solidFill></c:spPr>"
@@ -519,6 +547,52 @@ public enum ChartWriter {
         return plain ? name : "'" + name.replacingOccurrences(of: "'", with: "''") + "'"
     }
 
+    public static let extendedContentType = "application/vnd.ms-office.chartex+xml"
+    public static let extendedRelationship = "http://schemas.microsoft.com/office/2014/relationships/chartEx"
+    static let extendedNamespace = "http://schemas.microsoft.com/office/drawing/2014/chartex"
+
+    private static func extendedData(_ chart: Chart, original: Data?, workbook: String?) -> Data? {
+        let existing = original.flatMap { try? XMLLite.parse($0) }
+        guard let link = workbook ?? existing?.firstDescendant(atPath: "chartData/externalData")?.relationshipID,
+              !chart.categories.isEmpty, !chart.allSeries.isEmpty else { return nil }
+        let sheet = XMLLite.escape(quotedSheet(chart.sheetName))
+        let last = chart.categories.count + 1
+        let layout = chart.kind == .histogram || chart.kind == .pareto ? "clusteredColumn" : chart.kind.rawValue
+        let type = chart.kind == .sunburst || chart.kind == .treemap ? "size" : "val"
+        func points(_ values: [String]) -> String {
+            values.enumerated().map { index, value in
+                value.isEmpty ? "" : "<cx:pt idx=\"\(index)\">\(XMLLite.escape(value))</cx:pt>"
+            }.joined()
+        }
+        let labels = points(chart.categories)
+        var blocks = "", series = ""
+        for (index, item) in chart.allSeries.enumerated() {
+            let column = columnLetter(index + 2)
+            let values = points(item.values.map { $0.map(Chart.number) ?? "" })
+            blocks += """
+            <cx:data id="\(index)"><cx:strDim type="cat"><cx:f>\(sheet)!$A$2:$A$\(last)</cx:f><cx:lvl ptCount="\(last - 1)">\(labels)</cx:lvl></cx:strDim>\
+            <cx:numDim type="\(type)"><cx:f>\(sheet)!$\(column)$2:$\(column)$\(last)</cx:f><cx:lvl ptCount="\(last - 1)" formatCode="General">\(values)</cx:lvl></cx:numDim></cx:data>
+            """
+            series += """
+            <cx:series layoutId="\(layout)"><cx:tx><cx:txData><cx:f>\(sheet)!$\(column)$1</cx:f><cx:v>\(XMLLite.escape(item.name))</cx:v></cx:txData></cx:tx>\
+            <cx:dataId val="\(index)"/></cx:series>
+            """
+        }
+        if chart.kind == .pareto { series += "<cx:series layoutId=\"paretoLine\"><cx:dataId val=\"0\"/></cx:series>" }
+        let axes = chart.kind.hasAxes ? """
+        <cx:axis id="0"><cx:catScaling gapWidth="0.5"/><cx:tickLabels/></cx:axis>\
+        <cx:axis id="1"><cx:valScaling/><cx:majorGridlines/><cx:tickLabels/></cx:axis>
+        """ : ""
+        let title = chart.title.map { "<cx:title pos=\"t\" align=\"ctr\" overlay=\"0\"><cx:tx><cx:txData><cx:v>\(XMLLite.escape($0))</cx:v></cx:txData></cx:tx></cx:title>" } ?? ""
+        let legend = chart.hasLegend ? "<cx:legend pos=\"\(XMLLite.escape(chart.legendPosition))\" align=\"ctr\" overlay=\"0\"/>" : ""
+        let payload = """
+        <cx:chartSpace xmlns:a="\(OOXML.drawingML)" xmlns:cx="\(extendedNamespace)" xmlns:r="\(OOXML.relationshipsNS)">\
+        <cx:chartData><cx:externalData r:id="\(XMLLite.escape(link))"/>\(blocks)</cx:chartData><cx:chart>\(title)\
+        <cx:plotArea><cx:plotAreaRegion>\(series)</cx:plotAreaRegion>\(axes)</cx:plotArea>\(legend)</cx:chart></cx:chartSpace>
+        """
+        return Data((PackagePath.declaration + payload).utf8)
+    }
+
     // MARK: - Workbook
 
     /// The chart's data as a workbook: categories down the first column,
@@ -537,6 +611,16 @@ public enum ChartWriter {
             for series in plot.series {
                 columns.append((series.name, series.values))
                 if plot.kind == .bubble { columns.append((String(localized: "Chart.Data.Size", bundle: .engine), series.sizes)) }
+            }
+        }
+        let xColumns = chart.separateXColumns
+        if !xColumns.isEmpty {
+            var column = 1
+            for plot in chart.plots {
+                for series in plot.series {
+                    if xColumns[column] != nil { columns.append((series.name + " X", chart.xCoordinates(for: series))) }
+                    column += plot.kind == .bubble ? 2 : 1
+                }
             }
         }
         let numbered = chart.kind.isXY || (chart.categoryFormat != nil && chart.categories.allSatisfy { Double($0) != nil })
@@ -586,7 +670,8 @@ public enum ChartWriter {
                 <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>\
                 </fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs \
                 count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" \
-                fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>
+                fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>\
+                <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
                 """),
         ].map { ($0.0, Data($0.1.utf8)) }
         return try? ZipArchive.archive(entries: parts)
@@ -595,7 +680,7 @@ public enum ChartWriter {
     /// Where the chart's embedded workbook is, if it has one Dazzle can rewrite.
     public static func workbookPath(of chart: Chart, in presentation: Presentation) -> String? {
         guard let data = presentation.data(at: chart.path), let root = try? XMLLite.parse(data),
-              let id = root.firstChild(named: "externalData")?.relationshipID else { return nil }
+              let id = (root.firstChild(named: "externalData") ?? root.firstDescendant(atPath: "chartData/externalData"))?.relationshipID else { return nil }
         let relationships = Relationship.parse(presentation.data(at: PackagePath.relationships(of: chart.path)))
         guard let relationship = relationships.first(where: { $0.id == id }), !relationship.isExternal else { return nil }
         let path = PackagePath.resolve(relationship.target, from: chart.path)

@@ -39,11 +39,10 @@ public struct Chart: Equatable, Hashable, Sendable {
         case boxWhisker
 
         /// The kinds a new chart can be made as, and a chart changed to.
-        public static let insertable: [Kind] = [.column, .bar, .line, .area, .pie, .doughnut, .scatter]
+        public static let insertable: [Kind] = allCases
 
-        /// The kinds to offer for a chart of this kind: those a chart can be
-        /// made as, and this one if it isn't among them.
-        public var choices: [Kind] { Self.insertable.contains(self) ? Self.insertable : Self.insertable + [self] }
+        /// Switching kinds keeps the chart's original part format.
+        public var choices: [Kind] { Self.insertable.filter { $0.isExtended == isExtended } }
 
         /// Whether the plot has axes: everything but the pies.
         public var hasAxes: Bool { !colorsByPoint && ![.funnel, .treemap, .sunburst].contains(self) }
@@ -225,6 +224,18 @@ public struct Chart: Equatable, Hashable, Sendable {
     public var legendPosition = "r"
     public var showsGridlines = true
     public var showsValueLabels = false
+    public var showsPercent = false
+    public var showsCategory = false
+    public var showsSeries = false
+    public var labelPosition: String?
+    public var labelFormat: String?
+    public var labelSeparator: String?
+    public var valueFormat: String?
+    public var logBase: Double?
+    public var reversedValues = false
+    public var reversedCategories = false
+
+    public var hasDataLabels: Bool { showsValueLabels || showsPercent || showsCategory || showsSeries }
     /// The value axis's limits, where the file fixes them.
     public var minimum: Double?
     public var maximum: Double?
@@ -249,6 +260,28 @@ public struct Chart: Equatable, Hashable, Sendable {
 
     /// Every series, in plot order.
     public var allSeries: [Series] { plots.flatMap(\.series) }
+
+    func xCoordinates(for series: Series) -> [Double?] {
+        if series.xValues.isEmpty { return categories.map { Double($0) } }
+        return categories.indices.map { series.xValues.indices.contains($0) ? series.xValues[$0] : nil }
+    }
+
+    var separateXColumns: [Int: Int] {
+        guard plots.contains(where: { $0.kind.isXY }) else { return [:] }
+        var result: [Int: Int] = [:]
+        let shared = categories.map { Double($0) }
+        var y = 1
+        let offset = plots.reduce(2) { $0 + $1.series.count * ($1.kind == .bubble ? 2 : 1) }
+        for plot in plots {
+            for series in plot.series {
+                if plot.kind.isXY && !series.xValues.isEmpty && xCoordinates(for: series) != shared {
+                    result[y] = offset + result.count
+                }
+                y += plot.kind == .bubble ? 2 : 1
+            }
+        }
+        return result
+    }
 }
 
 extension Chart {
@@ -271,7 +304,12 @@ extension Chart {
         for element in area.children {
             for series in element.children(named: "ser") {
                 let labels = Self.labels(in: series.firstChild(named: "cat"))
-                if !labels.isEmpty, categories.isEmpty { categories = labels }
+                if !labels.isEmpty, categories.isEmpty {
+                    categories = labels
+                    if let cache = series.firstDescendant(atPath: "cat/multiLvlStrRef/multiLvlStrCache") {
+                        categoryLevels = cache.children(named: "lvl").reversed().map { Self.cachedLabels($0) }
+                    }
+                }
                 if let formula = Self.formulas(in: series).first, let sheet = Self.sheetName(in: formula) {
                     sheetName = sheet
                 }
@@ -279,8 +317,8 @@ extension Chart {
         }
         // An x-y chart's first column is the first series' x values.
         if plots.contains(where: { $0.kind.isXY }), categories.isEmpty,
-           let xValues = allSeries.first?.xValues, !xValues.isEmpty, xValues.allSatisfy({ $0 != nil }) {
-            categories = xValues.map { Self.number($0 ?? 0) }
+           let xValues = allSeries.first?.xValues, !xValues.isEmpty {
+            categories = xValues.map { $0.map(Self.number) ?? "" }
         }
         categoryFormat = area.children.lazy.flatMap { $0.children(named: "ser") }
             .compactMap { $0.firstChild(named: "cat")?.firstChild(named: "numRef")?.firstChild(named: "numCache") }
@@ -307,12 +345,28 @@ extension Chart {
         } else {
             hasLegend = false
         }
-        let valueAxis = area.firstChild(named: "valAx")
+        let valueAxes = area.children(named: "valAx")
+        let valueAxis = kind.isXY ? valueAxes.last : valueAxes.first
         showsGridlines = valueAxis?.firstChild(named: "majorGridlines") != nil
         minimum = valueAxis?.firstChild(named: "scaling")?.firstChild(named: "min")?.attribute("val").flatMap(Double.init)
         maximum = valueAxis?.firstChild(named: "scaling")?.firstChild(named: "max")?.attribute("val").flatMap(Double.init)
-        showsValueLabels = area.children.contains { plot in
-            plot.firstChild(named: "dLbls")?.firstChild(named: "showVal")?.attribute("val") == "1"
+        if let base = valueAxis?.firstDescendant(atPath: "scaling/logBase")?.attribute("val").flatMap(Double.init),
+           (2...1000).contains(base) { logBase = base }
+        valueFormat = valueAxis?.firstChild(named: "numFmt")?.attribute("formatCode")
+        reversedValues = valueAxis?.firstDescendant(atPath: "scaling/orientation")?.attribute("val") == "maxMin"
+        reversedCategories = area.firstDescendant(atPath: "catAx/scaling/orientation")?.attribute("val") == "maxMin"
+        if let labels = area.children.lazy.compactMap({ $0.firstChild(named: "dLbls") ?? $0.firstDescendant(atPath: "ser/dLbls") }).first {
+            func enabled(_ name: String) -> Bool {
+                guard let node = labels.firstChild(named: name) else { return false }
+                return !["0", "false"].contains(node.attribute("val") ?? "1")
+            }
+            showsValueLabels = enabled("showVal")
+            showsCategory = enabled("showCatName")
+            showsSeries = enabled("showSerName")
+            showsPercent = enabled("showPercent")
+            labelPosition = labels.firstChild(named: "dLblPos")?.attribute("val")
+            labelFormat = labels.firstChild(named: "numFmt")?.attribute("formatCode")
+            labelSeparator = labels.firstChild(named: "separator")?.text
         }
         if let view = chart.firstChild(named: "view3D") {
             var view3D = View3D()
@@ -397,7 +451,7 @@ extension Chart {
     }
 
     /// A series' colour: its fill, or for a line, its outline.
-    private static func color(in properties: XMLElement?, kind: Kind) -> DrawingColor? {
+    static func color(in properties: XMLElement?, kind: Kind) -> DrawingColor? {
         guard let properties else { return nil }
         if [.line, .scatter, .radar, .stock].contains(kind), let line = properties.firstChild(named: "ln"),
            let color = DrawingColor.first(in: line.firstChild(named: "solidFill")) {
@@ -432,9 +486,14 @@ extension Chart {
             ?? element.firstChild(named: "multiLvlStrRef")?.firstChild(named: "multiLvlStrCache")?.firstChild(named: "lvl")
         guard let cache else { return [] }
         let count = cache.firstChild(named: "ptCount")?.attribute("val").flatMap(Int.init) ?? 0
-        var labels = [String](repeating: "", count: count)
+        return cachedLabels(cache, count: count)
+    }
+
+    private static func cachedLabels(_ cache: XMLElement, count: Int = 0) -> [String] {
+        var labels = [String](repeating: "", count: min(max(0, count), 1_048_576))
         for point in cache.children(named: "pt") {
             guard let index = point.attribute("idx").flatMap(Int.init) else { continue }
+            guard (0..<1_048_576).contains(index) else { continue }
             if index >= labels.count { labels += [String](repeating: "", count: index - labels.count + 1) }
             labels[index] = point.firstChild(named: "v")?.text ?? ""
         }
@@ -488,7 +547,7 @@ extension Chart {
 extension Chart {
     /// A new chart with the sample data PowerPoint starts one with.
     public static func sample(_ kind: Kind, path: String) -> Chart {
-        if kind.colorsByPoint {
+        if kind.colorsByPoint || kind.isExtended && kind != .boxWhisker {
             return Chart(
                 path: path,
                 plots: [Plot(kind: kind, series: [Series(name: String(localized: "Chart.Sample.Sales", bundle: .engine), values: [8.2, 3.2, 1.4, 1.2])])],

@@ -26,11 +26,12 @@ final class MediaPlayback {
     @ObservationIgnored private var durations: [SlideShape.ID: Double] = [:]
     /// The sound the last slide transition started, which a looping one
     /// keeps playing across slides until another sound starts or stops it.
+    @ObservationIgnored private var sounds: [AVAudioPlayer] = []
     @ObservationIgnored private var transitionSound: AVAudioPlayer?
 
     /// The media on a slide: each media shape, and where it plays from.
     static func media(on slide: Slide) -> [(shape: SlideShape, media: SlideShape.Media)] {
-        slide.shapes.compactMap { shape in
+        slide.animationTargets.compactMap { shape in
             guard case .picture(let picture) = shape.kind, let media = picture.media else { return nil }
             return (shape, media)
         }
@@ -126,6 +127,16 @@ final class MediaPlayback {
 
     /// Plays the sound the slide's transition starts, in place of the one
     /// playing, or stops that one if the transition says so.
+    func playSound(_ sound: ShapeAnimation.Sound, in presentation: Presentation) {
+        sounds.removeAll { !$0.isPlaying }
+        guard sounds.count < 32, let data = presentation.data(at: sound.path), let player = try? AVAudioPlayer(data: data) else { return }
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        #endif
+        player.volume = Float(sound.volume)
+        if player.play() { sounds.append(player) }
+    }
+
     func playTransitionSound(of slide: Slide, in presentation: Presentation) {
         guard let sound = slide.transitionSound else { return }
         stopTransitionSound()
@@ -161,13 +172,15 @@ final class MediaPlayback {
         if playing.contains(id) { pause(id) } else { play(id) }
     }
 
-    func play(_ id: SlideShape.ID) {
+    func play(_ id: SlideShape.ID, from position: Double = 0) {
         guard let player = players[id] else { return }
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         #endif
-        // Played through once already: from the start again.
-        if let media = settings[id], let item = player.currentItem, let duration = durations[id],
+        if position > 0 {
+            let start = max(position, settings[id]?.trimStart ?? 0)
+            player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        } else if let media = settings[id], let item = player.currentItem, let duration = durations[id],
            player.currentTime().seconds >= media.playedRange(duration: duration).upperBound - 0.05 {
             item.seek(to: CMTime(seconds: media.trimStart, preferredTimescale: 600), toleranceBefore: .zero,
                       toleranceAfter: .zero, completionHandler: nil)
@@ -175,6 +188,19 @@ final class MediaPlayback {
         player.play()
         playing.insert(id)
         started.insert(id)
+    }
+
+    func perform(_ command: ShapeAnimation.MediaCommand, on id: SlideShape.ID, position: Double = 0) {
+        switch command {
+        case .play: play(id, from: position)
+        case .pause: pause(id)
+        case .togglePause: toggle(id)
+        case .stop:
+            pause(id)
+            started.remove(id)
+            let start = CMTime(seconds: settings[id]?.trimStart ?? 0, preferredTimescale: 600)
+            players[id]?.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
     }
 
     func pause(_ id: SlideShape.ID) {
@@ -187,6 +213,8 @@ final class MediaPlayback {
     }
 
     private func stop(except kept: Set<SlideShape.ID>) {
+        sounds.forEach { $0.stop() }
+        sounds.removeAll()
         for (id, player) in players where !kept.contains(id) {
             player.pause()
             if let observer = timeObservers[id] { player.removeTimeObserver(observer) }

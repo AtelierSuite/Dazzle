@@ -1092,6 +1092,11 @@ body {
   color: var(--ds-text-helper);
 }
 
+.app__color input[type="range"] {
+  min-width: 36px;
+  width: 28%;
+}
+
 .app__color {
   display: flex;
   align-items: center;

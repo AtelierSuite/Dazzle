@@ -21,10 +21,10 @@ struct AnimationPanel: View {
                 if !hasSelection, canEdit { Text("Animation.SelectHint") }
             }
 
-            if let slide, !slide.animations.isEmpty {
+            if let slide, !slide.editableAnimations.isEmpty {
                 let timeline = slide.animationTimeline
                 Section {
-                    ForEach(slide.animations) { animation in
+                    ForEach(slide.editableAnimations) { animation in
                         NavigationLink(value: animation.id) {
                             AnimationRow(animation: animation, shape: shape(animation.shapeID), tapNumber: timeline.tapNumber(of: animation.id))
                         }
@@ -33,7 +33,7 @@ struct AnimationPanel: View {
                     }
                     .onMove { state.moveAnimations(from: $0, to: $1, in: &presentation) }
                     .onDelete { offsets in
-                        state.deleteAnimations(Set(offsets.map { slide.animations[$0].id }), in: &presentation)
+                        state.deleteAnimations(Set(offsets.map { slide.editableAnimations[$0].id }), in: &presentation)
                     }
                     .moveDisabled(!canEdit)
                     .deleteDisabled(!canEdit)
@@ -53,7 +53,7 @@ struct AnimationPanel: View {
 
     private var addMenu: some View {
         Menu {
-            ForEach([ShapeAnimation.Category.entrance, .emphasis, .exit], id: \.self) { category in
+            ForEach([ShapeAnimation.Category.entrance, .emphasis, .exit, .motionPath], id: \.self) { category in
                 Section(category.label) {
                     ForEach(ShapeAnimation.Effect.choices(for: category), id: \.self) { effect in
                         Button(effect.label(in: category), systemImage: effect.symbol) {
@@ -70,7 +70,7 @@ struct AnimationPanel: View {
 
     @ViewBuilder
     private func rowMenu(for animation: ShapeAnimation, in slide: Slide) -> some View {
-        if canEdit, let index = slide.animations.firstIndex(where: { $0.id == animation.id }) {
+        if canEdit, let index = slide.editableAnimations.firstIndex(where: { $0.id == animation.id }) {
             Button("Animation.MoveEarlier", systemImage: "arrow.up") {
                 state.moveAnimations(from: [index], to: index - 1, in: &presentation)
             }
@@ -78,7 +78,7 @@ struct AnimationPanel: View {
             Button("Animation.MoveLater", systemImage: "arrow.down") {
                 state.moveAnimations(from: [index], to: index + 2, in: &presentation)
             }
-            .disabled(index == slide.animations.count - 1)
+            .disabled(index == slide.editableAnimations.count - 1)
             Button("Animation.Delete", systemImage: "trash", role: .destructive) {
                 state.deleteAnimations([animation.id], in: &presentation)
             }
@@ -135,7 +135,7 @@ private struct AnimationDetail: View {
     @Environment(\.dismiss) private var dismiss
 
     private var slide: Slide? { state.selectedSlide(in: presentation) }
-    private var animation: ShapeAnimation? { slide?.animations.first { $0.id == id } }
+    private var animation: ShapeAnimation? { slide?.editableAnimations.first { $0.id == id } }
 
     var body: some View {
         if let animation {
@@ -157,7 +157,11 @@ private struct AnimationDetail: View {
         let isChoosable = animation.effect.isMadeByDazzle && choices.contains { $0.isKind(of: animation.effect) }
         return Form {
             Section {
-                if isChoosable {
+                if case .path(let path) = animation.effect, let slide {
+                    MotionEditor(presentation: presentation, slide: slide, animation: animation, path: path) { edited in
+                        state.updateAnimation(id, in: &presentation) { $0.effect = .path(edited) }
+                    }
+                } else if isChoosable {
                     Picker("Animation.Effect", selection: Binding(
                         get: { choices.first { $0.isKind(of: animation.effect) } ?? animation.effect },
                         set: { state.setEffect($0.with(animation.effect.direction ?? .bottom), of: id, in: &presentation) }
@@ -170,12 +174,25 @@ private struct AnimationDetail: View {
                 } else {
                     LabeledContent("Animation.Effect", value: animation.label)
                 }
+                if let amount = animation.actionAmount {
+                    let binding = Binding(get: { amount }, set: { value in
+                        state.updateAnimation(id, in: &presentation) { $0.actionAmount = value }
+                    })
+                    LabeledContent(animation.actionLabel) {
+                        TextField(animation.actionLabel, value: binding, format: .number.precision(.fractionLength(0...2)))
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: 90)
+                            .accessibilityIdentifier("animationAmount")
+                        Text(animation.actionUnit)
+                        Stepper(animation.actionLabel, value: binding, in: animation.actionRange, step: 1).labelsHidden()
+                    }
+                }
                 if let direction = animation.effect.direction, isChoosable {
                     Picker("Animation.Direction", selection: Binding(
                         get: { direction },
                         set: { state.setEffect(animation.effect.with($0), of: id, in: &presentation) }
                     )) {
-                        ForEach(ShapeAnimation.Direction.allCases, id: \.self) { direction in
+                        ForEach(animation.effect.directions, id: \.self) { direction in
                             Text(direction.label).tag(direction)
                         }
                     }
@@ -194,7 +211,52 @@ private struct AnimationDetail: View {
                     }
                 }
                 .accessibilityIdentifier("animationStart")
-                if animation.effect != .appear {
+                Picker("Animation.Curve", selection: Binding(
+                    get: { animation.curveIndex },
+                    set: { index in state.updateAnimation(id, in: &presentation) { $0.curveIndex = index } }
+                )) {
+                    ForEach(ShapeAnimation.curveLabels.indices, id: \.self) { index in
+                        Text(verbatim: ShapeAnimation.curveLabels[index]).tag(Optional(index))
+                    }
+                }
+                Picker("Animation.Repeat", selection: Binding(
+                    get: { animation.cycleIndex },
+                    set: { index in state.updateAnimation(id, in: &presentation) { $0.cycleIndex = index } }
+                )) {
+                    ForEach(ShapeAnimation.cycleLabels.indices, id: \.self) { index in
+                        Text(verbatim: ShapeAnimation.cycleLabels[index]).tag(Optional(index))
+                    }
+                }
+                Picker("Animation.ClickTarget", selection: Binding(
+                    get: { animation.clickShapeID },
+                    set: { target in state.updateAnimation(id, in: &presentation) { $0.clickShapeID = target } }
+                )) {
+                    Text("Animation.Anywhere").tag(nil as Int?)
+                    ForEach(slide?.animationTargets ?? []) { shape in
+                        Text(verbatim: "\(shape.name) #\(shape.shapeID)").tag(Optional(shape.shapeID))
+                    }
+                }
+                if animation.canSplitTable(slide?.shapes.first(where: { $0.shapeID == animation.shapeID })) {
+                    Picker("Animation.Table", selection: Binding(
+                        get: { 0 },
+                        set: { index in state.splitTableAnimation(id, by: index, in: &presentation) }
+                    )) {
+                        ForEach(ShapeAnimation.tableLabels.indices, id: \.self) { index in
+                            Text(verbatim: ShapeAnimation.tableLabels[index]).tag(index)
+                        }
+                    }
+                }
+                if animation.effect == .appear, slide?.shapes.first(where: { $0.shapeID == animation.shapeID })?.text != nil {
+                    Picker("Animation.Delivery", selection: Binding(
+                        get: { animation.deliveryIndex },
+                        set: { index in state.updateAnimation(id, in: &presentation) { $0.deliveryIndex = index } }
+                    )) {
+                        ForEach(ShapeAnimation.deliveryLabels.indices, id: \.self) { index in
+                            Text(verbatim: ShapeAnimation.deliveryLabels[index]).tag(index)
+                        }
+                    }
+                }
+                if animation.effect != .appear || animation.textDelivery != nil {
                     LabeledContent("Animation.Duration") {
                         secondsStepper(animation.duration, range: 0.1...60) { seconds in
                             state.updateAnimation(id, in: &presentation) { $0.duration = seconds }
@@ -246,7 +308,7 @@ private struct PreviewButton: View {
                 state.previewAnimations(in: presentation)
             }
         }
-        .disabled(state.selectedSlide(in: presentation)?.animations.isEmpty ?? true)
+        .disabled(state.selectedSlide(in: presentation)?.editableAnimations.isEmpty ?? true)
         .accessibilityIdentifier("previewAnimations")
     }
 }

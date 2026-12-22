@@ -41,6 +41,7 @@ public struct KeynoteSlideOrigin: Sendable {
     public let textStorages: [Int: UInt64]
     /// The storage the speaker notes came from, if the slide has one.
     public let notesStorage: UInt64?
+    var chunks: [UUID: UInt64] = [:]
 }
 
 /// Writes a presentation back into the Keynote document it was opened from.
@@ -50,13 +51,26 @@ public struct KeynoteSlideOrigin: Sendable {
 /// styles and everything Dazzle doesn't read are written back untouched.
 public enum KeynoteWriter {
     public static func fileWrapper(for presentation: Presentation) throws -> FileWrapper {
-        guard let source = presentation.keynoteSource else { throw KeynoteSaveError.notFromKeynote }
+        guard let source = presentation.keynoteSource else { return FileWrapper(regularFileWithContents: try KeynoteEditor.create(presentation)) }
         let archive = try KeynoteEditor.archive(for: presentation)
 
         var entries = source.entries
+        let nested = archive.changedFiles.intersection(archive.nestedIndexPaths)
+        var pending = archive.changedFiles
         for index in entries.indices {
             let path = entries[index].path
-            if archive.changedFiles.contains(path), let data = archive.iwaData(path) {
+            if path == "Index.zip", !nested.isEmpty {
+                let inner = try ZipArchive.storedEntries(in: entries[index].data)
+                let contents = try inner.map { item -> (path: String, content: ZipArchive.Content) in
+                    guard nested.contains(item.path) else { return (item.path, .stored(item.entry)) }
+                    guard pending.remove(item.path) != nil, let data = archive.iwaData(item.path) else {
+                        throw KeynoteSaveError.unsupportedChange
+                    }
+                    return (item.path, .data(data))
+                }
+                entries[index].data = try ZipArchive.archive(contents: contents, compresses: false)
+            } else if archive.changedFiles.contains(path), !nested.contains(path) {
+                guard pending.remove(path) != nil, let data = archive.iwaData(path) else { throw KeynoteSaveError.unsupportedChange }
                 entries[index].data = data
             } else if path == propertiesPath, let data = newVersion(of: entries[index].data) {
                 entries[index].data = data
@@ -64,6 +78,11 @@ public enum KeynoteWriter {
                       let data = preview(of: presentation, like: entries[index].data) {
                 entries[index].data = data
             }
+        }
+        guard pending.isEmpty else { throw KeynoteSaveError.unsupportedChange }
+        for media in archive.addedMedia {
+            guard !entries.contains(where: { $0.path == media.path }) else { throw KeynoteSaveError.unsupportedChange }
+            entries.append(media)
         }
         return source.isPackage ? package(entries) : FileWrapper(regularFileWithContents: try ZipArchive.archive(entries: entries, compresses: false))
     }

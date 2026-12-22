@@ -6,6 +6,20 @@ import Testing
 
 @Suite("Equations")
 struct EquationTests {
+    @Test @MainActor func structuredInput() throws {
+        var deck = Presentation.blank
+        let editor = EditorState()
+        editor.selectedSlideID = deck.slides[0].id
+        let input = "matrix(sum(i=1,n,i^2),int(0,1,sin(x));root(3,x),box(frac(hat(y),vec(z))))"
+        editor.setEquation(input, in: &deck)
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let bodies = saved.slides[0].shapes.compactMap(\.text)
+        let equation = try #require(bodies.first { $0.hasEquation })
+        #expect(equation.plainText.contains("∑"))
+        #expect(MathEquation(linear: input).editingText == input)
+        #expect(MathEquation(linear: "matrix(1;2,3)").linearText == "matrix(1;2,3)")
+    }
+
     private static let math = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 
     /// A math run of 24 point text.
@@ -392,6 +406,23 @@ struct EquationTests {
         #expect(drawn.count(in: box) { red, _, _, alpha in alpha > 128 && red < 60 } > 10)
     }
 
+    @Test("A composed equation survives a PowerPoint edit")
+    @MainActor func compose() throws {
+        var presentation = Presentation.blank
+        let state = EditorState()
+        state.selectedSlideID = presentation.slides[0].id
+        state.setEquation("sqrt(x^2+y_1)/2", in: &presentation)
+        let id = try #require(state.selectedShapeID)
+        let before = try #require(state.selectedEquation(in: presentation))
+        #expect(before.mathML().contains("mfrac"))
+        #expect(before.mathML().contains("msqrt"))
+        state.setEquation("a^2 + b^2 = c^2", in: &presentation)
+        #expect(state.selectedShapeID == id)
+        let reopened = try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
+        let shape = try #require(reopened.slides[0].shapes.first { $0.text?.hasEquation == true })
+        #expect(shape.text?.plainText == "a^2 + b^2 = c^2")
+    }
+
     @Test("Saving writes the equation and its fallback back as they were read")
     func saves() throws {
         var presentation = Presentation.blank
@@ -402,6 +433,69 @@ struct EquationTests {
         #expect(shape.text?.plainText == "x=a/b")
         #expect(shape.text?.hasEquation == true)
         #expect(shape.source?.contains("<mc:Fallback>") == true)
+    }
+
+    @Test(arguments: ["matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix", "cases"])
+    func matrixSource(_ name: String) throws {
+        let source = #"\begin{\#(name)} x & \sqrt[3]{y} \\ \frac{1}{2} & z^2 \end{\#(name)}"#
+        let math = try #require(MathEquation(tex: source))
+        #expect(math.editingText == "\(name)(x,root(3,y);frac(1,2),z^2)")
+        #expect(MathEquation(linear: math.editingText).editingText == math.editingText)
+        let restored = try #require(MathEquation(mathML: math.mathML()))
+        #expect(restored.editingText == math.editingText)
+        #expect(restored.mathML().contains(name == "cases" ? "text-align:left" : "text-align:center"))
+    }
+
+    @Test func matrixBoundaries() throws {
+        let nested = try #require(MathEquation(tex: #"\begin{matrix} \begin{pmatrix}x\\y\end{pmatrix} & \text{A \& B} \end{matrix}"#))
+        #expect(nested.editingText == "matrix(pmatrix(x;y),A & B)")
+        #expect(MathEquation(tex: #"\begin{cases}x&y\\a\end{cases}"#) == nil)
+        #expect(MathEquation(tex: #"\begin{bmatrix}x\end{matrix}"#) == nil)
+        #expect(MathEquation(tex: #"\sqrt[3{x}"#) == nil)
+        #expect(MathEquation(tex: #"\begin{matrix}x&y"#) == nil)
+    }
+
+    @Test func scriptsOnBothSides() throws {
+        let isotope = "<math><mmultiscripts><mi>C</mi><none/><mo>+</mo><mprescripts/><mn>6</mn><mn>14</mn></mmultiscripts></math>"
+        let math = try #require(MathEquation(mathML: isotope))
+        #expect(math.editingText == "prescripts(C^+,6,14)")
+        #expect(MathEquation(linear: math.editingText).mathML() == math.mathML())
+        let tex = try #require(MathEquation(tex: #"\prescript{14}{6}{C}^{+}"#))
+        #expect(tex.editingText == "prescripts(C,6,14)^+")
+        #expect(MathEquation(linear: tex.editingText).editingText == tex.editingText)
+        let tensor = "<math><mmultiscripts><mi>T</mi><mi>i</mi><none/><none/><mi>j</mi><mprescripts/><none/><mi>k</mi></mmultiscripts></math>"
+        let parsed = try #require(MathEquation(mathML: tensor))
+        #expect(parsed.editingText == "prescripts(scripts(T_i,,j),,k)")
+        #expect(MathEquation(linear: parsed.editingText).mathML() == parsed.mathML())
+        #expect(MathEquation(mathML: "<math><mmultiscripts><mi>T</mi><mi>i</mi></mmultiscripts></math>") == nil)
+        #expect(MathEquation(mathML: tensor.replacingOccurrences(of: "<mprescripts/>", with: "<mprescripts/><mprescripts/>")) == nil)
+        #expect(MathEquation(tex: #"\prescript{14}{6}"#) == nil)
+    }
+
+    @Test func presentationAnnotationAndRaggedMatrix() throws {
+        let source = """
+        <math><semantics><apply><ci>f</ci></apply>
+        <annotation-xml encoding="MathML-Presentation"><mtable columnalign="right left">
+        <mtr><mtd><mi>x</mi></mtd></mtr><mtr><mtd/><mtd><mn>2</mn></mtd></mtr>
+        </mtable></annotation-xml></semantics></math>
+        """
+        let parsed = try #require(MathEquation(mathML: source))
+        #expect(parsed.editingText == "matrix(x,;,2)")
+        #expect(parsed.mathML().contains("text-align:left"))
+        #expect(MathEquation(mathML: parsed.mathML())?.mathML() == parsed.mathML())
+        #expect(MathEquation(mathML: source.replacingOccurrences(of: "MathML-Presentation", with: "text/html")) == nil)
+    }
+
+    @Test func readMathML() throws {
+        let matrix = #"<m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mfenced open="[" close="]"><m:mtable columnalign="left right"><m:mtr><m:mtd><m:mi>a</m:mi></m:mtd><m:mtd><m:mi>b</m:mi></m:mtd></m:mtr></m:mtable></m:mfenced></m:math>"#
+        let math = try #require(MathEquation(mathML: matrix))
+        let copy = try #require(MathEquation(mathML: math.mathML()))
+        #expect(copy.mathML() == math.mathML())
+        let annotated = #"<math><semantics><unsupported/><annotation encoding="application/x-tex">\sqrt{x}</annotation></semantics></math>"#
+        #expect(MathEquation(mathML: annotated)?.editingText == "sqrt(x)")
+        #expect(MathEquation(mathML: "<math><mfrac><mn>1</mn></mfrac></math>") == nil)
+        #expect(MathEquation(mathML: "<math><mi>x</mi><unsupported/></math>") == nil)
+        #expect(MathEquation(mathML: "<!DOCTYPE math><math><mi>x</mi></math>") == nil)
     }
 
     @Test("MathML for the web names each structure")

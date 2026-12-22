@@ -216,7 +216,7 @@ public sealed partial class MainWindow : Window
         Menu.Items.Add(Bar("Menu.File",
             Command("Menu.File.New", "new", VirtualKey.N), Command("Menu.File.Open", "open", VirtualKey.O), recentItem, Line(),
             Command("Menu.File.Save", "save", VirtualKey.S), Command("Web.Menu.SaveAs", "saveAs", VirtualKey.S, CtrlShift),
-            Sub(Loc.T("Menu.File.ExportTo"), Command("Menu.File.Export.PDF", "exportPDF"), Command("Menu.File.Export.Images", "exportImages"), Command("Export.Format.Video", "exportMovie")), Line(),
+            Sub(Loc.T("Menu.File.ExportTo"), Command("Menu.File.Export.PDF", "exportPDF"), Command("Menu.File.Export.Images", "exportImages"), Command("Export.Format.Video", "exportMovie"), Command("Export.Keynote", "keynoteCopy"), Command("Protect.Copy", "protectedCopy")), Line(),
             Command("Mac.Menu.File.Properties", "properties"), Line(),
             Command("Menu.File.Close", "close", VirtualKey.W)));
         recentItem.Text = Loc.T("Menu.File.OpenRecent");
@@ -237,6 +237,7 @@ public sealed partial class MainWindow : Window
         foreach (var (columns, rows) in TableSizes) tables.Items.Add(Item(Loc.T("Table.Size", columns, rows), () => InsertTable(columns, rows)));
         Menu.Items.Add(Bar("Menu.Insert",
             Command("Menu.Insert.Choose", "insertPicture", VirtualKey.V, CtrlShift), Line(),
+            Command("Insert.Audio", "insertAudio"), Command("Record.Narration", "narrate"), Command("Insert.Equation", "equation"), Command("Insert.Diagram", "diagram"), Command("Workbook.Title", "workbook"), Command("Model.View", "viewModel"),
             Command("Menu.Insert.TextBox", "insertTextBox"), shapesItem, tables, chartsItem));
 
         layoutsItem.Text = Loc.T("Menu.Slide.NewWithLayout");
@@ -553,7 +554,7 @@ public sealed partial class MainWindow : Window
         switch (parts[0])
         {
             case "new":
-                if (await ConfirmDiscard()) await NewDocument();
+                if (await ConfirmDiscard()) await NewDocument(chooseDesign: true);
                 break;
             case "open":
                 if (await ConfirmDiscard()) await PickAndOpen();
@@ -562,6 +563,8 @@ public sealed partial class MainWindow : Window
             case "playFromStart": await Play(true); break;
             case "save": await Save(false); break;
             case "saveAs": await Save(true); break;
+            case "keynoteCopy": await Save(true, keynoteCopy: true); break;
+            case "protectedCopy": await SaveProtectedCopy(); break;
             case "close": RequestClose(); break;
             case "undo" or "redo" or "selectAll" or "duplicate" or "delete" or "group" or "ungroup" or "insertTextBox" or "addSlide":
                 await engine.Call(command);
@@ -628,6 +631,22 @@ public sealed partial class MainWindow : Window
             case "rotate": await engine.Call("rotate", new JsonObject { ["clockwise"] = parts[1] == "right" }); break;
             case "flip": await engine.Call("flip", new JsonObject { ["horizontally"] = parts[1] == "h" }); break;
             case "format": await Format(parts); break;
+            case "viewModel":
+                await ViewModel3D();
+                break;
+            case "workbook":
+                await EditWorkbook();
+                break;
+            case "diagram":
+                await EditDiagram();
+                break;
+            case "equation":
+                var look = await engine.Call("look", quiet: true);
+                var equation = await EditEquation(look.Result.Str("equation") ?? "");
+                if (!string.IsNullOrWhiteSpace(equation)) await engine.Call("equation", new JsonObject { ["text"] = equation });
+                break;
+            case "narrate": await RecordNarration(); break;
+            case "insertAudio": await InsertPicture(true); break;
             case "insertPicture": await InsertPicture(); break;
             case "masterView":
                 await Report(await engine.Call("masterView"));
@@ -685,11 +704,32 @@ public sealed partial class MainWindow : Window
 
     // MARK: - Files
 
-    async Task NewDocument()
+    async Task NewDocument(bool chooseDesign = false)
     {
+        var design = "Dazzle";
+        var standard = false;
+        if (chooseDesign)
+        {
+            var designs = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            foreach (var item in engine.Info.Items("designs")) designs.Items.Add(item.Str("name") ?? "Dazzle");
+            designs.SelectedIndex = 0;
+            var sizes = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+            sizes.Items.Add(Loc.T("SlideSize.Widescreen"));
+            sizes.Items.Add(Loc.T("SlideSize.Standard"));
+            sizes.SelectedIndex = 0;
+            var prompt = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot, Title = Loc.T("Panel.Theme.Title"),
+                Content = new StackPanel { Spacing = 8, Children = { designs, sizes } },
+                PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
+            };
+            if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+            design = designs.SelectedItem as string ?? design;
+            standard = sizes.SelectedIndex == 1;
+        }
         documentPath = null;
         media.Clear();
-        await engine.Call("new", new JsonObject { ["name"] = Loc.T("Slide.Untitled") + ".pptx" });
+        await engine.Call("new", new JsonObject { ["name"] = Loc.T("Slide.Untitled") + ".pptx", ["design"] = design, ["standard"] = standard });
         await LoadFonts();
     }
 
@@ -714,11 +754,31 @@ public sealed partial class MainWindow : Window
             await Report(new EngineResult { Error = error.Message });
             return;
         }
+        var args = new JsonObject { ["name"] = Path.GetFileName(path) };
+        bool copy = false;
+        if (bytes.Length >= 8 && bytes[0] == 0xd0 && bytes[1] == 0xcf)
+        {
+            var protection = await engine.Call("protection", null, bytes, quiet: true);
+            if (protection.Ok && protection.Result.Flag("password"))
+            {
+                var box = new PasswordBox { PlaceholderText = Loc.T("Open.PasswordField") };
+                var prompt = new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot, Title = Loc.T("Open.PasswordCopy"), Content = box,
+                    PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
+                    DefaultButton = ContentDialogButton.Primary,
+                };
+                if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+                args["password"] = box.Password;
+                args["name"] = Path.GetFileNameWithoutExtension(path) + " (2).pptx";
+                copy = true;
+            }
+        }
         media.Clear();
-        var result = await engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path) }, bytes);
+        var result = await engine.Call("open", args, bytes);
         if (result.Ok)
         {
-            documentPath = path;
+            documentPath = copy ? null : path;
             NoteRecent(path);
             await LoadFonts();
         }
@@ -731,16 +791,21 @@ public sealed partial class MainWindow : Window
         media.Refresh();
     }
 
-    async Task InsertPicture()
+    async Task InsertPicture(bool audio = false)
     {
         var picker = new FileOpenPicker();
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        foreach (var type in new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic" }) picker.FileTypeFilter.Add(type);
+        foreach (var type in audio ? new[] { ".mp3", ".wav", ".m4a" } : new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic" }) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
         try
         {
-            await InsertPictureFile(file.Path, null);
+            if (audio)
+            {
+                var ext = Path.GetExtension(file.Path).TrimStart('.').ToLowerInvariant();
+                await engine.Call("insertAudio", new JsonObject { ["ext"] = ext }, await File.ReadAllBytesAsync(file.Path));
+            }
+            else await InsertPictureFile(file.Path, null);
         }
         catch (Exception error)
         {
@@ -748,17 +813,74 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    async Task<bool> Save(bool choose)
+    async Task RecordNarration()
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = Loc.T("Record.Narration"), PrimaryButtonText = Loc.T("Record.Start"),
+            CloseButtonText = Loc.T("Common.Cancel"),
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try
+        {
+            using var capture = new Windows.Media.Capture.MediaCapture();
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+            await capture.InitializeAsync(new Windows.Media.Capture.MediaCaptureInitializationSettings
+            {
+                StreamingCaptureMode = Windows.Media.Capture.StreamingCaptureMode.Audio,
+            });
+            await capture.StartRecordToStreamAsync(Windows.Media.MediaProperties.MediaEncodingProfile.CreateM4a(
+                Windows.Media.MediaProperties.AudioEncodingQuality.High), stream);
+            dialog.PrimaryButtonText = Loc.T("Record.Stop");
+            ContentDialogResult answer;
+            try { answer = await dialog.ShowAsync(); }
+            finally { await capture.StopRecordAsync(); }
+            if (answer != ContentDialogResult.Primary || stream.Size == 0 || stream.Size > int.MaxValue) return;
+            using var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0));
+            var size = await reader.LoadAsync((uint)stream.Size);
+            var bytes = new byte[size];
+            reader.ReadBytes(bytes);
+            await engine.Call("insertAudio", new JsonObject { ["ext"] = "m4a", ["narration"] = true }, bytes);
+        }
+        catch (Exception error)
+        {
+            await Report(new EngineResult { Error = Loc.T("Record.Unavailable") + " " + error.Message });
+        }
+    }
+
+    async Task SaveProtectedCopy()
+    {
+        var field = new PasswordBox { PlaceholderText = Loc.T("Open.PasswordField"), MaxLength = 255 };
+        var confirmation = new PasswordBox { PlaceholderText = Loc.T("Protect.Confirm"), MaxLength = 255 };
+        var prompt = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = Loc.T("Protect.Copy"),
+            Content = new StackPanel { Spacing = 8, Children = { field, confirmation } },
+            PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
+        };
+        if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+        if (field.Password.Length == 0 || field.Password != confirmation.Password)
+        {
+            await Report(new EngineResult { Error = Loc.T("Protect.Mismatch") });
+            return;
+        }
+        await Save(true, password: field.Password);
+    }
+
+    async Task<bool> Save(bool choose, bool powerPointCopy = false, string? password = null, bool keynoteCopy = false)
     {
         var path = documentPath;
         var format = engine.Info.Str("format") ?? "pptx";
         if (choose || path == null)
         {
-            var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(fileName) };
+            var picker = new FileSavePicker { SuggestedFileName = Path.GetFileNameWithoutExtension(fileName) + (password == null ? "" : " - Copy") };
             WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-            foreach (var choice in engine.Info.Items("saveFormats"))
+            if (keynoteCopy) picker.FileTypeChoices.Add("Keynote", [".key"]);
+            else foreach (var choice in engine.Info.Items("saveFormats"))
             {
                 var extension = "." + (choice.Str("extension") ?? "pptx");
+                if (password != null && extension != (format == "key" ? ".pptx" : "." + format)) continue;
+                if (powerPointCopy && extension != ".pptx") continue;
                 picker.FileTypeChoices.Add(extension.TrimStart('.').ToUpperInvariant(), [extension]);
             }
             var file = await picker.PickSaveFileAsync();
@@ -766,9 +888,19 @@ public sealed partial class MainWindow : Window
             path = file.Path;
             format = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
         }
-        var result = await engine.Call("save", new JsonObject { ["format"] = format, ["author"] = Environment.UserName });
+        if ((keynoteCopy || password != null) && string.Equals(documentPath, path, StringComparison.OrdinalIgnoreCase)) return false;
+        var result = await engine.Call(password == null ? "save" : "protectedCopy",
+            new JsonObject { ["format"] = format, ["author"] = Environment.UserName, ["password"] = password, ["keep"] = keynoteCopy });
         if (!result.Ok || result.Payload == null)
         {
+            if (format == "key" && !powerPointCopy && !keynoteCopy)
+            {
+                var prompt = new ContentDialog {
+                    XamlRoot = Root.XamlRoot, Title = Loc.T("Keynote.Copy.Message"),
+                    PrimaryButtonText = Loc.T("Keynote.Copy"), CloseButtonText = Loc.T("Common.Cancel")
+                };
+                return await prompt.ShowAsync() == ContentDialogResult.Primary && await Save(true, true);
+            }
             await Report(result);
             return false;
         }
@@ -781,6 +913,7 @@ public sealed partial class MainWindow : Window
             await Report(new EngineResult { Error = error.Message });
             return false;
         }
+        if (password != null || keynoteCopy) return true;
         documentPath = path;
         NoteRecent(path);
         await engine.Call("rename", new JsonObject { ["name"] = Path.GetFileName(path) });

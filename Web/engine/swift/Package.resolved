@@ -1,0 +1,15 @@
+{
+  "originHash" : "0eaf8c6f9b6b3f30a1236d26f71f3fce18981015ed4df303e65b031bc49f7841",
+  "pins" : [
+    {
+      "identity" : "cryptoswift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/krzyzanowskim/CryptoSwift.git",
+      "state" : {
+        "revision" : "e45a26384239e028ec87fbcc788f513b67e10d8f",
+        "version" : "1.9.0"
+      }
+    }
+  ],
+  "version" : 3
+}

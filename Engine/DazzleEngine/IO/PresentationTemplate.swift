@@ -31,6 +31,83 @@ public enum PresentationTemplate {
     /// The master, for an added layout's first relationship.
     public static let masterPath = "ppt/slideMasters/slideMaster1.xml"
 
+    public enum Design: String, CaseIterable, Sendable {
+        case classic = "Dazzle", midnight = "Midnight", paper = "Paper"
+        case atlas = "Atlas", blueprint = "Blueprint", blossom = "Blossom", citrus = "Citrus"
+        case gallery = "Gallery", lagoon = "Lagoon", mono = "Mono", orchid = "Orchid", signal = "Signal"
+
+        private var scheme: (font: String, foreground: UInt32, background: UInt32, accents: String) {
+            switch self {
+            case .classic: ("Arial", 0x000000, 0xFFFFFF, "007AFF FF9500 34C759 FF3B30 AF52DE 30B0C7")
+            case .midnight: ("Avenir Next", 0xF5F8FF, 0x111D38, "7DCAFF F6BF64 56D4A8 FF8395 BCABFF 65DCE7")
+            case .paper: ("Georgia", 0x382A20, 0xFCF4E5, "A34D2C AF7B16 526F52 B33643 795B89 287578")
+            case .atlas: ("Georgia", 0x20392D, 0xEFF3E9, "35684A AA592C 237887 855C8A A88637 813B45")
+            case .blueprint: ("Courier New", 0xF0F6FF, 0x12366A, "7ADFFF FFD970 B2FFA0 F9A0B4 C9C6FF 83E6D3")
+            case .blossom: ("Georgia", 0x492837, 0xFFF2F5, "B72E5E 864E83 577841 C55732 4A66A4 278181")
+            case .citrus: ("Trebuchet MS", 0x322F19, 0xFFFBE8, "DB6500 45832F A6344F 7147AC 206AB3 057B78")
+            case .gallery: ("Times New Roman", 0x211F1E, 0xF8F6F1, "8C392A 364C62 7E703B 387B79 684466 A66730")
+            case .lagoon: ("Verdana", 0xF1FFFC, 0x083F45, "61E6D3 FFA785 B7D96D 93BBFF EDAAEB F9DB7F")
+            case .mono: ("Courier New", 0x181818, 0xF6F6F6, "141414 6F6F6F 414141 838383 292929 555555")
+            case .orchid: ("Trebuchet MS", 0xF8F3FF, 0x2D1C46, "D8A1FF FFA8A4 7FDCC5 99BEFF E8D977 EF92C4")
+            case .signal: ("Arial", 0xFFFFFF, 0x17191D, "FF754A FFE16B 69D5FB D3AFFF C2DE5A FF9ECA")
+            }
+        }
+
+        public var font: String { scheme.font }
+        public var foreground: RGBAColor { RGBAColor(hex: scheme.foreground) }
+        public var background: RGBAColor { RGBAColor(hex: scheme.background) }
+        public var accents: [String] { scheme.accents.split(separator: " ").map(String.init) }
+
+        private var ornament: String {
+            func mark(_ id: Int, _ kind: String, _ accent: Int, _ x: Int, _ y: Int, _ w: Int, _ h: Int) -> String {
+                """
+                <p:sp><p:nvSpPr><p:cNvPr id="\(100 + id)" name="\(rawValue) \(id)"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>                <p:spPr><a:xfrm><a:off x="\(x * 12700)" y="\(y * 12700)"/><a:ext cx="\(w * 12700)" cy="\(h * 12700)"/></a:xfrm>                <a:prstGeom prst="\(kind)"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="accent\(accent)"/></a:solidFill>                <a:ln><a:noFill/></a:ln></p:spPr></p:sp>
+                """
+            }
+            switch self {
+            case .classic, .paper, .midnight: return ""
+            case .atlas: return mark(1, "rect", 1, 0, 0, 14, 540) + mark(2, "rect", 2, 14, 0, 4, 540)
+            case .blueprint: return (0..<48).map { mark($0, "rect", 1, $0 * 20, 0, 1, $0 % 4 == 0 ? 12 : 6) }.joined()
+            case .blossom: return (0..<3).map { mark($0, "ellipse", $0 + 1, 863 + 26 * $0, 16, 18, 18) }.joined()
+            case .citrus: return mark(1, "rect", 1, 0, 524, 704, 16) + mark(2, "rect", 2, 704, 524, 256, 16)
+            case .gallery: return mark(1, "rect", 1, 56, 15, 848, 2) + mark(2, "rect", 1, 56, 529, 848, 2)
+            case .lagoon: return (0..<6).map { mark($0, "rect", $0 + 1, 160 * $0, 0, 160, 9) }.joined()
+            case .mono: return mark(1, "rect", 1, 22, 22, 36, 4) + mark(2, "rect", 1, 22, 22, 4, 36)
+            case .orchid: return (0..<4).map { mark($0, "diamond", $0 + 1, 933, 205 + 34 * $0, 18, 18) }.joined()
+            case .signal: return (0..<5).map { mark($0, "parallelogram", 1, 816 + 24 * $0, 0, 22, 18) }.joined()
+            }
+        }
+
+        public func make(standard: Bool) throws -> Presentation {
+            var parts = PresentationTemplate.parts()
+            if self != .classic {
+                func hex(_ value: UInt32) -> String {
+                    let digits = String(value, radix: 16, uppercase: true)
+                    return String(repeating: "0", count: 6 - digits.count) + digits
+                }
+                let text = hex(scheme.foreground)
+                let background = hex(scheme.background)
+                let palette = accents
+                let master = PresentationTemplate.masterPath
+                if !ornament.isEmpty, let data = parts[master] {
+                    parts[master] = Data(String(decoding: data, as: UTF8.self)
+                        .replacingOccurrences(of: "</p:spTree>", with: ornament + "</p:spTree>").utf8)
+                }
+                var xml = PresentationTemplate.theme
+                    .replacingOccurrences(of: "Dazzle", with: rawValue)
+                    .replacingOccurrences(of: "Arial", with: font)
+                    .replacingOccurrences(of: #"sysClr val="windowText" lastClr="000000""#, with: "srgbClr val=\"\(text)\"")
+                    .replacingOccurrences(of: #"sysClr val="window" lastClr="FFFFFF""#, with: "srgbClr val=\"\(background)\"")
+                for (source, target) in zip(["007AFF", "FF9500", "34C759", "FF3B30", "AF52DE", "30B0C7"], palette) {
+                    xml = xml.replacingOccurrences(of: source, with: target)
+                }
+                parts["ppt/theme/theme1.xml"] = Data((PackagePath.declaration + xml).utf8)
+            }
+            let deck = try PPTXReader.presentation(fromParts: parts)
+            return standard ? try SlideSizeConverter.convert(deck, to: .standard, scaling: .ensureFit) : deck
+        }
+    }
+
     public static func parts() -> [String: Data] {
         parts(size: .widescreen, slides: [
             SlidePart(xml: firstSlide, relationships: [
@@ -118,7 +195,7 @@ public enum PresentationTemplate {
         }
         overrides += added.sorted { $0.key < $1.key }.map { ("/" + $0.key, $0.value) }
         let entries = overrides.map { "<Override PartName=\"\($0.0)\" ContentType=\"\($0.1)\"/>" }.joined()
-        let media = Set(mediaExtensions).subtracting(["png", "jpeg"]).sorted().map { ext in
+        let media = Set(mediaExtensions).subtracting(["png", "jpeg", "rels", "xml"]).sorted().map { ext in
             "<Default Extension=\"\(ext)\" ContentType=\"\(MediaTypes.mimeType(forExtension: ext))\"/>"
         }.joined()
         return """

@@ -187,7 +187,7 @@ struct ChartExTests {
             #expect(chart.hasLegend == ![.funnel, .histogram, .pareto].contains(kind))
         }
         #expect(try chart(ChartExFixture.waterfall).legendPosition == "t")
-        #expect(!Chart.Kind.insertable.contains { $0.isExtended })
+        #expect(Chart.Kind.insertable.filter(\.isExtended).count == 7)
     }
 
     @Test("A title with no text reads as Office's own")

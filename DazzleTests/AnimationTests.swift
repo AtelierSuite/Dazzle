@@ -8,6 +8,16 @@ private final class AnimationTestBundle: NSObject {}
 
 @Suite("Animations")
 struct AnimationTests {
+    @Test("Custom motion points retain their coordinate system")
+    func customPath() {
+        var path = MotionPath.line
+        path.setPoints([.zero, CGPoint(x: -0.125, y: 0.25), CGPoint(x: 0.5, y: 0.125)])
+        let points = path.onSlide(frame: CGRect(x: 0, y: 0, width: 50, height: 50), size: CGSize(width: 100, height: 100))
+        #expect(points == [CGPoint(x: 0.25, y: 0.25), CGPoint(x: 0.125, y: 0.5), CGPoint(x: 0.75, y: 0.375)])
+        path.setPoints([.zero])
+        #expect(path.points.count == 3)
+    }
+
     private func reread(_ presentation: Presentation) throws -> Presentation {
         try PPTXReader.presentation(from: PPTXWriter.data(from: presentation))
     }
@@ -104,6 +114,82 @@ struct AnimationTests {
         #expect(after.shapes[3]?.opacity == 0)
     }
 
+    @Test @MainActor func nestedButton() throws {
+        var deck = Presentation.blank
+        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> EMURect {
+            EMURect(points: CGRect(x: x, y: y, width: w, height: h))
+        }
+        var button = SlideShape(shapeID: 4, name: "Reveal", kind: .shape, frame: rect(0, 10, 40, 10))
+        button.rotation = 90
+        button.fill = .solid(.rgb(0x134981))
+        var result = SlideShape(shapeID: 5, name: "Answer", kind: .shape, frame: rect(60, 10, 30, 20))
+        result.fill = .solid(.rgb(0xff0000))
+        let space = rect(0, 0, 100, 50)
+        let inner = SlideShape(shapeID: 3, name: "Inner", kind: .group(.init(childFrame: space, children: [button, result])), frame: space)
+        var outer = SlideShape(shapeID: 2, name: "Outer", kind: .group(.init(childFrame: space, children: [inner])), frame: rect(100, 100, 200, 100))
+        outer.flipsHorizontally = true
+        deck.slides[0].shapes = [outer]
+        var animation = ShapeAnimation(shapeID: 5, category: .entrance, effect: .fade, duration: 1)
+        animation.clickShapeID = 4
+        deck.slides[0].editableAnimations = [animation]
+        deck.slides[0].areAnimationsModified = true
+        deck.slides[0].isModified = true
+        let saved = try reread(deck)
+        let slide = saved.slides[0]
+        #expect(slide.playbackTriggers[4]?.first?.shapeID == 5)
+        let trigger = try #require(slide.animationTargets.first { $0.shapeID == 4 })
+        #expect(trigger.frame == rect(220, 120, 80, 20))
+        let session = PresentationSession()
+        session.start(saved, title: "Nested", fromSlide: 0, owner: UUID())
+        defer { session.end() }
+        #expect(session.animationFrame(at: Date())?.shapes[5]?.opacity == 0)
+        #expect(!session.trigger(at: CGPoint(x: 230, y: 130)))
+        #expect(session.trigger(at: CGPoint(x: 260, y: 160)))
+        #expect(session.animationFrame(at: Date().addingTimeInterval(2))?.shapes[5] == nil)
+        deck.slides[0].shapes[0].isHidden = true
+        #expect(deck.slides[0].animationTargets.isEmpty)
+    }
+
+    @Test @MainActor func interactive() throws {
+        var deck = Presentation.blank
+        let state = EditorState()
+        state.selectedSlideID = deck.slides[0].id
+        let button = deck.slides[0].shapes[0].shapeID
+        let target = deck.slides[0].shapes[1].shapeID
+        let effect = ShapeAnimation(shapeID: target, category: .entrance, effect: .fade, duration: 1)
+        deck.slides[0].animations = [effect]
+        state.updateAnimation(effect.id, in: &deck) { $0.clickShapeID = button }
+        var duplicate = deck
+        state.duplicateSlide(deck.slides[0].id, in: &duplicate)
+        let duplicated = try reread(duplicate)
+        #expect(duplicated.slides.count == 2)
+        let copied = try #require(duplicated.slides.last?.triggeredAnimations[button]?.first)
+        #expect(copied.clickShapeID == button)
+        #expect(copied.shapeID == target)
+        var saved = try reread(deck)
+        let slide = saved.slides[0]
+        #expect(slide.animations.isEmpty)
+        let read = try #require(slide.triggeredAnimations[button]?.first)
+        #expect(read.shapeID == target)
+        var pasted = Presentation.blank
+        state.selectSlide(pasted.slides[0].id)
+        state.pasteSlides([slide], from: saved, into: &pasted)
+        let transferred = try reread(pasted)
+        #expect(transferred.slides.last?.triggeredAnimations[button]?.first?.shapeID == target)
+        let frame = slide.animationTimeline.frame(begun: 0, elapsed: 1, shapes: slide.shapes, slideSize: saved.slideSize.points,
+                                                   triggered: slide.triggeredAnimations, clicks: [button: (1, 0.5)])
+        #expect(frame.shapes[target]?.opacity == 0.5)
+        state.selectedSlideID = slide.id
+        state.updateAnimation(read.id, in: &saved) { $0.cycleIndex = 7; $0.curveIndex = 3 }
+        let edited = try reread(saved)
+        let revised = try #require(edited.slides[0].triggeredAnimations[button]?.first)
+        #expect(revised.activeDuration == 4)
+        #expect(revised.curveIndex == 3)
+        state.deleteAnimations([read.id], in: &saved)
+        let deleted = try reread(saved)
+        #expect(deleted.slides[0].triggeredAnimations.isEmpty)
+    }
+
     @Test("Added animations are written and read back")
     func roundTrip() throws {
         var presentation = Presentation.blank
@@ -160,6 +246,61 @@ struct AnimationTests {
         let parts = try ZipArchive.entries(in: data)
         let slide = String(decoding: parts["ppt/slides/slide1.xml"] ?? Data(), as: UTF8.self)
         #expect(!slide.contains("timing"))
+    }
+
+    @Test("Cubic controls, closure and relative coordinates survive edits")
+    func pathControls() throws {
+        var path = MotionPath(path: "M 0.1 0.2 c 0 -0.1 0.3 0 0.3 0.2 z E")
+        var nodes = path.nodes
+        #expect(nodes.map(\.kind) == ["M", "1", "2", "C"])
+        #expect(nodes.last?.closes == true)
+        #expect(nodes[1].point == CGPoint(x: 0.1, y: 0.1))
+        nodes[2].point = CGPoint(x: 0.6, y: 0.2)
+        path.edit(nodes)
+        #expect(path.nodes == nodes)
+        let center = CGPoint(x: 0.5, y: 0.25)
+        let slideNodes = path.nodes(frame: CGRect(x: 400, y: 100, width: 200, height: 100), size: CGSize(width: 1000, height: 600))
+        path.edit(slideNodes, slideOrigin: center)
+        #expect(!path.usesSlideOrigin)
+        #expect(abs(path.nodes[0].point.x - 0.1) < 0.00001)
+        #expect(path.points.first == path.points.last)
+        path.edit(nodes, removing: 1)
+        #expect(path.nodes.map(\.kind) == ["M", "L"])
+        path.edit(path.nodes, curved: true)
+        #expect(path.nodes.map(\.kind) == ["M", "1", "2", "C"])
+        #expect(MotionPath(path: "M 0 0 Z 3 E").nodes.isEmpty)
+        #expect(MotionPath(path: "M 0 0 L NaN 0 E").nodes.isEmpty)
+        let quadratic = MotionPath(path: "M 0 0 Q 0.5 1 1 0 E")
+        #expect(abs(quadratic.offset(at: 0.5).y - 0.5) < 0.0001)
+    }
+
+    @Test("Speed is measured in slide points and skips jumps between subpaths")
+    func pathSpeed() {
+        let path = MotionPath(path: "M 0 0 L 0.5 0 M 0.25 0 L 0.25 0.5 E")
+        let size = CGSize(width: 1200, height: 600)
+        #expect(path.offset(at: 0.5, size: size) == CGPoint(x: 0.375, y: 0))
+        #expect(path.offset(at: 0.75, size: size) == CGPoint(x: 0.25, y: 0.125))
+    }
+
+    @Test("Path alignment follows the tangent in slide points and turns across the angle boundary")
+    func pathOrientation() {
+        let size = CGSize(width: 1200, height: 600)
+        var path = MotionPath(path: "M 0 0 C 0 0.5 0.5 0.5 0.5 0 E", alignsToPath: true)
+        let animation = ShapeAnimation(shapeID: 2, category: .motionPath, effect: .path(path), duration: 2)
+        let timeline = AnimationTimeline(animations: [animation])
+        for (elapsed, angle) in [(0.0, 90.0), (1, 0), (2, -90)] {
+            let frame = timeline.frame(begun: 1, elapsed: elapsed, shapes: shapes(for: [animation]), slideSize: size)
+            #expect(abs((frame.shapes[2]?.rotation ?? 0) - angle) < 0.001)
+        }
+        path.path = "M 0 0 L 0.5 0.5 E"
+        #expect(abs(path.track(size: size).position(0.25).degrees - 26.56505) < 0.001)
+        path.path = "M 0 0 C -0.2 0.1 -0.4 0.1 -0.6 0 E"
+        #expect(abs(abs(path.track(size: size).position(0.5).degrees) - 180) < 0.01)
+        #expect(MotionPath.Track.turn(from: 179, to: -179) == 2)
+        path.path = "M 0 0 L 0 0 M 0.5 0.5 L 0.5 0.25 E"
+        #expect(path.track(size: size).position(0.1).degrees == -90)
+        path.alignsToPath = false
+        #expect(path.track(size: size).position(0.1).degrees == 0)
     }
 
     @Test("Motion paths are followed at an even pace")

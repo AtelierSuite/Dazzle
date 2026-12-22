@@ -58,6 +58,13 @@ struct WebRenderer {
             "bg": paint(background.fill, placeholder: background.placeholderColor, style: style) ?? ["t": "solid", "c": "#ffffff"],
             "art": artwork,
             "shapes": shapes,
+            "players": slide.animationTargets.compactMap { shape -> [String: Any]? in
+                guard case .picture(let picture) = shape.kind, let media = picture.media else { return nil }
+                let box = shape.frame.points
+                return ["id": shape.id.uuidString, "media": playback(media), "rot": shape.rotation,
+                        "fh": shape.flipsHorizontally, "fv": shape.flipsVertically,
+                        "x": n(box.minX), "y": n(box.minY), "w": n(box.width), "h": n(box.height)]
+            },
         ]
     }
 
@@ -555,17 +562,21 @@ struct WebRenderer {
             node["line"] = stroke
         }
         if let media = picture.media {
-            node["media"] = [
-                "kind": media.kind == .video ? "video" : "audio", "path": media.path as Any, "url": media.url as Any,
-                "auto": media.playsAutomatically, "narration": media.isNarration,
-                "trim": [media.trimStart, media.trimEnd], "fade": [media.fadeIn, media.fadeOut],
-                "volume": media.effectiveVolume, "loop": media.loops, "rewind": media.rewinds,
-                "full": media.kind == .video && media.playsFullScreen, "hide": media.hidesWhenNotPlaying,
-            ]
+            node["media"] = playback(media)
         }
         if let crop = Optional(picture), crop.cropLeft != 0 || crop.cropTop != 0 || crop.cropRight != 0 || crop.cropBottom != 0 {
             node["crop"] = [crop.cropLeft, crop.cropTop, crop.cropRight, crop.cropBottom]
         }
+    }
+
+    private func playback(_ media: SlideShape.Media) -> [String: Any] {
+        [
+            "kind": media.kind == .video ? "video" : "audio", "path": media.path as Any, "url": media.url as Any,
+            "auto": media.playsAutomatically, "narration": media.isNarration,
+            "trim": [media.trimStart, media.trimEnd], "fade": [media.fadeIn, media.fadeOut],
+            "volume": media.effectiveVolume, "loop": media.loops, "rewind": media.rewinds,
+            "full": media.kind == .video && media.playsFullScreen, "hide": media.hidesWhenNotPlaying,
+        ]
     }
 
     // MARK: - Tables
@@ -650,7 +661,7 @@ struct WebRenderer {
         if color != nil || bold != nil {
             body.updateRuns { run in
                 if run.isBold == nil, let bold { run.isBold = bold }
-                if run.color == nil, let color { run.color = color }
+                if run.fill == nil, let color { run.color = color }
             }
             for index in body.paragraphs.indices {
                 var end = body.paragraphs[index].endProperties ?? RunProperties()
@@ -845,7 +856,9 @@ struct WebRenderer {
                         json["t"] = textRun.text
                     }
                 case .equation(let equation):
-                    // The browser lays the equation out, from MathML.
+                    #if os(Windows)
+                    if paragraph.runs.count == 1 { json["equationLayout"] = EquationPreview(equation).drawing }
+                    #endif
                     json["math"] = equation.mathML { $0.color.map { css(style.color($0)) } }
                     json["len"] = textRun.editingLength
                     json["t"] = textRun.text
@@ -880,6 +893,9 @@ struct WebRenderer {
         // Character spacing, in points (`spc` is hundredths of a point).
         if let spacing = run.spacing, spacing != 0 { json["sp"] = Double(spacing) / 100 }
         json["c"] = css(run.color.map { style.color($0) } ?? style.color(.scheme("tx1")))
+        if run.fill == Fill.none { json["c"] = "#00000000" }
+        if case .gradient(let gradient)? = run.fill { json["gradient"] = paint(.gradient(gradient), placeholder: nil, style: style) }
+        if run.capitalization == "small" { json["smallCaps"] = true }
         if case .line(let width, let color) = run.outline, width > 0 {
             json["outline"] = ["w": EMU.points(width), "c": css(style.color(color))]
         }

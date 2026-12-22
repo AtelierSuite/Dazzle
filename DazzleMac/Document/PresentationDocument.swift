@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 final class PresentationDocument: NSDocument {
     /// Filled in once the file is read, or with the built-in template for a
     /// new document.
+    var needsDesign = true
     private var opened: Presentation?
     private var _deck: Deck?
 
@@ -39,12 +40,36 @@ final class PresentationDocument: NSDocument {
     // MARK: - Reading
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
+        MainActor.assumeIsolated { needsDesign = false }
         let type = UTType(typeName) ?? .openXMLPresentation
         let presentation: Presentation
         if Self.isKeynote(type) {
             presentation = try KeynoteImporter.presentation(from: fileWrapper)
         } else {
             guard let data = fileWrapper.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            if ProtectedPresentation.requiresPassword(data) {
+                try MainActor.assumeIsolated {
+                    let alert = NSAlert()
+                    alert.messageText = String(localized: "Open.PasswordCopy")
+                    let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+                    field.placeholderString = String(localized: "Open.PasswordField")
+                    alert.accessoryView = field
+                    alert.window.initialFirstResponder = field
+                    alert.addButton(withTitle: String(localized: "Common.OK"))
+                    alert.addButton(withTitle: String(localized: "Common.Cancel"))
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        let bytes = try ProtectedPresentation.open(data, password: field.stringValue)
+                        let copy = PresentationDocument()
+                        copy.needsDesign = false
+                        copy.opened = try PPTXReader.presentation(from: bytes)
+                        NSDocumentController.shared.addDocument(copy)
+                        copy.makeWindowControllers()
+                        copy.showWindows()
+                        copy.updateChangeCount(.changeDone)
+                    }
+                }
+                throw CocoaError(.userCancelled)
+            }
             presentation = try PPTXReader.presentation(from: data)
         }
         MainActor.assumeIsolated {
