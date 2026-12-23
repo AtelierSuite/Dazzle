@@ -103,6 +103,15 @@ struct SlideNavigator: View {
         renamingSectionID = section.id
     }
 
+    private func toggleSelecting(from slide: Slide) {
+        selectingSlides.toggle()
+        if !selectingSlides {
+            state.selectSlide(state.selectedSlideID)
+        } else if state.slideIDs(for: slide.id, in: presentation).count == 1 {
+            state.selectSlide(slide.id)
+        }
+    }
+
     /// Starts a section at a slide, and offers to name it straight away.
     private func addSection(at slide: Slide) {
         state.selectSlide(slide.id)
@@ -135,21 +144,10 @@ struct SlideNavigator: View {
                     .id(slide.id)
             }
         }
-        let toggle = Group {
-            if !presentation.isInMasterView {
-                Button(selectingSlides ? "Common.Done" : "Slide.Select", systemImage: "checkmark.circle") {
-                    selectingSlides.toggle()
-                    if !selectingSlides { state.selectSlide(state.selectedSlideID) }
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-                .tint(selectingSlides ? .accentColor : .secondary)
-            }
-        }
         if axis == .vertical {
-            LazyVStack(spacing: 14) { toggle; items }
+            LazyVStack(spacing: 14) { items }
         } else {
-            LazyHStack(spacing: 8) { toggle; items }
+            LazyHStack(spacing: 8) { items }
         }
     }
 
@@ -404,6 +402,11 @@ struct SlideNavigator: View {
         Button("Slide.Menu.Play", systemImage: "play") { play(index) }
         Button("Slide.Menu.Duplicate", systemImage: "plus.square.on.square") {
             state.duplicateSlides(at: slide.id, in: &presentation)
+        }
+        Section {
+            Button(selectingSlides ? "Common.Done" : "Slide.Select", systemImage: selectingSlides ? "checkmark" : "checkmark.circle") {
+                toggleSelecting(from: slide)
+            }
         }
         Section {
             Button("Edit.Copy", systemImage: "doc.on.doc") {
