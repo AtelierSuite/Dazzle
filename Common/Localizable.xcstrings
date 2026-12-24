@@ -37611,6 +37611,41 @@
           }
         }
       }
+    },
+    "Settings.MCP.PortInUse" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Port %@ is in use by another app. Quit that app, then turn the MCP server off and on again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ポート%@は別のアプリが使用しています。そのアプリを終了してから、MCPサーバをオフにしてもう一度オンにしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱이 포트 %@을(를) 사용 중입니다. 해당 앱을 종료한 다음 MCP 서버를 껐다가 다시 켜세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他 App 正在使用端口 %@。请退出该 App，然后关闭并重新打开 MCP 服务器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他 App 正在使用連接埠 %@。請結束該 App，然後將 MCP 伺服器關閉再重新開啟。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

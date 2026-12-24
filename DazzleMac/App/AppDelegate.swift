@@ -6,6 +6,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make()
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MCPServerManager.shared.startIfEnabled()
+    }
+
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     @objc func showSourceCode(_ sender: Any?) {
