@@ -487,6 +487,20 @@ struct MCPTests {
         try await finishStep(undoManager)
     }
 
+    @Test("Finishing a drag of a shape that's gone leaves nothing to undo")
+    func dragOfDeletedShape() throws {
+        shelf.deck.slides[1].isModified = false
+        let before = shelf.deck
+        let state = EditorState()
+        state.selectSlide(before.slides[1].id)
+        state.setTransform(frame: CGRect(x: 1, y: 2, width: 3, height: 4), rotation: 0, of: UUID(), in: &shelf.deck)
+        state.setFrames([UUID(): CGRect(x: 1, y: 2, width: 3, height: 4)], in: &shelf.deck)
+        #expect(shelf.deck == before)
+        let shape = try #require(before.slides[1].shapes.first)
+        state.setTransform(frame: CGRect(x: 1, y: 2, width: 3, height: 4), rotation: 0, of: shape.id, in: &shelf.deck)
+        #expect(shelf.deck.slides[1].isModified)
+    }
+
     @Test("Changes made by one action of the person's still undo together")
     func ordinaryUndo() async throws {
         let undoManager = UndoManager()
