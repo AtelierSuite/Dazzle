@@ -13,7 +13,31 @@ struct ModelViewer: View {
     @State private var ready = false
 
     var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            content
+                .padding()
+                .navigationTitle("Model.View")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(role: .confirm, action: close)
+                    }
+                }
+        }
+        #else
         VStack {
+            content
+            Button("Common.OK", action: close).keyboardShortcut(.defaultAction)
+        }
+        .padding()
+        #endif
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        Group {
             if let scene {
                 SceneView(scene: scene, options: [.allowsCameraControl, .autoenablesDefaultLighting])
             } else if let model {
@@ -36,9 +60,7 @@ struct ModelViewer: View {
                 }
             } else if ready { Text("Model.Unavailable") }
             else { ProgressView() }
-            Button("Common.OK", action: close).keyboardShortcut(.defaultAction)
         }
-        .padding()
         .task {
             defer { ready = true }
             guard let data else { return }
