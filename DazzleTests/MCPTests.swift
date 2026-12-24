@@ -507,6 +507,17 @@ struct MCPTests {
         try await finishStep(undoManager)
     }
 
+    @Test("An agent's change that changes nothing leaves nothing to undo")
+    func emptyStep() throws {
+        let undoManager = UndoManager()
+        let history = history(with: undoManager)
+        try history.asStep { note(shelf.deck.slides[1].notes, in: history) }
+        #expect(!history.canUndo && !undoManager.canUndo && undoManager.groupingLevel == 0)
+        try history.asStep { note("Agent", in: history) }
+        history.undo()
+        #expect(!history.canUndo)
+    }
+
     @Test("Finishing a drag of a shape that's gone leaves nothing to undo")
     func dragOfDeletedShape() throws {
         shelf.deck.slides[1].isModified = false

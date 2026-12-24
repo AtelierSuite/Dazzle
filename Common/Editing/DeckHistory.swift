@@ -28,6 +28,7 @@ final class DeckHistory {
     /// The presentation an undo or redo has just written. SwiftUI reports
     /// the change a moment later; recognising it keeps that report off the stack.
     @ObservationIgnored private var restoring: Presentation?
+    @ObservationIgnored private var isOwnStep = false
     @ObservationIgnored private var lastScope: ChangeScope?
     @ObservationIgnored private var lastChange = Date.distantPast
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -79,6 +80,7 @@ final class DeckHistory {
            now.timeIntervalSince(lastChange) < Self.coalescingInterval {
             return
         }
+        if isOwnStep, undoManager.groupingLevel == 0 { undoManager.beginUndoGrouping() }
         register(restoring: old, with: undoManager)
         refresh()
     }
@@ -100,9 +102,11 @@ final class DeckHistory {
         guard let undoManager else { return change() }
         let groupsByEvent = undoManager.groupsByEvent
         undoManager.groupsByEvent = false
-        undoManager.beginUndoGrouping()
+        isOwnStep = true
         change()
-        undoManager.endUndoGrouping()
+        isOwnStep = false
+        // An empty group would be a step that undoes nothing, so it is only opened once something is registered.
+        if undoManager.groupingLevel > 0 { undoManager.endUndoGrouping() }
         undoManager.groupsByEvent = groupsByEvent
     }
 
