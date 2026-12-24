@@ -47,9 +47,13 @@ final class MCPFolders {
         accessed = [:]
     }
 
-    /// The folders there now. One on a drive that isn't connected stays listed, and is looked for again each time.
+    /// The folders there now. One that was moved, or is on a drive that isn't connected, stays listed, and is looked for again each time.
     func reachable() -> [URL] {
         guard isUsed else { return [] }
+        for (id, url) in accessed where !FileManager.default.fileExists(atPath: url.path) {
+            url.stopAccessingSecurityScopedResource()
+            accessed[id] = nil
+        }
         if folders.contains(where: { accessed[$0.id] == nil }) {
             let (kept, dropped) = MCPFolder.distinct(folders.map { folder in
                 accessed[folder.id].map { (folder, $0) } ?? find(folder)
