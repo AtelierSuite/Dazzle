@@ -83,6 +83,20 @@ final class DeckHistory {
         refresh()
     }
 
+    /// Makes a change that comes with no event of its own as a step of its own.
+    /// Left to the event loop, its undo group would stay open and swallow the next change.
+    func asStep(_ change: () -> Void) {
+        lastScope = nil
+        defer { lastScope = nil }
+        guard let undoManager else { return change() }
+        while undoManager.groupingLevel > 0 { undoManager.endUndoGrouping() }
+        undoManager.groupsByEvent = false
+        undoManager.beginUndoGrouping()
+        change()
+        undoManager.endUndoGrouping()
+        undoManager.groupsByEvent = true
+    }
+
     func undo() {
         guard let undoManager, undoManager.canUndo else { return }
         undoManager.undo()
