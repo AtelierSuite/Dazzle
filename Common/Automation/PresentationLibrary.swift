@@ -303,6 +303,19 @@ enum PresentationLibrary {
         return true
     }
 
+    /// Writes a file no document has open, or returns false. Quitting partway leaves whatever was there before, never half a file.
+    static func write(_ data: Data, to url: URL, replacing: Bool) throws -> Bool {
+        try OpenFiles.whileClosed(url) {
+            guard !replacing else { return try data.write(to: url, options: .atomic) }
+            let files = FileManager.default
+            let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+            defer { try? files.removeItem(at: folder) }
+            let file = folder.appending(path: url.lastPathComponent)
+            try data.write(to: file)
+            try files.moveItem(at: file, to: url)
+        }
+    }
+
     private static func hasSameContents(_ first: FileWrapper, _ second: FileWrapper) -> Bool {
         guard first.isDirectory, second.isDirectory else {
             return first.isRegularFile && second.isRegularFile && first.regularFileContents == second.regularFileContents

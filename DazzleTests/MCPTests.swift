@@ -392,6 +392,26 @@ struct MCPTests {
         #expect(try PresentationLibrary.open(url, name: "Deck").slides[1].notes == "Changed")
     }
 
+    @Test("An exported file never replaces another unless asked, nor one that's open")
+    func exporting() throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let url = folder.appending(path: "a.pdf")
+        #expect(try PresentationLibrary.write(Data("1".utf8), to: url, replacing: false))
+        let error = #expect(throws: CocoaError.self) { try PresentationLibrary.write(Data("2".utf8), to: url, replacing: false) }
+        #expect(error?.code == .fileWriteFileExists)
+        #expect(try Data(contentsOf: url) == Data("1".utf8))
+        #expect(try PresentationLibrary.write(Data("3".utf8), to: url, replacing: true))
+        let document = NSObject()
+        OpenFiles.set([url], for: document)
+        defer { OpenFiles.set([], for: document) }
+        #expect(try !PresentationLibrary.write(Data("4".utf8), to: url, replacing: true))
+        #expect(try Data(contentsOf: url) == Data("3".utf8))
+        #expect(try files.contentsOfDirectory(atPath: folder.path) == ["a.pdf"])
+    }
+
     @Test("Folders that end up at one path are listed once, keeping the one that was found")
     func distinctFolders() {
         func folder(_ path: String, _ mark: UInt8) -> MCPFolder { MCPFolder(path: path, bookmark: Data([mark])) }

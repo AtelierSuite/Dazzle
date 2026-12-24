@@ -227,7 +227,7 @@ struct MacWorkspace: MCPWorkspace {
         let url = try await folders.url(for: path)
         do {
             let isWritten = try await Task.detached {
-                try OpenFiles.whileClosed(url) { try data.write(to: url, options: replacing ? .atomic : .withoutOverwriting) }
+                try PresentationLibrary.write(data, to: url, replacing: replacing)
             }.value
             guard isWritten else { throw MCPToolError("That file is open in Dazzle. Export to another name.") }
         } catch CocoaError.fileWriteFileExists {
