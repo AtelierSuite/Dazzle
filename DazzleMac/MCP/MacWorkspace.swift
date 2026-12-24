@@ -146,12 +146,13 @@ struct MacWorkspace: MCPWorkspace {
             throw MCPToolError("\(document.name) is showing its masters and layouts. The person has to close them first.")
         }
         try checkIsFree(document)
+        try deck.history.checkStepIsFinished()
         var copy = deck.presentation
         let value = try change(&copy)
         if copy.keynoteSource != nil, !KeynoteEditor.canSave(copy) {
             throw PresentationLibrary.Failure.keynoteChange(document.name)
         }
-        deck.history.asStep { deck.edit { $0 = copy } }
+        try deck.history.asStep { deck.edit { $0 = copy } }
         return (Self.describe(document), value)
     }
 
@@ -201,8 +202,20 @@ struct MacWorkspace: MCPWorkspace {
             throw MCPToolError("\(document.name) has never been saved. The person has to choose where it goes.")
         }
         try checkIsFree(document)
+        // The document only counts as edited once the step is finished.
+        try document.deck.history.checkStepIsFinished()
         try await document.save(to: url, ofType: type, for: .saveOperation)
         return Self.describe(document)
+    }
+
+    @MainActor
+    func letStepFinish() async throws {
+        // An idle app may leave the step open until its next event.
+        if let event = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            subtype: 0, data1: 0, data2: 0
+        ) { NSApp.postEvent(event, atStart: false) }
+        try await Task.sleep(for: .milliseconds(10))
     }
 
     func contents(ofFile path: String) async throws -> Data {

@@ -21,6 +21,7 @@ struct MCPPresentation: Equatable, Sendable {
 }
 
 /// The presentations and files the tools may reach. A nil id stands for the presentation in front.
+/// `change` and `save` throw `DeckHistory.StepUnfinished`, having done nothing, while one of the person's undo steps is open.
 protocol MCPWorkspace: Sendable {
     func folders() async -> [String]
     func presentations() async -> [MCPPresentation]
@@ -31,6 +32,8 @@ protocol MCPWorkspace: Sendable {
     func create(_ presentation: Presentation, named name: String, folder: String?, opens: Bool) async throws -> MCPPresentation
     func open(_ id: String) async throws -> MCPPresentation
     func save(_ id: String?) async throws -> MCPPresentation
+    /// Gives an open undo step a moment to finish.
+    func letStepFinish() async throws
     func contents(ofFile path: String) async throws -> Data
     func write(_ data: Data, toFile path: String, replacing: Bool) async throws
 }

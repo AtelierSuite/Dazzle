@@ -7,6 +7,9 @@ import Testing
 private final class Shelf {
     var deck: Presentation
     var files: [String: Data] = [:]
+    var isReadOnly = false
+    var unfinished = 0
+    var whileFinishing: () -> Void = {}
     init(_ deck: Presentation) { self.deck = deck }
 }
 
@@ -20,7 +23,10 @@ private struct TestWorkspace: MCPWorkspace {
     func change<T: Sendable>(
         _ id: String?, _ change: @escaping @MainActor @Sendable (inout Presentation) throws -> T
     ) async throws -> (MCPPresentation, T) {
-        (Self.item, try await MainActor.run { try change(&shelf.deck) })
+        (Self.item, try await MainActor.run {
+            guard shelf.unfinished == 0 else { throw DeckHistory.StepUnfinished() }
+            return try change(&shelf.deck)
+        })
     }
     func create(_ presentation: Presentation, named name: String, folder: String?, opens: Bool) async throws -> MCPPresentation {
         await MainActor.run { shelf.deck = presentation }
@@ -28,6 +34,12 @@ private struct TestWorkspace: MCPWorkspace {
     }
     func open(_ id: String) async throws -> MCPPresentation { Self.item }
     func save(_ id: String?) async throws -> MCPPresentation { Self.item }
+    @MainActor
+    func letStepFinish() async throws {
+        shelf.unfinished -= 1
+        shelf.whileFinishing()
+        await Task.yield()
+    }
     func contents(ofFile path: String) async throws -> Data { await shelf.files[path] ?? Data() }
     func write(_ data: Data, toFile path: String, replacing: Bool) async throws { await MainActor.run { shelf.files[path] = data } }
 }
@@ -46,7 +58,7 @@ struct MCPTests {
     private static let pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
     private func call(_ tool: String, _ arguments: JSONValue = [:], isReadOnly: Bool = false) async -> (text: String, isError: Bool) {
-        let result = await MCPTool.call(tool, arguments, isReadOnly: isReadOnly, in: TestWorkspace(shelf: shelf))
+        let result = await MCPTool.call(tool, arguments, isReadOnly: { isReadOnly }, in: TestWorkspace(shelf: shelf))
         guard case .text(let text) = result.content.first else { return ("", result.isError) }
         return (text, result.isError)
     }
@@ -178,7 +190,7 @@ struct MCPTests {
             ])
             #expect(!added.isError, "\(kind.rawValue): \(added.text)")
         }
-        let drawn = await MCPTool.call("get_slide_image", ["slide": 2], isReadOnly: false, in: TestWorkspace(shelf: shelf))
+        let drawn = await MCPTool.call("get_slide_image", ["slide": 2], isReadOnly: { false }, in: TestWorkspace(shelf: shelf))
         guard !drawn.isError, case .image(let image, "image/png") = drawn.content.first else { Issue.record("not drawn"); return }
         #expect(!image.isEmpty)
         #expect(await !call("get_presentation_contents").isError)
@@ -311,7 +323,7 @@ struct MCPTests {
         #expect(shelf.deck.slides[1].shapes[index] == expected)
         #expect(await call("update_shape", ["slide": 2, "shape": 999, "text": "x"]).isError)
         #expect(await call("update_shape", ["slide": 2, "shape": title, "fill": "reddish"]).isError)
-        let drawn = await MCPTool.call("get_slide_image", ["slide": 2, "width": 400], isReadOnly: false, in: TestWorkspace(shelf: shelf))
+        let drawn = await MCPTool.call("get_slide_image", ["slide": 2, "width": 400], isReadOnly: { false }, in: TestWorkspace(shelf: shelf))
         guard case .image(let data, "image/png") = drawn.content.first else { Issue.record("no picture"); return }
         #expect(!data.isEmpty)
     }
@@ -425,23 +437,99 @@ struct MCPTests {
         #expect(try PresentationLibrary.open(url, name: "Deck").slides[1].notes == "Changed")
     }
 
-    @Test("Each step undoes on its own, however quickly one follows another")
-    func undoSteps() throws {
-        let undoManager = UndoManager()
+    // MARK: - Undo
+
+    private func history(with undoManager: UndoManager) -> DeckHistory {
         let history = DeckHistory()
         let shelf = shelf
         history.attach(to: undoManager, read: { shelf.deck }, write: { shelf.deck = $0 }, restored: { _ in })
-        for text in ["One", "Two"] {
-            history.asStep {
-                let old = shelf.deck
-                shelf.deck.slides[1].notes = text
-                history.record(from: old, to: shelf.deck)
-            }
-        }
+        return history
+    }
+
+    private func note(_ text: String, in history: DeckHistory) {
+        let old = shelf.deck
+        shelf.deck.slides[1].notes = text
+        history.record(from: old, to: shelf.deck)
+    }
+
+    private func finishStep(_ undoManager: UndoManager) async throws {
+        for _ in 0..<200 where undoManager.groupingLevel > 0 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(undoManager.groupingLevel == 0)
+    }
+
+    @Test("An agent's change waits for the person's step, and each undoes and redoes on its own")
+    func undoSteps() async throws {
+        let undoManager = UndoManager()
+        let history = history(with: undoManager)
+        let start = shelf.deck.slides[1].notes
+        note("Typed", in: history)
+        #expect(throws: DeckHistory.StepUnfinished.self) { try history.asStep { note("Too soon", in: history) } }
+        #expect(shelf.deck.slides[1].notes == "Typed" && undoManager.groupingLevel == 1)
+        try await finishStep(undoManager)
+
+        for text in ["Agent 1", "Agent 2"] { try history.asStep { note(text, in: history) } }
+        #expect(undoManager.groupingLevel == 0 && undoManager.groupsByEvent)
+        // The first change starts a new run of typing, which the second goes on with.
+        note("Typed a", in: history)
+        note("Typed ab", in: history)
+        try await finishStep(undoManager)
+
+        for text in ["Agent 2", "Agent 1", "Typed", start] {
+            history.undo()
+            #expect(shelf.deck.slides[1].notes == text)
+        }
+        #expect(!history.canUndo)
+        for text in ["Typed", "Agent 1", "Agent 2", "Typed ab"] {
+            history.redo()
+            #expect(shelf.deck.slides[1].notes == text)
+        }
+        #expect(!history.canRedo)
+        try await finishStep(undoManager)
+    }
+
+    @Test("Changes made by one action of the person's still undo together")
+    func ordinaryUndo() async throws {
+        let undoManager = UndoManager()
+        let history = history(with: undoManager)
+        let start = shelf.deck
+        note("Typed", in: history)
+        let old = shelf.deck
+        shelf.deck.slides[1].isHidden = true
+        history.record(from: old, to: shelf.deck)
+        try await finishStep(undoManager)
         history.undo()
-        #expect(shelf.deck.slides[1].notes == "One")
-        history.undo()
-        #expect(shelf.deck.slides[1].notes == "Start with the headline.")
+        #expect(shelf.deck == start && !history.canUndo)
+    }
+
+    private let notes: JSONValue = ["slide": 2, "notes": "Agent"]
+
+    @Test("A tool starts over once the person's step is finished, checking everything again")
+    func waiting() async {
+        shelf.unfinished = 2
+        shelf.whileFinishing = { [shelf] in shelf.deck.slides[0].notes = "Typed" }
+        #expect(await !call("set_speaker_notes", notes).isError)
+        #expect(shelf.deck.slides[0].notes == "Typed" && shelf.deck.slides[1].notes == "Agent")
+
+        shelf.unfinished = 1
+        shelf.whileFinishing = { [shelf] in shelf.isReadOnly = true }
+        let before = shelf.deck
+        let refused = await MCPTool.call("delete_slide", ["slide": 2], isReadOnly: { [shelf] in await shelf.isReadOnly },
+                                         in: TestWorkspace(shelf: shelf))
+        #expect(refused.isError && shelf.deck == before)
+    }
+
+    @Test("A tool gives up if the step stays open or the call is cancelled")
+    func givingUp() async {
+        let before = shelf.deck
+        shelf.unfinished = .max
+        let workspace = TestWorkspace(shelf: shelf)
+        #expect(await MCPTool.call("set_speaker_notes", notes, isReadOnly: { false }, in: workspace, patience: .milliseconds(20)).isError)
+        let call = Task { await MCPTool.call("set_speaker_notes", notes, isReadOnly: { false }, in: workspace).isError }
+        shelf.whileFinishing = { [shelf] in
+            shelf.unfinished = 0
+            call.cancel()
+        }
+        #expect(await call.value)
+        #expect(shelf.deck == before)
     }
 }

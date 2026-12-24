@@ -26,7 +26,7 @@ struct MCPService {
         }
         await server.setHandler(for: CallTool.self) { parameters, _ in
             let arguments = JSONValue.object((parameters.arguments ?? [:]).mapValues(JSONValue.init))
-            let result = await MCPTool.call(parameters.name, arguments, isReadOnly: isReadOnly(), in: workspace)
+            let result = await MCPTool.call(parameters.name, arguments, isReadOnly: isReadOnly, in: workspace)
             return CallTool.Result(content: result.content.map(\.block), isError: result.isError)
         }
         try await server.start(transport: transport)

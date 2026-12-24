@@ -17,16 +17,29 @@ extension MCPTool {
 
     /// What a call gives, with a failure told to the agent rather than thrown.
     static func call(
-        _ name: String, _ arguments: JSONValue, isReadOnly: Bool, in workspace: any MCPWorkspace
+        _ name: String, _ arguments: JSONValue, isReadOnly: @Sendable () async -> Bool, in workspace: any MCPWorkspace,
+        patience: Duration = .seconds(2)
     ) async -> (content: [MCPContent], isError: Bool) {
         do {
             guard let tool = all.first(where: { $0.name == name }) else { throw MCPToolError("There's no tool called \(name).") }
-            guard tool.isReadOnly || !isReadOnly else {
-                throw MCPToolError("Dazzle is in Read-Only Mode, so presentations can't be changed. The person can turn it off in Dazzle > Settings > MCP.")
-            }
             let arguments = MCPArguments(arguments)
-            try arguments.check(against: tool.parameters)
-            return (try await tool.run(arguments, workspace), false)
+            let deadline = ContinuousClock.now + patience
+            // Started over while the person's last change is unfinished, so all they did meanwhile is taken into account.
+            while true {
+                if !tool.isReadOnly, await isReadOnly() {
+                    throw MCPToolError("Dazzle is in Read-Only Mode, so presentations can't be changed. The person can turn it off in Dazzle > Settings > MCP.")
+                }
+                try arguments.check(against: tool.parameters)
+                do {
+                    return (try await tool.run(arguments, workspace), false)
+                } catch is DeckHistory.StepUnfinished {
+                    guard ContinuousClock.now < deadline else {
+                        throw MCPToolError("The person is in the middle of a change to that presentation, so nothing was done. Try again in a moment.")
+                    }
+                    try await workspace.letStepFinish()
+                    try Task.checkCancellation()
+                }
+            }
         } catch {
             return ([.text(error.localizedDescription)], true)
         }

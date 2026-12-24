@@ -83,18 +83,27 @@ final class DeckHistory {
         refresh()
     }
 
-    /// Makes a change that comes with no event of its own as a step of its own.
+    /// The person's last change is still being finished, so nothing was done.
+    struct StepUnfinished: Error {}
+
+    /// Only the undo manager may close the step it opened for an event, or it fails when the event ends.
+    func checkStepIsFinished() throws {
+        guard undoManager?.groupingLevel ?? 0 == 0 else { throw StepUnfinished() }
+    }
+
+    /// Makes a change that comes with no event of its own as a step of its own, or throws without making it.
     /// Left to the event loop, its undo group would stay open and swallow the next change.
-    func asStep(_ change: () -> Void) {
+    func asStep(_ change: () -> Void) throws {
+        try checkStepIsFinished()
         lastScope = nil
         defer { lastScope = nil }
         guard let undoManager else { return change() }
-        while undoManager.groupingLevel > 0 { undoManager.endUndoGrouping() }
+        let groupsByEvent = undoManager.groupsByEvent
         undoManager.groupsByEvent = false
         undoManager.beginUndoGrouping()
         change()
         undoManager.endUndoGrouping()
-        undoManager.groupsByEvent = true
+        undoManager.groupsByEvent = groupsByEvent
     }
 
     func undo() {
