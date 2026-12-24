@@ -17,6 +17,7 @@ final class Deck {
     let history = DeckHistory()
     /// Tells this window's slideshow apart from another window's.
     let id = UUID()
+    @ObservationIgnored var onEdit: (() -> Void)?
 
     init(presentation: Presentation) {
         self.presentation = presentation
@@ -41,6 +42,7 @@ final class Deck {
         }
         presentation = new
         history.record(from: old, to: new)
+        onEdit?()
         state.reconcile(with: new)
     }
 

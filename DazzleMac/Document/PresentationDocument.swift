@@ -14,6 +14,9 @@ final class PresentationDocument: NSDocument {
     /// What gave access to the file, when it was opened for an agent. Released on closing.
     private var accessed: URL?
 
+    /// Whether AppKit has yet to mark the document as edited for its latest change, as it does once the event is over.
+    var isChangeUnmarked = false
+
     func hold(_ url: URL) {
         accessed?.stopAccessingSecurityScopedResource()
         accessed = url
@@ -41,6 +44,7 @@ final class PresentationDocument: NSDocument {
         let deck = Deck(presentation: opened ?? .blank)
         opened = nil
         deck.attachHistory(to: undoManager)
+        deck.onEdit = { [unowned self] in isChangeUnmarked = true }
         _deck = deck
         return deck
     }

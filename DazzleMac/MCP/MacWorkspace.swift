@@ -204,7 +204,7 @@ struct MacWorkspace: MCPWorkspace {
         try checkIsFree(document)
         // The document only counts as edited once the step is finished.
         try document.deck.history.checkStepIsFinished()
-        try await document.save(to: url, ofType: type, for: .saveOperation)
+        try await document.saveWhenIdle(to: url, ofType: type)
         return Self.describe(document)
     }
 
