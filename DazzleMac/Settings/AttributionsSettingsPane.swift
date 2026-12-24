@@ -6,7 +6,7 @@ struct AttributionsSettingsPane: View {
     ]
 
     @Environment(\.openURL) private var openURL
-    @State private var selection: String? = packages.first
+    @State private var selection = packages[0]
 
     private var license: String {
         guard let url = Bundle.main.url(forResource: selection, withExtension: "txt") else { return "" }
