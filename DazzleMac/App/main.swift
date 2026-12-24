@@ -1,5 +1,6 @@
 import AppKit
 
 let delegate = AppDelegate()
-NSApplication.shared.delegate = delegate
+Application.shared.delegate = delegate
+_ = DocumentController()
 _ = NSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv)

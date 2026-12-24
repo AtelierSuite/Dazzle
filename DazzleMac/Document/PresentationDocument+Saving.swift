@@ -32,6 +32,15 @@ extension PresentationDocument {
         }
     }
 
+    /// Waits for the same without blocking the main thread, unless a sheet has to be answered first.
+    func waitUntilIdle() {
+        var isIdle = false
+        whenIdle { isIdle = true }
+        while !isIdle, windowForSheet?.attachedSheet == nil {
+            RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.02))
+        }
+    }
+
     private func finishTypingThen(_ work: @escaping @MainActor () -> Void) {
         finishTyping()
         whenStepEnds { [self] in whenIdle(work) }
