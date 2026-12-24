@@ -110,6 +110,11 @@ final class DeckHistory {
         undoManager.groupsByEvent = groupsByEvent
     }
 
+    /// Has the next change start a step of its own.
+    func endRun() {
+        lastScope = nil
+    }
+
     func undo() {
         guard let undoManager, undoManager.canUndo else { return }
         undoManager.undo()

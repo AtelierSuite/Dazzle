@@ -80,6 +80,15 @@ extension PresentationDocument {
         whenIdle { super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo) }
     }
 
+    override func save(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        completionHandler: @escaping ((any Error)?) -> Void
+    ) {
+        // Typing that carried on the step being saved would leave the document unmarked.
+        deck.history.endRun()
+        super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
+    }
+
     /// Saves an agent's changes once AppKit is done with the document.
     func saveWhenIdle(to url: URL, ofType type: String) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in

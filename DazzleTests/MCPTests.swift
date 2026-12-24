@@ -518,6 +518,19 @@ struct MCPTests {
         #expect(!history.canUndo)
     }
 
+    @Test("Typing that goes on after a save is a step of its own, which marks the document as edited")
+    func typingAfterSave() async throws {
+        let undoManager = UndoManager()
+        let history = history(with: undoManager)
+        note("Typed", in: history)
+        try await finishStep(undoManager)
+        history.endRun()
+        note("Typed more", in: history)
+        try await finishStep(undoManager)
+        history.undo()
+        #expect(shelf.deck.slides[1].notes == "Typed" && history.canUndo)
+    }
+
     @Test("Finishing a drag of a shape that's gone leaves nothing to undo")
     func dragOfDeletedShape() throws {
         shelf.deck.slides[1].isModified = false
