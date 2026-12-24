@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.showWindow(sender)
+    }
+
     @objc func showSourceCode(_ sender: Any?) {
         guard let url = URL(string: "https://github.com/AtelierSuite/Dazzle") else { return }
         NSWorkspace.shared.open(url)
