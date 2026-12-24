@@ -23,7 +23,7 @@ struct ProtectedCopyView: View {
                 } header: { Text("Open.PasswordCopy") }
             }
             .navigationTitle(name)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Common.Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { dismiss() } } }
             .fileExporter(isPresented: $exporting, document: copy, contentType: .openXMLPresentation,
                           defaultFilename: name + " (2)") { result in
                 switch result {

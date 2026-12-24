@@ -17,8 +17,54 @@ struct NarrationRecorder: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            controls
+                .padding()
+                .navigationTitle("Record.Narration")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .cancel, action: close)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(role: .confirm) {
+                            if let recording {
+                                save(recording)
+                                close()
+                            }
+                        }
+                        .disabled(recording == nil || started != nil)
+                    }
+                }
+        }
+        .onAppear { visible = true }
+        .onChange(of: phase) { _, value in if value == .background { finish() } }
+        .onDisappear {
+            visible = false
+            player?.stop()
+            finish()
+        }
+        #else
         VStack(spacing: 18) {
             Text("Record.Narration").font(.headline)
+            controls
+            Button("Common.Cancel") { close() }.keyboardShortcut(.cancelAction)
+        }
+        .padding()
+        .onAppear { visible = true }
+        .onChange(of: phase) { _, value in if value == .background { finish() } }
+        .onDisappear {
+            visible = false
+            player?.stop()
+            finish()
+        }
+        #endif
+    }
+
+    private var controls: some View {
+        VStack(spacing: 18) {
             if let started {
                 Text(started, style: .timer).monospacedDigit().foregroundStyle(.red)
                 Button("Record.Stop") { finish() }
@@ -31,19 +77,12 @@ struct NarrationRecorder: View {
                             player = try? AVAudioPlayer(data: recording)
                             player?.play()
                         }
+                        #if !os(iOS)
                         Button("Common.OK") { save(recording); close() }
+                        #endif
                     }
                 }
             }
-            Button("Common.Cancel") { close() }.keyboardShortcut(.cancelAction)
-        }
-        .padding()
-        .onAppear { visible = true }
-        .onChange(of: phase) { _, value in if value == .background { finish() } }
-        .onDisappear {
-            visible = false
-            player?.stop()
-            finish()
         }
     }
 

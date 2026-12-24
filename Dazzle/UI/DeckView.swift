@@ -139,10 +139,26 @@ struct DeckView: View {
             get: { horizontalSizeClass == .compact && state.isShowingUnsupportedFeatureNotice },
             set: { state.isShowingUnsupportedFeatureNotice = $0 }
         )) {
-            UnsupportedFeatureNotice(report: document.presentation.unsupportedFeatures, fontSubstitutions: fontSubstitutions)
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-                .presentationContentInteraction(.scrolls)
+            NavigationStack {
+                ScrollView {
+                    UnsupportedFeatureNotice(
+                        report: document.presentation.unsupportedFeatures,
+                        fontSubstitutions: fontSubstitutions,
+                        showsHeader: false
+                    )
+                }
+                .navigationTitle(document.presentation.unsupportedFeatures.isEmpty ? "Notice.Fonts.Title" : "Notice.UnsupportedFeatures.Title")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(role: .confirm) { state.isShowingUnsupportedFeatureNotice = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.scrolls)
         }
         .alert("Protect.Copy", isPresented: $protectingCopy) {
             SecureField("Open.PasswordField", text: $password)
@@ -192,7 +208,13 @@ struct DeckView: View {
         .sheet(isPresented: $menu.customShows) {
             NavigationStack {
                 CustomShowsView(presentation: presentation, state: state)
-                    .toolbar { Button("Common.Done") { menu.customShows = false } }
+                    .navigationBarTitleDisplayMode(.inline)
+                    .navigationBarBackButtonHidden()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(role: .confirm) { menu.customShows = false }
+                        }
+                    }
             }
             .environment(\.playCustomShow) { id in
                 menu.customShows = false
@@ -772,12 +794,15 @@ private struct PlayMenu<Label: View>: View {
 private struct UnsupportedFeatureNotice: View {
     var report: UnsupportedFeatureReport
     var fontSubstitutions: [FontSubstitution]
+    var showsHeader = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(report.isEmpty ? "Notice.Fonts.Title" : "Notice.UnsupportedFeatures.Title", systemImage: "exclamationmark.triangle")
-                .font(.headline)
-                .labelStyle(.titleAndIcon)
+            if showsHeader {
+                Label(report.isEmpty ? "Notice.Fonts.Title" : "Notice.UnsupportedFeatures.Title", systemImage: "exclamationmark.triangle")
+                    .font(.headline)
+                    .labelStyle(.titleAndIcon)
+            }
             if !report.omissions.isEmpty {
                 message("Notice.Omitted.Intro", report.omissionMessage)
             }
@@ -791,7 +816,11 @@ private struct UnsupportedFeatureNotice: View {
         }
         .multilineTextAlignment(.leading)
         .padding(20)
-        .frame(idealWidth: 320, maxWidth: 360, alignment: .leading)
+        .frame(
+            idealWidth: showsHeader ? 320 : nil,
+            maxWidth: showsHeader ? 360 : .infinity,
+            alignment: .leading
+        )
         // iPhone turns a popover into a sheet unless it is told not to.
         .presentationCompactAdaptation(.popover)
     }

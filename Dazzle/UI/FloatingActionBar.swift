@@ -76,10 +76,12 @@ struct FloatingActionBar: View {
                 }
                 .padding()
                 .navigationTitle("Insert.Equation")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden()
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Common.Cancel") { menu.editingEquation = false } }
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .cancel) { menu.editingEquation = false } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Common.OK") {
+                        Button(role: .confirm) {
                             state.setEquation(menu.equation, in: &presentation)
                             menu.editingEquation = false
                         }.disabled(menu.equation.isEmpty)

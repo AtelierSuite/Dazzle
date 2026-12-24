@@ -42,6 +42,45 @@ struct DiagramOutlineEditor: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            editorContent
+                .padding()
+                .navigationTitle("Insert.Diagram")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarBackButtonHidden()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(role: .cancel, action: close)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(role: .confirm) {
+                            save(draft)
+                            close()
+                        }
+                        .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+        }
+        #else
+        VStack(alignment: .leading, spacing: 12) {
+            editorContent
+            HStack {
+                Spacer()
+                Button("Common.Cancel", action: close).keyboardShortcut(.cancelAction)
+                Button("Common.OK") {
+                    save(draft)
+                    close()
+                }
+                .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        #endif
+    }
+
+    private var editorContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             Picker("Insert.Diagram", selection: $draft.layout) {
                 ForEach(DiagramOutline.Layout.allCases, id: \.self) { layout in Text(layout.label).tag(layout) }
@@ -57,17 +96,6 @@ struct DiagramOutlineEditor: View {
                 .font(.body.monospaced())
                 .focused($focused)
                 .onAppear { initial = draft.text; focused = true }
-            HStack {
-                Spacer()
-                Button("Common.Cancel", action: close).keyboardShortcut(.cancelAction)
-                Button("Common.OK") {
-                    save(draft)
-                    close()
-                }
-                .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .keyboardShortcut(.defaultAction)
-            }
         }
-        .padding()
     }
 }
