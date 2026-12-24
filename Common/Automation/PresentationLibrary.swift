@@ -181,10 +181,13 @@ enum PresentationLibrary {
     }
 
     private static func read(_ url: URL, type: UTType) throws -> Presentation {
-        if isKeynote(type) {
-            return try KeynoteImporter.presentation(from: FileWrapper(url: url, options: .immediate))
-        }
-        return try PPTXReader.presentation(from: Data(contentsOf: url))
+        try read(FileWrapper(url: url, options: .immediate), type: type)
+    }
+
+    private static func read(_ contents: FileWrapper, type: UTType) throws -> Presentation {
+        if isKeynote(type) { return try KeynoteImporter.presentation(from: contents) }
+        guard let data = contents.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        return try PPTXReader.presentation(from: data)
     }
 
     private static var authorName: String? {
@@ -250,8 +253,68 @@ enum PresentationLibrary {
         return value
     }
 
-    static func create(_ presentation: Presentation, named name: String) throws -> Record {
-        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    /// A file as it was read, for changing it without holding it meanwhile.
+    struct Snapshot: @unchecked Sendable {
+        let presentation: Presentation
+        fileprivate let type: UTType
+        fileprivate let contents: FileWrapper
+    }
+
+    static func snapshot(of url: URL, name: String) throws -> Snapshot {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let type = contentType(of: url)
+        var coordinationError: NSError?
+        var result: Result<Snapshot, Error> = .failure(Failure.unreachable(name))
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { target in
+            result = Result {
+                let contents = try FileWrapper(url: target, options: .immediate)
+                return Snapshot(presentation: try read(contents, type: type), type: type, contents: contents)
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        return try result.get()
+    }
+
+    /// Writes a changed presentation back, or returns false if the file has been opened or is no longer as it was read.
+    static func write(_ presentation: Presentation, over snapshot: Snapshot, at url: URL, name: String) throws -> Bool {
+        if presentation.keynoteSource != nil, !KeynoteEditor.canSave(presentation) { throw Failure.keynoteChange(name) }
+        let wrapper = try fileWrapper(for: presentation, type: snapshot.type)
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var coordinationError: NSError?
+        var result: Result<Bool, Error> = .failure(Failure.unreachable(name))
+        NSFileCoordinator().coordinate(
+            readingItemAt: url, options: [], writingItemAt: url, options: .forReplacing, error: &coordinationError
+        ) { readURL, writeURL in
+            result = Result {
+                guard hasSameContents(try FileWrapper(url: readURL, options: .immediate), snapshot.contents) else { return false }
+                return try OpenFiles.whileClosed(url) {
+                    try wrapper.write(to: writeURL, options: .atomic, originalContentsURL: readURL)
+                }
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard try result.get() else { return false }
+        let isKnown = records.contains { $0.id == identifier(for: url) }
+        if isKnown, let record = record(for: presentation, at: url), store(record) {
+            Task.detached { await index([record]) }
+        }
+        return true
+    }
+
+    private static func hasSameContents(_ first: FileWrapper, _ second: FileWrapper) -> Bool {
+        guard first.isDirectory, second.isDirectory else {
+            return first.isRegularFile && second.isRegularFile && first.regularFileContents == second.regularFileContents
+        }
+        let (first, second) = (first.fileWrappers ?? [:], second.fileWrappers ?? [:])
+        return first.count == second.count && first.allSatisfy { name, file in
+            second[name].map { hasSameContents(file, $0) } ?? false
+        }
+    }
+
+    static func create(_ presentation: Presentation, named name: String, in chosen: URL? = nil) throws -> Record {
+        let folder = chosen ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let unsafe = CharacterSet(charactersIn: "/\\:?%*|\"<>")
         let stem = name.components(separatedBy: unsafe).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? String(localized: "Document.DefaultName")
