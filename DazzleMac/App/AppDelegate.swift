@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let sourceCode = URL(string: "https://github.com/AtelierSuite/Dazzle")!
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
     }
@@ -17,7 +19,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSourceCode(_ sender: Any?) {
-        guard let url = URL(string: "https://github.com/AtelierSuite/Dazzle") else { return }
-        NSWorkspace.shared.open(url)
+        NSWorkspace.shared.open(Self.sourceCode)
     }
 }
