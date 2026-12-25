@@ -48,7 +48,7 @@ extension DeckAutomation {
     }
 
     @discardableResult
-    static func addSlide(title: String?, points: [String], notes: String?, after: Int? = nil,
+    static func addSlide(title: String?, points: [String], notes: String?, after: Int? = nil, using chosen: SlideLayout? = nil,
                          in presentation: inout Presentation) throws -> Int {
         let title = title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let points = points.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -61,7 +61,7 @@ extension DeckAutomation {
         } else {
             position = presentation.slides.count
         }
-        guard let layout = layout(forTitle: title != nil, hasBody: !points.isEmpty, in: presentation) else {
+        guard let layout = chosen ?? layout(forTitle: title != nil, hasBody: !points.isEmpty, in: presentation) else {
             throw Failure.noSuchSlide(position + 1, count: presentation.slides.count)
         }
         var slide = Slide(layoutPath: layout.path)
@@ -99,8 +99,9 @@ extension DeckAutomation {
         return position + 1
     }
 
-    static func presentation(title: String, subtitle: String?, slides drafts: [(title: String, points: [String], notes: String)]) throws -> Presentation {
-        var presentation = Presentation.blank
+    static func presentation(title: String, subtitle: String?, slides drafts: [(title: String, points: [String], notes: String)],
+                             from template: Presentation = .blank) throws -> Presentation {
+        var presentation = template
         if let first = presentation.slides.indices.first {
             for index in presentation.slides[first].shapes.indices {
                 guard let placeholder = presentation.slides[first].shapes[index].placeholder else { continue }

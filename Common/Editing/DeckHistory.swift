@@ -28,6 +28,7 @@ final class DeckHistory {
     /// The presentation an undo or redo has just written. SwiftUI reports
     /// the change a moment later; recognising it keeps that report off the stack.
     @ObservationIgnored private var restoring: Presentation?
+    @ObservationIgnored private var isOwnStep = false
     @ObservationIgnored private var lastScope: ChangeScope?
     @ObservationIgnored private var lastChange = Date.distantPast
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -79,8 +80,39 @@ final class DeckHistory {
            now.timeIntervalSince(lastChange) < Self.coalescingInterval {
             return
         }
+        if isOwnStep, undoManager.groupingLevel == 0 { undoManager.beginUndoGrouping() }
         register(restoring: old, with: undoManager)
         refresh()
+    }
+
+    /// The person's last change is still being finished, so nothing was done.
+    struct StepUnfinished: Error {}
+
+    /// Only the undo manager may close the step it opened for an event, or it fails when the event ends.
+    func checkStepIsFinished() throws {
+        guard undoManager?.groupingLevel ?? 0 == 0 else { throw StepUnfinished() }
+    }
+
+    /// Makes a change that comes with no event of its own as a step of its own, or throws without making it.
+    /// Left to the event loop, its undo group would stay open and swallow the next change.
+    func asStep(_ change: () -> Void) throws {
+        try checkStepIsFinished()
+        lastScope = nil
+        defer { lastScope = nil }
+        guard let undoManager else { return change() }
+        let groupsByEvent = undoManager.groupsByEvent
+        undoManager.groupsByEvent = false
+        isOwnStep = true
+        change()
+        isOwnStep = false
+        // An empty group would be a step that undoes nothing, so it is only opened once something is registered.
+        if undoManager.groupingLevel > 0 { undoManager.endUndoGrouping() }
+        undoManager.groupsByEvent = groupsByEvent
+    }
+
+    /// Has the next change start a step of its own.
+    func endRun() {
+        lastScope = nil
     }
 
     func undo() {

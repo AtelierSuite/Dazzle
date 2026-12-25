@@ -29,6 +29,8 @@ final class InspectorForm {
     }
 
     func reset() {
+        // A field taken away while typed in would act on what is selected next.
+        targets.forEach { $0.stop() }
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         updates = []
         targets = []
@@ -196,12 +198,12 @@ final class InspectorForm {
         stepper.maxValue = range.upperBound
         stepper.increment = step
         stepper.valueWraps = false
-        bind(field) { set(min(max(field.doubleValue, range.lowerBound), range.upperBound)) }
+        let shows = bindTyping(field) { set(min(max(field.doubleValue, range.lowerBound), range.upperBound)) }
         bind(stepper) { set(stepper.doubleValue) }
         updates.append {
             let value = get()
             stepper.doubleValue = value
-            if field.currentEditor() == nil { field.doubleValue = value }
+            shows { field.doubleValue = value }
         }
         let views: [NSView] = [field, stepper]
         let stack = NumberView(views: views)
@@ -219,8 +221,8 @@ final class InspectorForm {
         let field = regular(NSTextField())
         field.placeholderString = placeholder
         field.lineBreakMode = .byTruncatingTail
-        bind(field) { set(field.stringValue) }
-        updates.append { if field.currentEditor() == nil { field.stringValue = get() } }
+        let shows = bindTyping(field) { set(field.stringValue) }
+        updates.append { shows { field.stringValue = get() } }
         return field
     }
 
@@ -407,6 +409,23 @@ final class InspectorForm {
 
     // MARK: - Actions
 
+    /// Acts on Return or on leaving the field, once what it shows is changed. Gives what the field is refreshed through,
+    /// which leaves it alone while it is typed in.
+    private func bindTyping(_ field: NSTextField, _ action: @escaping () -> Void) -> (() -> Void) -> Void {
+        var shown = field.stringValue
+        field.cell?.sendsActionOnEndEditing = true
+        bind(field) {
+            guard field.stringValue != shown else { return }
+            shown = field.stringValue
+            action()
+        }
+        return { refresh in
+            guard field.currentEditor() == nil else { return }
+            refresh()
+            shown = field.stringValue
+        }
+    }
+
     private func bind(_ control: NSControl, _ action: @escaping () -> Void) {
         let target = ActionTarget(action)
         targets.append(target)
@@ -421,10 +440,14 @@ final class NumberView: NSStackView {}
 /// Calls a closure when a control acts.
 @MainActor
 final class ActionTarget: NSObject {
-    private let action: () -> Void
+    private var action: () -> Void
 
     init(_ action: @escaping () -> Void) {
         self.action = action
+    }
+
+    func stop() {
+        action = {}
     }
 
     @objc func run(_ sender: Any?) {

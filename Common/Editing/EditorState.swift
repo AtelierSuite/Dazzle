@@ -869,6 +869,7 @@ final class EditorState {
             change(&edited)
             presentation.slides[index] = closed(edited, from: slideBefore)
         }
+        guard presentation.slides[index] != slideBefore else { return }
         presentation.slides[index].isModified = true
         // Connectors go with the shapes they are attached to.
         presentation.slides[index].followConnections(from: slideBefore)

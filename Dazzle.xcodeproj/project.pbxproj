@@ -13,6 +13,7 @@
 		DA0000000000000000000053 /* DazzleEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000024 /* DazzleEngine.framework */; };
 		DA00000000000000000000E4 /* DazzleEngine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000024 /* DazzleEngine.framework */; };
 		DA00000000000000000000E5 /* DazzleEngine.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000024 /* DazzleEngine.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		DB0000000000000000000003 /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = DB0000000000000000000002 /* MCP */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -206,6 +207,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DA00000000000000000000E4 /* DazzleEngine.framework in Frameworks */,
+				DB0000000000000000000003 /* MCP in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -382,6 +384,7 @@
 			);
 			name = "Dazzle for Mac";
 			packageProductDependencies = (
+				DB0000000000000000000002 /* MCP */,
 			);
 			productName = "Dazzle for Mac";
 			productReference = DA0000000000000000000025 /* Dazzle.app */;
@@ -458,6 +461,9 @@
 			);
 			mainGroup = DA0000000000000000000002;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				DB0000000000000000000001 /* XCRemoteSwiftPackageReference "swift-sdk" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DA0000000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -975,6 +981,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_RESOURCE_ACCESS_PRINTING = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
@@ -1002,6 +1009,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_RESOURCE_ACCESS_PRINTING = YES;
 				ENABLE_USER_SELECTED_FILES = readwrite;
@@ -1120,6 +1128,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		DB0000000000000000000001 /* XCRemoteSwiftPackageReference "swift-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/modelcontextprotocol/swift-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DB0000000000000000000002 /* MCP */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DB0000000000000000000001 /* XCRemoteSwiftPackageReference "swift-sdk" */;
+			productName = MCP;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = DA0000000000000000000001 /* Project object */;
 }

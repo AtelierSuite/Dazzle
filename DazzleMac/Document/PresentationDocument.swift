@@ -11,6 +11,29 @@ final class PresentationDocument: NSDocument {
     var needsDesign = true
     private var opened: Presentation?
     private var _deck: Deck?
+    /// What gave access to the file, when it was opened for an agent. Released on closing.
+    private var accessed: URL?
+
+    /// Whether AppKit has yet to mark the document as edited for its latest change, as it does once the event is over.
+    var isChangeUnmarked = false
+
+    func hold(_ url: URL) {
+        accessed?.stopAccessingSecurityScopedResource()
+        accessed = url
+    }
+
+    override func close() {
+        super.close()
+        accessed?.stopAccessingSecurityScopedResource()
+        accessed = nil
+        OpenFiles.set([], for: self)
+    }
+
+    deinit { OpenFiles.set([], for: self) }
+
+    override var fileURL: URL? {
+        didSet { OpenFiles.set([fileURL].compactMap(\.self), for: self) }
+    }
 
     override class var autosavesInPlace: Bool { true }
 
@@ -21,6 +44,7 @@ final class PresentationDocument: NSDocument {
         let deck = Deck(presentation: opened ?? .blank)
         opened = nil
         deck.attachHistory(to: undoManager)
+        deck.onEdit = { [unowned self] in isChangeUnmarked = true }
         _deck = deck
         return deck
     }
@@ -38,6 +62,18 @@ final class PresentationDocument: NSDocument {
     }
 
     // MARK: - Reading
+
+    override func read(from url: URL, ofType typeName: String) throws {
+        // Known as open before it's read, so an agent can't change it in between.
+        OpenFiles.set([url, fileURL].compactMap(\.self), for: self)
+        do {
+            try super.read(from: url, ofType: typeName)
+        } catch {
+            let isOpen = MainActor.assumeIsolated { _deck != nil || opened != nil }
+            OpenFiles.set(isOpen ? [fileURL].compactMap(\.self) : [], for: self)
+            throw error
+        }
+    }
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
         MainActor.assumeIsolated { needsDesign = false }
