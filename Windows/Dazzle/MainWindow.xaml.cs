@@ -486,7 +486,7 @@ public sealed partial class MainWindow : Window
         var index = sections.FindIndex(section => section.Id == id);
         menu.Items.Add(Item(Loc.T("Section.Rename"), () => _ = RenameSection(id)));
         var up = Item(Loc.T("Section.MoveUp"), () => _ = engine.Call("moveSection", new JsonObject { ["id"] = id, ["to"] = index - 1 }));
-        var down = Item(Loc.T("Section.MoveDown"), () => _ = engine.Call("moveSection", new JsonObject { ["id"] = id, ["to"] = index + 2 }));
+        var down = Item(Loc.T("Section.MoveDown"), () => _ = engine.Call("moveSection", new JsonObject { ["id"] = id, ["to"] = index + 1 }));
         up.IsEnabled = index > 0;
         down.IsEnabled = index >= 0 && index < sections.Count - 1;
         menu.Items.Add(up);
