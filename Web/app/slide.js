@@ -960,6 +960,7 @@ export class SlideDrawer {
         // An equation: MathML the engine made, which the browser lays out. It is one piece, never typed into.
         const span = piece(run, "", lead ?? segment, "text__run text__math");
         span.innerHTML = run.math;
+        span.dataset.field = "equation";
         span.dataset.len = run.len ?? run.t.length;
         span.contentEditable = "false";
         continue;

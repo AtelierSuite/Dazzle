@@ -253,6 +253,7 @@ public sealed partial class SlideCanvas
                     var entry = new JsonObject { ["src"] = new JsonArray(source, (int)run.Num("r")) };
                     if (run.Flag("br")) entry["br"] = true;
                     else entry["t"] = run.Str("t") ?? "";
+                    if (run.Has("field") || run.Has("math")) entry["field"] = true;
                     runs.Add(entry);
                 }
             }
@@ -289,8 +290,10 @@ public sealed partial class SlideCanvas
         var before = Plain(old);
         var prefix = 0;
         while (prefix < before.Length && prefix < text.Length && before[prefix] == text[prefix]) prefix++;
+        if (prefix > 0 && char.IsHighSurrogate(before[prefix - 1])) prefix--;
         var suffix = 0;
         while (suffix < before.Length - prefix && suffix < text.Length - prefix && before[^(suffix + 1)] == text[^(suffix + 1)]) suffix++;
+        if (suffix > 0 && char.IsLowSurrogate(before[^suffix])) suffix--;
         var typed = text[prefix..(text.Length - suffix)];
         var tail = before.Length - suffix;
         var placed = false;
@@ -307,7 +310,12 @@ public sealed partial class SlideCanvas
             {
                 if (to <= from) return;
                 if (run.Flag("br")) runs.Add(new JsonObject { ["br"] = true, ["src"] = origin.DeepClone() });
-                else runs.Add(new JsonObject { ["t"] = content[(from - start)..(to - start)], ["src"] = origin.DeepClone() });
+                else
+                {
+                    var entry = new JsonObject { ["t"] = content[(from - start)..(to - start)], ["src"] = origin.DeepClone() };
+                    if (from == start && to == end && (run.Has("field") || run.Has("math"))) entry["field"] = true;
+                    runs.Add(entry);
+                }
             }
             Keep(start, Math.Min(end, prefix));
             if (!placed && end >= prefix)

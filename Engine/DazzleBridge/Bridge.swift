@@ -1376,8 +1376,7 @@ final class Bridge {
                     paragraph.runs.append(run)
                     continue
                 }
-                if let original, case .field = original.kind, runJSON["field"] as? Bool == true {
-                    // A field the page showed whole, unchanged.
+                if let original, original.kind != .text, original.kind != .lineBreak, runJSON["field"] as? Bool == true {
                     paragraph.runs.append(original)
                     previous = original.properties
                     continue
