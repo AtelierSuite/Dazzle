@@ -5,6 +5,14 @@ import Testing
 
 @Suite("Keynote containers")
 struct KeynoteContainerTests {
+    @Test func invalidLengths() {
+        for length in [UInt64.max, UInt64(Int.max)] {
+            let bytes = [UInt8(10)] + ProtoFields.varint(length)
+            #expect(throws: ProtoMessage.DecodingError.self) { try ProtoMessage(bytes) }
+            #expect(throws: ProtoMessage.DecodingError.self) { try ProtoFields(bytes) }
+        }
+    }
+
     @Test("Snappy literals and overlapping copies expand")
     func snappy() throws {
         // "abcd", then copy 8 bytes from 4 back: the copy reads what it writes.

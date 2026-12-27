@@ -24,7 +24,7 @@ public struct ProtoMessage: Sendable {
         var index = bytes.startIndex
         while index < bytes.endIndex {
             let key = try Self.varint(bytes, &index)
-            let number = Int(key >> 3)
+            guard let number = Int(exactly: key >> 3) else { throw ProtoMessage.DecodingError() }
             guard number > 0 else { throw DecodingError() }
             let value: Value
             switch key & 0x07 {
@@ -37,8 +37,7 @@ public struct ProtoMessage: Sendable {
                 index += 8
                 value = .fixed64(raw)
             case 2:
-                let length = Int(try Self.varint(bytes, &index))
-                guard length >= 0, index + length <= bytes.endIndex else { throw DecodingError() }
+                guard let length = Int(exactly: try Self.varint(bytes, &index)), length <= bytes.endIndex - index else { throw DecodingError() }
                 value = .bytes(bytes[index..<index + length])
                 index += length
             case 5:
@@ -61,6 +60,7 @@ public struct ProtoMessage: Sendable {
             guard index < bytes.endIndex, shift < 64 else { throw DecodingError() }
             let byte = bytes[index]
             index += 1
+            guard shift < 63 || byte <= 1 else { throw DecodingError() }
             result |= UInt64(byte & 0x7F) << shift
             if byte & 0x80 == 0 { return result }
             shift += 7
@@ -189,7 +189,7 @@ public struct ProtoFields: Sendable, Equatable {
         var index = bytes.startIndex
         while index < bytes.endIndex {
             let key = try ProtoMessage.varint(bytes, &index)
-            let number = Int(key >> 3)
+            guard let number = Int(exactly: key >> 3) else { throw ProtoMessage.DecodingError() }
             let wireType = UInt8(key & 0x07)
             guard number > 0 else { throw ProtoMessage.DecodingError() }
             let start = index
@@ -197,8 +197,7 @@ public struct ProtoFields: Sendable, Equatable {
             case 0: _ = try ProtoMessage.varint(bytes, &index)
             case 1: index += 8
             case 2:
-                let length = Int(try ProtoMessage.varint(bytes, &index))
-                guard length >= 0 else { throw ProtoMessage.DecodingError() }
+                guard let length = Int(exactly: try ProtoMessage.varint(bytes, &index)), length <= bytes.endIndex - index else { throw ProtoMessage.DecodingError() }
                 index += length
                 guard index <= bytes.endIndex else { throw ProtoMessage.DecodingError() }
                 fields.append(Field(number: number, wireType: wireType, value: Array(bytes[(index - length)..<index])))
