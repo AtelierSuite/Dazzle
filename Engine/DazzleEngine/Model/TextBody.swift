@@ -170,7 +170,7 @@ public struct BodyProperties: Equatable, Hashable, Sendable {
         rightInset = element.attribute("rIns").flatMap(Int.init)
         bottomInset = element.attribute("bIns").flatMap(Int.init)
         wraps = element.attribute("wrap").map { $0 != "none" }
-        vertical = element.attribute("vert").flatMap { $0 == "horz" ? nil : $0 }
+        vertical = element.attribute("vert")
         columnCount = element.attribute("numCol").flatMap(Int.init).map { min(max($0, 1), 16) }
         columnSpacing = element.attribute("spcCol").flatMap(Int.init).map { max($0, 0) }
         columnsRightToLeft = element.attribute("rtlCol").map { $0 == "1" || $0 == "true" }
@@ -539,7 +539,7 @@ public struct RunProperties: Equatable, Hashable, Sendable {
         }
         baseline = element.attribute("baseline").flatMap(Int.init)
         spacing = element.attribute("spc").flatMap(Int.init)
-        capitalization = element.attribute("cap").flatMap { $0 == "none" ? nil : $0 }
+        capitalization = element.attribute("cap")
         fill = Fill.parse(in: element, image: { _ in nil })
         latinFont = element.firstChild(named: "latin")?.attribute("typeface")
         eastAsianFont = element.firstChild(named: "ea")?.attribute("typeface")
