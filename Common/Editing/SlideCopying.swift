@@ -33,7 +33,7 @@ extension EditorState {
                 }
             }
             // Pasted where it came from, a copy steps aside so it shows.
-            if (target.shapes + pasted).contains(where: { $0.frame == shape.frame }) {
+            while (target.shapes + pasted).contains(where: { $0.frame == shape.frame }) {
                 shape.frame.x += 182_880
                 shape.frame.y += 182_880
             }
