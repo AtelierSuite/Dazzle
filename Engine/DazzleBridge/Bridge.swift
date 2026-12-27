@@ -1116,8 +1116,36 @@ final class Bridge {
             clipboard = .shapes(shapes, slide: slide, presentation: presentation)
             if command == "cut" { edit { state, presentation in state.deleteSelectedShape(in: &presentation) } }
             return ["kind": "shapes", "text": shapes.compactMap { $0.text?.plainText.nilIfEmpty }.joined(separator: "\n")]
-        case "paste":
+        case "clipboardPackage":
+            var package = Presentation.blank
+            let state = EditorState()
+            package.slides[0].shapes = []
+            state.selectSlide(package.slides[0].id)
             switch clipboard {
+            case .shapes(let shapes, let slide, let source)?:
+                package.slideSize = source.slideSize
+                state.pasteShapes(shapes, from: slide, of: source, into: &package)
+            case .slides(let slides, let source)?:
+                package.slideSize = source.slideSize
+                state.pasteSlides(slides, from: source, into: &package)
+                guard package.slides.count > 1 else { return nil }
+                package.slides.removeFirst()
+            case nil: return nil
+            }
+            output = try PPTXWriter.data(from: package)
+            return true
+        case "paste":
+            let contents: Clipboard?
+            if let payload {
+                let package = try PPTXReader.presentation(from: payload)
+                guard let first = package.slides.first else { return false }
+                contents = r["kind"] as? String == "slides"
+                    ? .slides(package.slides, presentation: package)
+                    : .shapes(first.shapes, slide: first, presentation: package)
+            } else {
+                contents = clipboard
+            }
+            switch contents {
             case .shapes(let shapes, let slide, let source)?:
                 edit { state, presentation in state.pasteShapes(shapes, from: slide, of: source, into: &presentation) }
             case .slides(let slides, let source)?:
