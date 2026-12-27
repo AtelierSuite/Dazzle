@@ -31,6 +31,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
       - name: Restore Swift
         uses: actions/cache@v4
         with:
