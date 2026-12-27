@@ -806,14 +806,15 @@ export class Inspector extends EventTarget {
         const draft = this.element.querySelector('[data-field="commentDraft"]');
         const text = draft?.value.trim();
         if (!text) return null;
-        draft.value = "";
-        return engine.call("addComment", { text, author: readSetting("author", "") });
+        await engine.call("addComment", { text, author: readSetting("author", "") });
+        return this.refresh({ force: true });
       }
       case "reply": {
         const field = this.element.querySelector(`[data-field="reply:${CSS.escape(button.dataset.thread)}"]`);
         const text = field?.value.trim();
         if (!text) return null;
-        return engine.call("replyComment", { thread: button.dataset.thread, text, author: readSetting("author", "") });
+        await engine.call("replyComment", { thread: button.dataset.thread, text, author: readSetting("author", "") });
+        return this.refresh({ force: true });
       }
       case "resolve": return engine.call("resolveComment", { thread: button.dataset.thread, resolved: button.dataset.resolved === "true" });
       case "deleteThread": return engine.call("deleteComment", { thread: button.dataset.thread });
