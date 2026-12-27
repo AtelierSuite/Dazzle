@@ -468,9 +468,10 @@ extension Chart {
             ?? element.firstChild(named: "strRef")?.firstChild(named: "strCache")
         guard let cache else { return [] }
         let count = cache.firstChild(named: "ptCount")?.attribute("val").flatMap(Int.init) ?? 0
-        var values = [Double?](repeating: nil, count: count)
+        var values = [Double?](repeating: nil, count: min(max(count, 0), 1_048_576))
         for point in cache.children(named: "pt") {
             guard let index = point.attribute("idx").flatMap(Int.init) else { continue }
+            guard (0..<1_048_576).contains(index) else { continue }
             if index >= values.count { values += [Double?](repeating: nil, count: index - values.count + 1) }
             values[index] = point.firstChild(named: "v").flatMap { Double($0.text.trimmed) }
         }

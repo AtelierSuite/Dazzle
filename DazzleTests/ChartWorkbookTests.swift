@@ -6,6 +6,12 @@ import Testing
 @Suite("Chart workbooks")
 @MainActor
 struct ChartWorkbookTests {
+    @Test func invalidCacheIndices() throws {
+        let xml = #"<val><numLit><ptCount val="-1"/><pt idx="-1"/><pt idx="2000000000"/><pt idx="0"><v>3</v></pt></numLit></val>"#
+        let root = try XMLLite.parse(Data(xml.utf8))
+        #expect(Chart.numbers(in: root) == [3])
+    }
+
     @Test func independentChartCopies() throws {
         var deck = Presentation.blank
         let state = EditorState()
