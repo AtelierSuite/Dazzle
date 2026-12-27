@@ -198,13 +198,19 @@ private struct LinearMath {
         return [.scripts(base: base, sub: lower, sup: upper, isBefore: false)]
     }
 
-    static let commands: Set<String> = Set(TeXMath.fences.keys).union(["matrix", "sum", "prod", "int", "root", "frac", "lim", "hat", "vec", "bar", "box", "sin", "cos", "tan", "log", "ln", "scripts", "prescripts"])
+    static let commands: Set<String> = Set(TeXMath.fences.keys).union(["nary", "naryside", "accent", "matrix", "sum", "prod", "int", "root", "frac", "lim", "hat", "vec", "bar", "box", "sin", "cos", "tan", "log", "ln", "scripts", "prescripts"])
 
     static func command(_ name: String, _ rows: [[[MathNode]]]) -> MathNode? {
         let args = rows[0]
         if name == "matrix" || TeXMath.fences[name] != nil { return TeXMath.matrix(name, rows: rows) }
         guard rows.count == 1 else { return nil }
         switch (name, args.count) {
+        case ("accent", 2), ("nary", 4), ("naryside", 4):
+            let code = args[0].map(\.expression).joined()
+            guard let number = UInt32(code), let scalar = Unicode.Scalar(number), number >= 32 else { return nil }
+            if name == "accent" { return .accent(character: String(scalar), base: args[1]) }
+            return .nary(operator: String(scalar), limits: name == "naryside" ? .subSup : .underOver,
+                         sub: args[1].isEmpty ? nil : args[1], sup: args[2].isEmpty ? nil : args[2], body: args[3])
         case ("sum", 3), ("prod", 3), ("int", 3):
             return .nary(operator: name == "sum" ? "∑" : name == "prod" ? "∏" : "∫",
                          limits: name == "int" ? .subSup : .underOver,
@@ -286,14 +292,22 @@ private extension MathNode {
                 return text(base) + (lower.map { "_" + text($0) } ?? "") + (upper.map { "^" + text($0) } ?? "")
             }
             return "scripts(\(text(base)),\(text(lower)),\(text(upper)))"
-        case .nary(let symbol, _, let lower, let upper, let body):
+        case .nary(let symbol, let location, let lower, let upper, let body):
+            if !["∑", "∏", "∫"].contains(symbol), let scalar = symbol.unicodeScalars.first {
+                let command = location == .subSup ? "naryside" : "nary"
+                return "\(command)(\(scalar.value),\(text(lower)),\(text(upper)),\(text(body)))"
+            }
             let name = symbol == "∑" ? "sum" : symbol == "∏" ? "prod" : "int"
             return "\(name)(\(text(lower)),\(text(upper)),\(text(body)))"
         case .matrix(let rows, _, false):
             return "matrix(" + rows.map { $0.map { text($0) }.joined(separator: ",") }.joined(separator: ";") + ")"
         case .limit(let base, let limit, false): return "lim(\(text(base)),\(text(limit)))"
         case .function(let name, let argument): return "\(text(name))(\(text(argument)))"
-        case .accent(let mark, let base): return (mark == "\u{302}" ? "hat(" : "vec(") + text(base) + ")"
+        case .accent(let mark, let base):
+            if mark != "\u{302}", mark != "\u{20D7}", let scalar = mark.unicodeScalars.first {
+                return "accent(\(scalar.value),\(text(base)))"
+            }
+            return (mark == "\u{302}" ? "hat(" : "vec(") + text(base) + ")"
         case .bar(let base, true): return "bar(\(text(base)))"
         case .box(true, let base): return "box(\(text(base)))"
         case .delimited(let open, let close, let separator, let parts):
