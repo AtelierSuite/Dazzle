@@ -113,14 +113,14 @@ public struct EmbeddedModel: Sendable {
         func apply(_ p: Point) -> Point { vector(p) + origin }
 
         func child(_ node: [String: Any]) -> Transform? {
-            if let m = node["matrix"] as? [Float] {
+            if let m = (node["matrix"] as? [NSNumber])?.map(\.floatValue) {
                 guard m.count == 16 else { return nil }
                 func column(_ i: Int) -> Point { Point(m[i], m[i + 1], m[i + 2]) }
                 return Transform(x: vector(column(0)), y: vector(column(4)), z: vector(column(8)), origin: apply(column(12)))
             }
-            let t = node["translation"] as? [Float] ?? [0, 0, 0]
-            let s = node["scale"] as? [Float] ?? [1, 1, 1]
-            let q = node["rotation"] as? [Float] ?? [0, 0, 0, 1]
+            let t = (node["translation"] as? [NSNumber])?.map(\.floatValue) ?? [0, 0, 0]
+            let s = (node["scale"] as? [NSNumber])?.map(\.floatValue) ?? [1, 1, 1]
+            let q = (node["rotation"] as? [NSNumber])?.map(\.floatValue) ?? [0, 0, 0, 1]
             guard t.count == 3, s.count == 3, q.count == 4 else { return nil }
             let a = q[0], b = q[1], c = q[2], d = q[3]
             let u = Point(1 - 2 * (b*b + c*c), 2 * (a*b + c*d), 2 * (a*c - b*d))
