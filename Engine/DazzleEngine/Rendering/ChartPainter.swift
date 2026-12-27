@@ -425,7 +425,7 @@ public struct ChartPainter {
                 let frame = AnalysisFrame(
                     rect: plot, xRange: 0.5...(Double(count) + 0.5), yRange: plotScale.minimum...plotScale.maximum
                 ) { x, value in
-                    let category = CGFloat(x - 1)
+                    let category = CGFloat(chart.reversedCategories ? Double(count) - x : x - 1)
                     let along = position(value, on: plotScale)
                     return horizontal
                         ? CGPoint(x: along, y: plot.maxY - band * (category + 1) + band * CGFloat(across))
@@ -513,8 +513,10 @@ public struct ChartPainter {
                 guard let range = stackedRange(plot, series: index, category: category) else { continue }
                 // Within a category too, the first series is lowest.
                 let slot = stacked ? 0 : (horizontal ? slots - 1 - index : index)
-                let from = position(range.from)
-                let to = position(range.to)
+                let lower = horizontal ? rect.minX : rect.minY
+                let upper = horizontal ? rect.maxX : rect.maxY
+                let from = min(max(position(range.from), lower), upper)
+                let to = min(max(position(range.to), lower), upper)
                 let bar = horizontal
                     ? CGRect(x: min(from, to), y: start + barWidth * CGFloat(slot), width: abs(to - from), height: barWidth)
                     : CGRect(x: start + barWidth * CGFloat(slot), y: min(from, to), width: barWidth, height: abs(to - from))
@@ -1259,7 +1261,7 @@ public struct ChartPainter {
     static func date(_ serial: Double, format code: String) -> String? {
         // The format's own text, without its locale and colour tags, quotes and escapes.
         var format = code.replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
-        format = format.replacingOccurrences(of: "\\", with: "").replacingOccurrences(of: "\"", with: "")
+        format = format.replacingOccurrences(of: #""[^"]*"|\\."#, with: "", options: .regularExpression)
         let lower = format.lowercased()
         guard lower.contains("d") || lower.contains("y") || lower.contains("mmm"), !lower.contains("general"),
               serial > 0, serial < 2_958_466 else { return nil }
