@@ -185,7 +185,7 @@ struct CommitTextField: View {
     var body: some View {
         TextField(label, text: $draft)
             .focused($isFocused)
-            .keyboardType(isNumber ? .decimalPad : .default)
+            .keyboardType(isNumber ? .numbersAndPunctuation : .default)
             .multilineTextAlignment(isNumber ? .trailing : .leading)
             .onAppear { draft = text }
             .onChange(of: text) { _, new in if !isFocused { draft = new } }
