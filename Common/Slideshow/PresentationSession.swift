@@ -621,8 +621,7 @@ final class PresentationSession {
     /// slack round each makes them easier to hit with a finger.
     func link(at point: CGPoint) -> Hyperlink? {
         guard let presentation, let slide = interactiveSlide, !isBlanked else { return nil }
-        return SlideRenderer(presentation: presentation, slide: slide).linkAreas()
-            .first { $0.0.insetBy(dx: -6, dy: -6).contains(point) }?.1
+        return SlideRenderer(presentation: presentation, slide: slide).link(at: point, tolerance: 6)
     }
 
     /// Where pointing at a link on the current slide shows its ScreenTip,
