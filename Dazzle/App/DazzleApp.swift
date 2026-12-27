@@ -2,6 +2,38 @@ import DazzleEngine
 import SwiftUI
 import UIKit
 
+#if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+@main
+struct DazzleApp: App {
+    @State private var document: DazzleDocument
+    private let source: URL
+
+    init() {
+        guard Bundle.main.object(forInfoDictionaryKey: "AtelierScreenshotBuild") as? Bool == true,
+              let name = UserDefaults.standard.string(forKey: "ScreenshotDocument"),
+              name == (name as NSString).lastPathComponent,
+              !name.hasPrefix(".") else { fatalError("Run capture.sh to stage a sample document") }
+        let url = URL.cachesDirectory.appending(path: "ScreenshotSamples").appending(path: name)
+        source = url
+        do {
+            let presentation = try PPTXReader.presentation(from: Data(contentsOf: url))
+            _document = State(initialValue: DazzleDocument(presentation: presentation))
+        } catch {
+            fatalError("Cannot read the sample document: \(error)")
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            NavigationStack {
+                DeckView(document: $document, fileURL: source)
+                    .navigationTitle(source.deletingPathExtension().lastPathComponent)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+}
+#else
 @main
 struct DazzleApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -56,6 +88,7 @@ private struct NewPresentationView: View {
         }
     }
 }
+#endif
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(

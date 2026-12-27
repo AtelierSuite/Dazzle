@@ -228,7 +228,11 @@ struct DeckView: View {
             state.reconcile(with: document.presentation)
             fontSubstitutions = document.presentation.fontSubstitutions
             attachHistory()
+            #if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+            stageSlide()
+            #else
             offerToRemote()
+            #endif
         }
         .onDisappear {
             commands = nil
@@ -366,6 +370,29 @@ struct DeckView: View {
     }
 
     // MARK: - History
+
+    #if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+    private func stageSlide() {
+        let defaults = UserDefaults.standard
+        let index = defaults.integer(forKey: "ScreenshotSlide") - 1
+        guard document.presentation.slides.indices.contains(index) else { return }
+        let slide = document.presentation.slides[index]
+        state.selectSlide(slide.id)
+        let panel = defaults.string(forKey: "ScreenshotPanel").flatMap(EditorPanel.init(rawValue:))
+        let item = slide.shapes.first { shape in
+            switch panel {
+            case .chart:
+                if case .chart = shape.kind { return true }
+                return false
+            case .format: return shape.name == "FestivalCard"
+            case .animations: return shape.name == "Open" || shape.name == "開幕"
+            default: return false
+            }
+        }
+        if let item { state.selectedShapeIDs = [item.id] }
+        state.presentedPanel = panel
+    }
+    #endif
 
     private func attachHistory() {
         let document = $document

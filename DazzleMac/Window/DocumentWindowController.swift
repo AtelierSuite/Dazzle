@@ -30,6 +30,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     init(document: PresentationDocument) {
         deck = document.deck
+        #if DEBUG && ATELIER_SCREENSHOTS
+        ScreenshotSlide.stage(deck)
+        #endif
         split = EditorSplitViewController(deck: deck)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
@@ -75,6 +78,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        #if !(DEBUG && ATELIER_SCREENSHOTS)
         if let document = presentationDocument, document.needsDesign, let window {
             document.needsDesign = false
             let alert = NSAlert()
@@ -99,10 +103,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         guard let url = presentationDocument?.fileURL else { return }
         identify(url)
         PresentationLibrary.makeCurrent(url, showing: currentSlide)
+        #endif
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
+        #if !(DEBUG && ATELIER_SCREENSHOTS)
         if let url = presentationDocument?.fileURL { PresentationLibrary.resignCurrent(url) }
+        #endif
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -118,9 +125,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var currentSlide: Int { deck.state.selectedIndex(in: deck.presentation) + 1 }
 
     private func rememberPresentation(isCurrent: Bool?) {
+        #if !(DEBUG && ATELIER_SCREENSHOTS)
         guard let url = presentationDocument?.fileURL else { return }
         identify(url)
         PresentationLibrary.remember(deck.presentation, at: url, isCurrent: isCurrent, showing: currentSlide)
+        #endif
     }
 
     private func identify(_ url: URL) {
@@ -129,9 +138,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func showSlide() {
+        #if !(DEBUG && ATELIER_SCREENSHOTS)
         let number = currentSlide
         guard window?.isKeyWindow == true, let url = presentationDocument?.fileURL else { return }
         PresentationLibrary.show(slide: number, in: url)
+        #endif
     }
 
     // MARK: - Errors
