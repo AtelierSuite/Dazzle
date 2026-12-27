@@ -4,6 +4,49 @@ import Testing
 
 @Suite("Safe VBA execution")
 struct VBASafeExecutionTests {
+    @Test func classMethodsResolvePrivateHelpersAndWriteBackArguments() throws {
+        let caller = """
+        Option Explicit
+        Public Enum Mode
+            ModeA = 1
+        End Enum
+        Const StartMode = ModeA + Offset
+        Function Check()
+            Dim c As New Counter
+            Dim n As Long
+            n = StartMode
+            c.Bump n
+            Check = n
+        End Function
+        """
+        let counter = """
+        Public Sub Bump(ByRef n As Long)
+            n = Increment(n)
+        End Sub
+        Private Function Increment(ByVal n As Long)
+            Increment = n + 1
+        End Function
+        """
+        let interpreter = try VBAInterpreter(modules: [
+            ("Main", .standard, caller),
+            ("Counter", .classModule, counter),
+            ("Constants", .standard, "Public Const Offset = 4")
+        ], host: nil)
+        #expect(try interpreter.run("Check").asString() == "6")
+    }
+
+    @Test func stringPositionsAndCustomFormats() throws {
+        let source = """
+        Function Check()
+            Dim s As String
+            s = "ab" & vbCrLf & "cd"
+            Check = Mid(s, InStr(s, vbCrLf) + Len(vbCrLf)) & ":" & &HFF00& & ":" & Format(5, "000") & ":" & Format(DateSerial(2026, 12, 27), "yyyy-mm-dd")
+        End Function
+        """
+        let interpreter = try VBAInterpreter(modules: [("Main", .standard, source)], host: nil)
+        #expect(try interpreter.run("Check").asString() == "cd:65280:005:2026-12-27")
+    }
+
     @Test func safePresentationEditsAndNavigation() throws {
         var deck = Presentation.blank
         deck.slides.append(Presentation.blank.slides[0])
