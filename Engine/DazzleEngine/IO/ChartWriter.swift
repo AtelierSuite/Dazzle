@@ -27,6 +27,9 @@ public enum ChartWriter {
     /// relationship to an embedded workbook, for a new part. With
     /// `keepsReferences`, series whose data kept its shape keep their formulas.
     public static func data(for chart: Chart, original: Data?, workbookRelationship: String? = nil, keepsReferences: Bool = false) -> Data? {
+        if chart.kind.isExtended, keepsReferences, let original {
+            return updateExtendedCaches(chart, original: original)
+        }
         if chart.kind.isExtended { return extendedData(chart, original: original, workbook: workbookRelationship) }
         let root = original.flatMap { try? XMLLite.parse($0) } ?? fragment(skeleton(workbookRelationship: workbookRelationship))
         guard let root, let chartElement = root.firstChild(named: "chart"),
@@ -550,6 +553,37 @@ public enum ChartWriter {
     public static let extendedContentType = "application/vnd.ms-office.chartex+xml"
     public static let extendedRelationship = "http://schemas.microsoft.com/office/2014/relationships/chartEx"
     static let extendedNamespace = "http://schemas.microsoft.com/office/drawing/2014/chartex"
+
+    private static func updateExtendedCaches(_ chart: Chart, original: Data) -> Data? {
+        guard let root = try? XMLLite.parse(original),
+              let blocks = root.firstChild(named: "chartData")?.children(named: "data"),
+              let plots = root.firstDescendant(atPath: "chart/plotArea/plotAreaRegion")?.children(named: "series")
+                .filter({ $0.attribute("layoutId") != "paretoLine" }), plots.count == chart.allSeries.count else { return nil }
+        func update(_ dimension: XMLElement?, values: [String]) -> Bool {
+            guard let levels = dimension?.children(named: "lvl"), levels.count == 1, let level = levels.first else { return false }
+            var remaining = Set(values.indices)
+            for point in level.children(named: "pt") {
+                guard let index = point.attribute("idx").flatMap(Int.init), remaining.remove(index) != nil else { return false }
+                if values[index].isEmpty { level.removeChild(point) }
+                else { point.setText(values[index]) }
+            }
+            for index in remaining.sorted() where !values[index].isEmpty {
+                guard let point = XMLLite.fragment("<cx:pt idx=\"\(index)\"/>", namespaces: ["cx": extendedNamespace]) else { return false }
+                point.setText(values[index])
+                level.insertChild(point, at: level.children.count)
+            }
+            return true
+        }
+        for (plot, series) in zip(plots, chart.allSeries) {
+            guard let id = plot.firstChild(named: "dataId")?.attribute("val"),
+                  let block = blocks.first(where: { $0.attribute("id") == id }),
+                  update(block.firstChild(named: "strDim"), values: chart.categories),
+                  update(block.firstChild(named: "numDim"), values: series.values.map({ $0.map(Chart.number) ?? "" })),
+                  let title = plot.firstDescendant(atPath: "tx/txData/v") else { return nil }
+            title.setText(series.name)
+        }
+        return XMLLite.serialize(root).map { Data((PackagePath.declaration + $0).utf8) }
+    }
 
     private static func extendedData(_ chart: Chart, original: Data?, workbook: String?) -> Data? {
         let existing = original.flatMap { try? XMLLite.parse($0) }
