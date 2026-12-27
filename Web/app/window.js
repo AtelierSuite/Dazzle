@@ -1320,6 +1320,13 @@ export class PresentationWindow {
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       const tag = node.localName;
       if (["style", "script", "noscript", "head", "template"].includes(tag)) return;
+      if ((tag === "td" || tag === "th") && node.previousElementSibling) {
+        if (!paragraph) {
+          paragraph = { runs: [] };
+          paragraphs.push(paragraph);
+        }
+        paragraph.runs.push({ text: "\t" });
+      }
       const block = /^(p|div|li|h[1-6]|br|tr|blockquote)$/.test(tag);
       if (block) paragraph = null;
       if (tag === "ul" || tag === "ol") lists = [...lists, tag];
