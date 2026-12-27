@@ -410,6 +410,7 @@ struct FormatPanel: View {
                         state.errorMessage = String(localized: "Error.UnreadablePicture")
                         return
                     }
+                    guard state.selectedShapeID == shape.id else { return }
                     state.replacePicture(with: media, in: &presentation)
                 }
             }
