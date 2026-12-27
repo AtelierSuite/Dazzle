@@ -226,6 +226,24 @@ struct SmartArtLayoutTests {
         #expect(arrows.map { Int($0.rotation.rounded()) } == [60, 180, 300])
     }
 
+    @Test @MainActor func blankParent() throws {
+        var deck = Presentation.blank
+        let editor = EditorState()
+        editor.selectedSlideID = deck.slides[0].id
+        editor.setDiagram(DiagramOutline(layout: .hierarchy, text: "A\n\n  X\nB"), in: &deck)
+        var outline = try #require(editor.selectedDiagram(in: deck))
+        #expect(outline.text == "A\n\n  X\nB")
+        let before = outline.text
+        outline.text = "A\n\n  X\nC"
+        outline.trackChanges(from: before, order: nil)
+        #expect(outline.sourceOrder == [0, 1, 2, 3])
+        editor.setDiagram(outline, in: &deck)
+        let saved = try PPTXReader.presentation(from: PPTXWriter.data(from: deck))
+        let slide = saved.slides[0]
+        let shape = try #require(slide.shapes.last)
+        #expect(DiagramOutline(shape: shape, slide: slide, presentation: saved)?.text == outline.text)
+    }
+
     @Test func moveBranches() throws {
         var outline = DiagramOutline(layout: .hierarchy, text: "🗂\r\n  A\r\n    Child\r\n  B\r\nRoot")
         let selectionRange = outline.move(.down, at: 6)

@@ -15,7 +15,7 @@ public struct DiagramOutline: Equatable, Sendable {
     public enum Move: String, Sendable { case up, down, indent, outdent }
 
     private static func lines(_ value: String) -> [String] {
-        value.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        value.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
     }
 
     public mutating func trackChanges(from previous: String, order: [Int]?) {
@@ -41,13 +41,11 @@ public struct DiagramOutline: Equatable, Sendable {
         for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let end = position + raw.utf16.count
             let label = raw.trimmingCharacters(in: .whitespaces)
-            if !label.isEmpty {
-                if (position...end).contains(offset) { selected = rows.count }
-                let indent = raw.prefix(while: \.isWhitespace).reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
-                let depth = min(indent / 2, (rows.last?.depth ?? -1) + 1, 15)
-                let index = rows.count
-                rows.append((label, depth, sourceOrder.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? index))
-            }
+            if (position...end).contains(offset) { selected = rows.count }
+            let indent = raw.prefix(while: \.isWhitespace).reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
+            let depth = min(indent / 2, (rows.last?.depth ?? -1) + 1, 15)
+            let index = rows.count
+            rows.append((label, depth, sourceOrder.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? index))
             position = end + 1
             if raw.endIndex < text.endIndex, text[raw.endIndex] == "\r\n" { position += 1 }
         }
@@ -119,9 +117,8 @@ public struct DiagramOutline: Equatable, Sendable {
         var points = "<dgm:pt modelId=\"\(root)\" type=\"doc\"><dgm:prSet loTypeId=\"\(Self.prefix + layout.rawValue)\"/><dgm:spPr/></dgm:pt>"
         var links = ""
         var orders: [String: Int] = [:]
-        for line in text.split(whereSeparator: \.isNewline) {
+        for line in Self.lines(text) {
             let value = line.trimmingCharacters(in: .whitespaces)
-            guard !value.isEmpty else { continue }
             let indent = line.prefix(while: \.isWhitespace).reduce(0) { $0 + ($1 == "\t" ? 2 : 1) }
             let depth = min(indent / 2, parents.count - 1, 15)
             parents.removeLast(parents.count - depth - 1)
