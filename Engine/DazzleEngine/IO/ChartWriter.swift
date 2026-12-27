@@ -188,6 +188,11 @@ public enum ChartWriter {
             for (offset, axis) in axes.enumerated() { area.insertChild(axis, at: after + 1 + offset) }
         }
         if needsAxes, seriesAxis, !axes.contains(where: { $0.name == "serAx" }), let axis = fragment(newSeriesAxis) {
+            let used = Set(axes.compactMap { $0.firstChild(named: "axId")?.attribute("val") })
+            var id = 500_000_003
+            while used.contains(String(id)) { id += 1 }
+            axis.firstChild(named: "axId")?.setAttribute("val", String(id))
+            axis.firstChild(named: "crossAx")?.setAttribute("val", axes.first { $0.name == "valAx" }?.firstChild(named: "axId")?.attribute("val"))
             let after = area.children.lastIndex { axisNames.contains($0.name) } ?? area.children.count - 1
             area.insertChild(axis, at: after + 1)
             axes.append(axis)
