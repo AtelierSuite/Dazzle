@@ -717,11 +717,12 @@ public enum VBALibrary {
         return .double(Double(number) ?? 0)
     }
 
-    private static func formatNumber(_ value: Double, digits: Int, grouping: Bool) -> String {
+    private static func formatNumber(_ value: Double, digits: Int, grouping: Bool, minimum: Int = 1) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = grouping
+        formatter.minimumIntegerDigits = min(max(1, minimum), 99)
         formatter.minimumFractionDigits = min(max(0, digits), 99)
         formatter.maximumFractionDigits = min(max(0, digits), 99)
         return formatter.string(from: NSNumber(value: value)) ?? VBAValue.format(value)
@@ -779,11 +780,58 @@ public enum VBALibrary {
             if code.allSatisfy({ "0#.,$+- ".contains($0) }) {
                 let decimals = code.split(separator: ".").dropFirst().first?.filter { $0 == "0" || $0 == "#" }.count ?? 0
                 let prefix = code.hasPrefix("$") ? "$" : ""
-                return prefix + formatNumber(number, digits: decimals, grouping: code.contains(","))
+                let zeros = code.prefix { $0 != "." }.filter { $0 == "0" }.count
+                return prefix + formatNumber(number, digits: decimals, grouping: code.contains(","), minimum: zeros)
             }
+            if let formatted = datePattern(code, number) { return formatted }
             if case .date = value { return VBAValue.formatDate(number) }
             return VBAValue.format(number)
         }
+    }
+
+    private static func datePattern(_ code: String, _ serial: Double) -> String? {
+        let c = VBADate.components(serial)
+        let month = c.month ?? 1, weekday = c.weekday ?? 1
+        let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        let named = ["long date": "dddd, mmmm d, yyyy", "medium date": "dd-mmm-yy"]
+        var input = (named[code.lowercased()] ?? code)[...]
+        let clock = input.lowercased().contains("am/pm")
+        var result = "", minutes = false, matched = false
+        while let first = input.first {
+            if first == "\"" {
+                input.removeFirst()
+                let literal = input.prefix { $0 != "\"" }
+                result += literal
+                input = input.dropFirst(literal.count + 1)
+                continue
+            }
+            if input.prefix(5).lowercased() == "am/pm" {
+                result += (c.hour ?? 0) < 12 ? "AM" : "PM"
+                input = input.dropFirst(5)
+                continue
+            }
+            if !first.isLetter { result.append(input.removeFirst()); continue }
+            let token = input.prefix { $0 == first }.lowercased()
+            input = input.dropFirst(token.count)
+            matched = true
+            let number: Int
+            switch token {
+            case "yyyy": number = c.year ?? 1900
+            case "yy": number = (c.year ?? 1900) % 100
+            case "m", "mm": number = minutes ? c.minute ?? 0 : month
+            case "mmm", "mmmm": result += months[month - 1].prefix(token.count == 3 ? 3 : 10); continue
+            case "d", "dd": number = c.day ?? 1
+            case "ddd", "dddd": result += days[weekday - 1].prefix(token.count == 3 ? 3 : 10); continue
+            case "h", "hh": number = clock ? ((c.hour ?? 0) + 11) % 12 + 1 : c.hour ?? 0
+            case "n", "nn": number = c.minute ?? 0
+            case "s", "ss": number = c.second ?? 0
+            default: return nil
+            }
+            minutes = first == "h" || first == "H"
+            result += token.count == 2 ? String(format: "%02d", number) : String(number)
+        }
+        return matched ? result : nil
     }
 
     private static func dateAdd(_ interval: String, _ amount: Double, _ serial: Double) throws -> Double {
