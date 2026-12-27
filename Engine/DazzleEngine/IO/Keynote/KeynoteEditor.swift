@@ -1319,6 +1319,14 @@ private extension KeynoteEditor {
         fields.setBool(6, shape.isTextBox || shape.placeholder != nil)
         var references: [UInt64] = []
         if let text = shape.text {
+            if let anchor = text.properties.anchor {
+                var style = ProtoFields()
+                style.update(1) { $0.setBytes(1, []) }
+                style.update(11) { $0.setVarint(2, anchor == .center ? 1 : anchor == .bottom ? 2 : 0) }
+                let styleID = try archive.append(KeynoteType.textShapeStyle, fields: style, near: origin.slide)
+                fields.update(1) { $0.setBytes(2, Self.reference(styleID)) }
+                references.append(styleID)
+            }
             let id = try storeText(text, near: origin.slide)
             fields.setBytes(4, Self.reference(id))
             references.append(id)

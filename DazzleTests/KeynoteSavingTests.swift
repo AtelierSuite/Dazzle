@@ -503,6 +503,16 @@ struct KeynoteEditWritingTests {
         #expect(!KeynoteEditor.canSave(saved))
     }
 
+    @Test @MainActor func insertedTextAlignment() throws {
+        var deck = Presentation.blank
+        let state = EditorState()
+        state.selectSlide(deck.slides[0].id)
+        state.insertShape("rect", in: &deck)
+        let data = try #require(try KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let saved = try KeynoteImporter.presentation(from: data)
+        #expect(saved.slides[0].shapes.last?.text?.properties.anchor == .center)
+    }
+
     @Test func nativeGroup() throws {
         var deck = Presentation.blank
         let box = SlideShape(shapeID: 5, name: "Box", kind: .shape, frame: EMURect(points: CGRect(x: 30, y: 60, width: 45, height: 15)))
