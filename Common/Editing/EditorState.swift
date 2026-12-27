@@ -1928,8 +1928,7 @@ final class EditorState {
     /// Steps the text size, in points, keeping relative sizes within the shape.
     func stepFontSize(by points: Int, in presentation: inout Presentation) {
         let current = effectiveRunProperties(in: presentation).size ?? 1_800
-        let target = min(max(current + points * 100, 600), 40_000)
-        updateRuns(in: &presentation) { $0.size = target }
+        updateRuns(in: &presentation) { $0.size = min(max(($0.size ?? current) + points * 100, 600), 40_000) }
     }
 
     /// A typeface by name, or a theme font such as `+mn-lt`. Arabic, Hebrew

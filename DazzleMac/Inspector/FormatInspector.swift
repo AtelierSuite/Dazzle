@@ -203,8 +203,7 @@ extension InspectorViewController {
         form.row(String(localized: "Format.Text.Size"), form.number(get: { [unowned self] in
             Double(run.size ?? 1_800) / 100
         }, set: { [unowned self] value in
-            let current = Double(run.size ?? 1_800) / 100
-            edit { state.stepFontSize(by: Int((value - current).rounded()), in: &$0) }
+            edit { state.updateRuns(in: &$0) { $0.size = Int((value * 100).rounded()) } }
         }, range: 6...400, step: 1, unit: "pt"))
 
         let styles = form.toggles([
