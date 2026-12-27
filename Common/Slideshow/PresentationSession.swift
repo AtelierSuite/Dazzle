@@ -692,6 +692,7 @@ final class PresentationSession {
             if let existing = order.firstIndex(of: index) {
                 insertion = existing + 1
             } else {
+                if insertion <= position { position += 1 }
                 order.insert(index, at: insertion)
                 added.append(index)
                 insertion += 1
