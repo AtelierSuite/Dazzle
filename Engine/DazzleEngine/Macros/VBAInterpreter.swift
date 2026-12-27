@@ -1030,7 +1030,7 @@ public final class VBAInterpreter {
         return (positional, named, writeBacks)
     }
 
-    private func invokeWithReferences(
+    fileprivate func invokeWithReferences(
         _ procedure: VBAProcedure, in module: Module, instance: VBAClassInstance?,
         _ expressions: [VBAArgument], _ frame: Frame
     ) throws -> VBAValue {
@@ -1232,6 +1232,11 @@ public final class VBAClassInstance: VBAObject {
 
     public func call(_ name: String, _ argumentExpressions: [VBAArgument], _ frame: VBAInterpreter.Frame,
               interpreter: VBAInterpreter) throws -> VBAValue {
+        let lookup = name.isEmpty ? defaultMemberName : name
+        if let procedure = module.procedure(lookup, kinds: [.function, .propertyGet, .sub]),
+           !procedure.isPrivate || frame.module === module {
+            return try interpreter.invokeWithReferences(procedure, in: module, instance: self, argumentExpressions, frame)
+        }
         let arguments = try interpreter.evaluateArguments(argumentExpressions, frame)
         return try member(name, arguments, in: interpreter)
     }
