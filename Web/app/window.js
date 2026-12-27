@@ -1352,6 +1352,19 @@ export class PresentationWindow {
     return true;
   }
 
+  async writeClipboard(copied) {
+    if (!copied) return;
+    this.clipboardStamp = copied.text ?? "";
+    this.localCopy = true;
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(this.clipboardStamp);
+      this.localCopy = false;
+    } catch {
+      this.localCopy = true;
+    }
+  }
+
   async clipboard(action) {
     if (this.canvas.editing || document.activeElement?.matches?.("input, textarea")) {
       // Text being typed uses the browser's own clipboard.
@@ -1367,15 +1380,14 @@ export class PresentationWindow {
     if (action === "copy" || action === "cut") {
       const slides = document.activeElement?.closest?.(".app__navigator") ? this.pickedSlides() : null;
       const copied = await this.engine.call("copy", slides ? { slides } : {});
-      if (copied?.text) navigator.clipboard?.writeText?.(copied.text).catch(() => {});
-      this.clipboardStamp = copied?.text ?? "";
+      await this.writeClipboard(copied);
       if (action === "cut") {
         if (copied?.kind === "slides") await this.engine.call("deleteSlides", { ids: slides ?? [this.selection.slide] });
         else await this.engine.call("delete");
       }
       return;
     }
-    // Paste: this window's own shapes or slides, unless another app's picture or text is newer.
+    if (this.localCopy && await this.engine.call("hasClipboard")) return this.engine.call("paste");
     const items = await navigator.clipboard?.read?.().catch(() => null);
     const image = items?.flatMap((item) => item.types.filter((type) => type.startsWith("image/")).map((type) => [item, type]))[0];
     if (image) {
@@ -1397,8 +1409,7 @@ export class PresentationWindow {
 
   async copySlides(ids, { cut = false } = {}) {
     const copied = await this.engine.call("copy", { slides: ids });
-    this.clipboardStamp = copied?.text ?? "";
-    if (copied?.text) navigator.clipboard?.writeText?.(copied.text).catch(() => {});
+    await this.writeClipboard(copied);
     if (cut && this.engine.state.slides.length > ids.length) await this.engine.call("deleteSlides", { ids });
   }
 
