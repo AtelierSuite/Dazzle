@@ -179,7 +179,7 @@ final class WebSession {
     }
 
     func fileName(for format: Format) -> String {
-        let base = fileName.lastIndex(of: ".").map { String(fileName[..<$0]) } ?? fileName
+        let base = Format(fileName: fileName) == nil ? fileName : (fileName as NSString).deletingPathExtension
         return "\(base).\(format.rawValue)"
     }
 
