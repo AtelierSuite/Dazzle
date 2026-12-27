@@ -241,7 +241,10 @@ final class Bridge {
             guard let layout else { throw Failure(message: "The presentation has no layouts.") }
             edit { state, presentation in state.addSlide(using: layout, in: &presentation) }
         case "duplicateSlides":
-            for id in uuids(r["ids"]).reversed() { edit { state, presentation in state.duplicateSlide(id, in: &presentation) } }
+            let ids = uuids(r["ids"])
+            edit { state, presentation in
+                for id in ids.reversed() { state.duplicateSlide(id, in: &presentation) }
+            }
         case "deleteSlides":
             let ids = uuids(r["ids"])
             edit { state, presentation in
@@ -484,8 +487,8 @@ final class Bridge {
                     let frame = Self.placed(shape.frame.points.size, at: dropped, in: presentation.slideSize.points)
                     state.setTransform(frame: frame, rotation: 0, of: shape.id, in: &presentation)
                 }
+                if let ext = r["ext"] as? String, ext != "mp4" { self.renameLastMedia(to: ext, in: &presentation) }
             }
-            if let ext = r["ext"] as? String, ext != "mp4" { renameLastMedia(to: ext) }
         case "insertTable":
             let rows = min(max(r["rows"] as? Int ?? 3, 1), 50)
             let columns = min(max(r["columns"] as? Int ?? 3, 1), 30)
@@ -1199,19 +1202,16 @@ final class Bridge {
     }
 
     /// A movie that isn't MP4 keeps its own extension, so it plays where it is opened.
-    private func renameLastMedia(to ext: String) {
-        // The editor names new movies .mp4; a WebM or QuickTime movie keeps what it is.
-        edit { _, presentation in
-            guard let slideIndex = presentation.slides.firstIndex(where: { $0.id == self.editor.selectedSlideID }),
-                  let shapeIndex = presentation.slides[slideIndex].shapes.lastIndex(where: { $0.id == self.editor.selectedShapeID }),
-                  case .picture(var picture) = presentation.slides[slideIndex].shapes[shapeIndex].kind,
-                  let old = picture.media?.path, let data = presentation.addedParts[old] else { return }
-            let renamed = PackagePath.unused(prefix: "ppt/media/media", suffix: "." + ext, taken: presentation.partNames)
-            presentation.addedParts[old] = nil
-            presentation.addedParts[renamed] = data
-            picture.media?.path = renamed
-            presentation.slides[slideIndex].shapes[shapeIndex].kind = .picture(picture)
-        }
+    private func renameLastMedia(to ext: String, in presentation: inout Presentation) {
+        guard let slideIndex = presentation.slides.firstIndex(where: { $0.id == self.editor.selectedSlideID }),
+              let shapeIndex = presentation.slides[slideIndex].shapes.lastIndex(where: { $0.id == self.editor.selectedShapeID }),
+              case .picture(var picture) = presentation.slides[slideIndex].shapes[shapeIndex].kind,
+              let old = picture.media?.path, let data = presentation.addedParts[old] else { return }
+        let renamed = PackagePath.unused(prefix: "ppt/media/media", suffix: "." + ext, taken: presentation.partNames)
+        presentation.addedParts[old] = nil
+        presentation.addedParts[renamed] = data
+        picture.media?.path = renamed
+        presentation.slides[slideIndex].shapes[shapeIndex].kind = .picture(picture)
     }
 
     private func inspectorColor(_ color: RGBAColor) -> String {
