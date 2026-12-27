@@ -182,11 +182,12 @@ struct ExportController {
         let progress = MovieProgressSheet()
         let task = Task {
             do {
-                try await Task.detached(priority: .userInitiated) {
+                let render = Task.detached(priority: .userInitiated) {
                     try await VideoExporter.export(slides, of: presentation, width: width, durations: durations, to: url) { fraction in
                         Task { @MainActor in progress.fraction = fraction }
                     }
-                }.value
+                }
+                try await withTaskCancellationHandler { try await render.value } onCancel: { render.cancel() }
             } catch is CancellationError {
                 try? FileManager.default.removeItem(at: url)
             } catch {

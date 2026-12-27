@@ -990,6 +990,7 @@ struct ExportPanel: View {
     /// The movie made for sharing, and how far making it has got.
     @State private var video: URL?
     @State private var videoProgress: Double?
+    @State private var renderID = UUID()
     @State private var videoTask: Task<Void, Never>?
 
     private var slides: [Slide] {
@@ -1105,8 +1106,11 @@ struct ExportPanel: View {
                     .frame(maxWidth: .infinity)
             }
         }
-        .onChange(of: options) { _, _ in video = nil }
-        .onDisappear { videoTask?.cancel() }
+        .onChange(of: options) { _, _ in
+            cancelVideo()
+            video = nil
+        }
+        .onDisappear { cancelVideo() }
         .onAppear {
             options.format = state.exportFormat
             if let slide = state.selectedSlide(in: presentation) { options.chosenSlideIDs = [slide.id] }
@@ -1146,11 +1150,7 @@ struct ExportPanel: View {
             } else if let videoProgress {
                 VStack(spacing: 6) {
                     ProgressView(value: videoProgress)
-                    Button("Common.Cancel", role: .cancel) {
-                        videoTask?.cancel()
-                        videoTask = nil
-                        self.videoProgress = nil
-                    }
+                    Button(role: .cancel) { cancelVideo() }
                 }
             } else {
                 Button {
@@ -1182,6 +1182,13 @@ struct ExportPanel: View {
         controller.present(animated: true)
     }
 
+    private func cancelVideo() {
+        renderID = UUID()
+        videoTask?.cancel()
+        videoTask = nil
+        videoProgress = nil
+    }
+
     /// Renders the movie in the background, then offers it to share.
     private func makeVideo() {
         let slides = slides
@@ -1190,6 +1197,8 @@ struct ExportPanel: View {
         // Slides that move on by themselves keep their own time.
         let durations = slides.map { $0.autoAdvanceAfter ?? options.secondsPerSlide }
         let name = name
+        let id = UUID()
+        renderID = id
         videoProgress = 0
         videoTask = Task {
             do {
@@ -1197,19 +1206,22 @@ struct ExportPanel: View {
                     .appending(path: "Share-\(UUID().uuidString)", directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let url = directory.appending(path: "\(ExportFile.sanitized(name)).mp4")
-                try await Task.detached(priority: .userInitiated) {
+                let render = Task.detached(priority: .userInitiated) {
                     try await VideoExporter.export(
                         slides, of: presentation, width: width, durations: durations, to: url
                     ) { fraction in
-                        Task { @MainActor in if videoProgress != nil { videoProgress = fraction } }
+                        Task { @MainActor in if renderID == id && videoProgress != nil { videoProgress = fraction } }
                     }
-                }.value
+                }
+                try await withTaskCancellationHandler { try await render.value } onCancel: { render.cancel() }
+                try Task.checkCancellation()
+                guard renderID == id else { return }
                 video = url
-            } catch is CancellationError {
-                // Stopped by the person waiting for it.
             } catch {
+                guard renderID == id, !Task.isCancelled else { return }
                 state.errorMessage = error.localizedDescription
             }
+            videoTask = nil
             videoProgress = nil
         }
     }
