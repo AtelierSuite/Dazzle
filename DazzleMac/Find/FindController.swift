@@ -58,6 +58,7 @@ final class FindController: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     private func search() {
         let found = query.text.isEmpty ? [] : deck.presentation.matches(for: query)
+        countLabel.stringValue = query.text.isEmpty ? "" : String.localizedStringWithFormat(String(localized: "Find.Count"), found.count)
         guard found != matches else { return }
         let selected = resultsTable.selectedRow >= 0 && resultsTable.selectedRow < matches.count
             ? matches[resultsTable.selectedRow].id : nil
@@ -66,7 +67,6 @@ final class FindController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         if let selected, let row = matches.firstIndex(where: { $0.id == selected }) {
             resultsTable.selectRowIndexes([row], byExtendingSelection: false)
         }
-        countLabel.stringValue = query.text.isEmpty ? "" : String.localizedStringWithFormat(String(localized: "Find.Count"), matches.count)
         replaceAllButton.isEnabled = !matches.isEmpty
         replaceButton.isEnabled = resultsTable.selectedRow >= 0
     }
