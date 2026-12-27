@@ -862,6 +862,7 @@ public struct KeynoteEditor {
                 rest.kind = old.kind
             }
             if case .chart(let chart?) = shape.kind, case .chart(let prior?) = old.kind, chart != prior {
+                guard chart.legendPosition == prior.legendPosition else { throw KeynoteSaveError.unsupportedChange }
                 guard let id = origin.drawables[shape.shapeID], let object = archive[id],
                       [KeynoteType.chart, KeynoteType.olderChart].contains(object.type),
                       var fields = archive.fields(id) else { throw KeynoteSaveError.unsupportedChange }

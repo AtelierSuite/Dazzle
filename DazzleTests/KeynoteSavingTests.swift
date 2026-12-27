@@ -499,6 +499,8 @@ struct KeynoteEditWritingTests {
         #expect(chart.title == "Revised & verified")
         #expect(chart.hasLegend != sample.hasLegend)
         #expect(chart.plots[0].series[0].values[0] == 42.25)
+        state.updateChart(in: &saved) { $0.legendPosition = "b" }
+        #expect(!KeynoteEditor.canSave(saved))
     }
 
     @Test func nativeGroup() throws {
