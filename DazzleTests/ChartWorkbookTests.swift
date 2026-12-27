@@ -6,6 +6,16 @@ import Testing
 @Suite("Chart workbooks")
 @MainActor
 struct ChartWorkbookTests {
+    @Test func longRunningTotals() throws {
+        let book = WorkbookCalculation(writes: [.init(sheet: "Sheet", column: 1, row: 151, value: .number(1))])
+        let rows = (1...150).map { "<row><c r=\"A\($0)\"><f>A\($0 + 1)+1</f></c></row>" }.joined()
+        let data = try XMLLite.parse(Data("<sheetData>\(rows)<row><c r=\"A151\"><v>1</v></c></row></sheetData>".utf8))
+        book.add(sheet: "Sheet", data: data)
+        let updates = book.updates()
+        #expect(updates.count == 150)
+        #expect(updates.first?.2.scalar == 151)
+    }
+
     @Test func invalidCacheIndices() throws {
         let xml = #"<val><numLit><ptCount val="-1"/><pt idx="-1"/><pt idx="2000000000"/><pt idx="0"><v>3</v></pt></numLit></val>"#
         let root = try XMLLite.parse(Data(xml.utf8))

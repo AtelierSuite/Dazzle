@@ -135,12 +135,22 @@ final class WorkbookCalculation {
     }
 
     func updates() -> [(Address, XMLElement, Value)] {
-        var updates: [(Address, XMLElement, Value)] = []
-        for (address, cell) in cells where cell.firstChild(named: "f") != nil {
-            let result = value(address, depth: 0)
-            if changed.contains(address) { updates.append((address, cell, result)) }
+        let formulas = cells.keys.filter { cells[$0]?.firstChild(named: "f") != nil }.sorted {
+            ($0.sheet, $0.row, $0.column) < ($1.sheet, $1.row, $1.column)
         }
-        return updates
+        var pending = formulas
+        while !pending.isEmpty, budget > 0 {
+            let count = results.count
+            pending = pending.filter { address in
+                if case .unknown = value(address, depth: 0) { return true }
+                return false
+            }
+            if results.count == count { break }
+        }
+        return formulas.compactMap { address in
+            guard changed.contains(address), let cell = cells[address] else { return nil }
+            return (address, cell, results[address] ?? .unknown)
+        }
     }
 
     private func value(_ address: Address, depth: Int) -> Value {
@@ -185,6 +195,7 @@ final class WorkbookCalculation {
             result = .unknown
         }
         if parser.affected { changed.insert(address) }
+        if case .unknown = result { return result }
         results[address] = result
         return result
     }
