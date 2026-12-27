@@ -558,6 +558,7 @@ struct RenderingTests {
 
     @Test("Numbered lists count in the scheme they ask for")
     func numbering() {
+        #expect(TextLabels.numberLabel(0, scheme: "alphaLcPeriod") == "a.")
         #expect(TextRenderer.numberLabel(3, scheme: "arabicPeriod") == "3.")
         #expect(TextRenderer.numberLabel(2, scheme: "alphaLcParenR") == "b)")
         #expect(TextRenderer.numberLabel(4, scheme: "romanUcPeriod") == "IV.")

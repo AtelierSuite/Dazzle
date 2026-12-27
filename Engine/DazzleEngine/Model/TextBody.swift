@@ -418,7 +418,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         } else if let number = element.firstChild(named: "buAutoNum") {
             bullet = .autoNumber(
                 scheme: number.attribute("type") ?? "arabicPeriod",
-                startAt: number.attribute("startAt").flatMap(Int.init) ?? 1
+                startAt: number.attribute("startAt").flatMap(Int.init).flatMap { (1...32767).contains($0) ? $0 : nil } ?? 1
             )
         } else if let reference = element.firstChild(named: "buBlip")?.firstChild(named: "blip")?.attribute("embed"),
                   let path = image(reference) {
