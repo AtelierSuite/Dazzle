@@ -159,6 +159,7 @@ extension EditorState {
     ) -> Slide {
         let layout = matchingLayout(for: source.layout(for: slide), in: presentation)
         var copy = Slide(layoutPath: layout?.path ?? slide.layoutPath)
+        copy.colorMapOverride = slide.colorMapOverride
         if let layout {
             copy.relationships = [Relationship(
                 id: "rId1", type: OOXML.RelationshipType.slideLayout,
