@@ -302,8 +302,13 @@ final class Bridge {
             let ids = uuids(r["ids"])
             edit { state, presentation in for id in ids { state.toggleHidden(id, in: &presentation) } }
         case "setNotes":
-            edit(coalesce: "notes:\(editor.selectedSlideID?.uuidString ?? "")") { state, presentation in
-                state.setNotes(r["text"] as? String ?? "", in: &presentation)
+            let id = r["slide"] == nil ? editor.selectedSlideID : uuid(r["slide"])
+            guard let id, let index = presentation.index(of: id) else { return nil }
+            edit(coalesce: "notes:\(id)") { _, presentation in
+                let text = r["text"] as? String ?? ""
+                guard presentation.slides[index].notes != text else { return }
+                presentation.slides[index].notes = text
+                presentation.slides[index].areNotesModified = true
             }
         case "setLayout":
             guard let path = r["layout"] as? String, presentation.resources.layouts[path] != nil else { throw Failure(message: "No such layout.") }

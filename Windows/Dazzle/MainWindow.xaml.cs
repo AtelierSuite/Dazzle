@@ -25,7 +25,9 @@ public sealed partial class MainWindow : Window
     readonly Inspector inspector;
     string? documentPath;
     string fileName = "";
-    bool syncing, closeConfirmed, closing, saving;
+    bool closeConfirmed, closing, saving;
+    string? notesSlide;
+    string displayedNotes = "";
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern uint GetDpiForWindow(IntPtr window);
@@ -73,7 +75,10 @@ public sealed partial class MainWindow : Window
         NotesBox.PlaceholderText = Loc.T("Mac.Notes.Placeholder");
         NotesBox.TextChanged += (_, _) =>
         {
-            if (!syncing) _ = engine.Call("setNotes", new JsonObject { ["text"] = NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n') });
+            var text = NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+            if (notesSlide == null || text == displayedNotes) return;
+            displayedNotes = text;
+            _ = engine.Call("setNotes", new JsonObject { ["slide"] = notesSlide, ["text"] = text });
         };
 
         engine.StateChanged += OnState;
@@ -133,13 +138,12 @@ public sealed partial class MainWindow : Window
         var result = await engine.Call("inspect", quiet: true);
         if (!result.Ok) return;
         inspector.Show(result.Result, engine.Info);
-        var notes = result.Result.Get("slide")?.Str("notes") ?? "";
-        if (NotesBox.FocusState == FocusState.Unfocused && NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n') != notes)
-        {
-            syncing = true;
-            NotesBox.Text = notes;
-            syncing = false;
-        }
+        var slide = result.Result.Get("slide");
+        var id = slide?.Str("id");
+        if (id != engine.State?.SelectedSlide || (id == notesSlide && NotesBox.FocusState != FocusState.Unfocused)) return;
+        notesSlide = id;
+        displayedNotes = slide?.Str("notes") ?? "";
+        if (NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n') != displayedNotes) NotesBox.Text = displayedNotes;
     }
 
     void ShowTitle(bool edited)

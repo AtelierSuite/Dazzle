@@ -367,13 +367,13 @@ export class PresentationWindow {
   buildNotes() {
     this.notes.addEventListener("input", () => {
       clearTimeout(this.notesTimer);
-      this.notesTimer = setTimeout(() => this.engine.call("setNotes", { text: this.notes.value }), 400);
+      this.notesTimer = setTimeout(() => this.engine.call("setNotes", { slide: this.notesSlide, text: this.notes.value }), 400);
     });
     this.notes.addEventListener("blur", () => {
       if (!this.notesTimer) return;
       clearTimeout(this.notesTimer);
       this.notesTimer = null;
-      this.engine.call("setNotes", { text: this.notes.value });
+      this.engine.call("setNotes", { slide: this.notesSlide, text: this.notes.value });
     });
     // The divider drags to make the notes taller or shorter.
     const divider = this.root.querySelector(".app__notes-divider");
@@ -2173,17 +2173,20 @@ export class PresentationWindow {
     const slide = this.selection.slide;
     if (!slide || document.activeElement === this.notes) return;
     if (this.notesSlide === slide && this.notesRev === this.currentSlide()?.rev) return;
-    this.notesSlide = slide;
-    this.notesRev = this.currentSlide()?.rev;
+    const revision = this.currentSlide()?.rev;
     const timeline = await this.engine.call("timeline", { slide }).catch(() => null);
-    if (timeline && document.activeElement !== this.notes) this.notes.value = timeline.notes ?? "";
+    if (timeline && document.activeElement !== this.notes && slide === this.selection.slide && revision === this.currentSlide()?.rev) {
+      this.notesSlide = slide;
+      this.notesRev = revision;
+      this.notes.value = timeline.notes ?? "";
+    }
   }
 
   async flushNotes() {
     if (!this.notesTimer) return;
     clearTimeout(this.notesTimer);
     this.notesTimer = null;
-    await this.engine.call("setNotes", { text: this.notes.value });
+    await this.engine.call("setNotes", { slide: this.notesSlide, text: this.notes.value });
   }
 
   updateStatus() {
