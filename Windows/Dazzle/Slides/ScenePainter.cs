@@ -1050,6 +1050,7 @@ public sealed class ScenePainter
             return;
         }
         using var setter = TextSetter.Fitted(session, media, body, (float)box.Width, (float)box.Height, prompt);
+        setter.Looks = paragraphLooks;
         if (!prompt && body.Get("warp") is JsonElement paths && paths.ValueKind == JsonValueKind.Array && paths.GetArrayLength() > 0)
         {
             setter.DrawWarped(session, new TextWarp(paths));
@@ -1057,7 +1058,6 @@ public sealed class ScenePainter
             return;
         }
         var wraps = body.Get("wrap") is not JsonElement wrap || wrap.ValueKind != JsonValueKind.False;
-        setter.Looks = paragraphLooks;
         var alignment = wraps ? null : body.Items("paras").FirstOrDefault().Str("align");
         if (TextMoves is { Count: > 0 }) setter.DrawMoving(session, box, body.Str("anchor"), alignment, TextMoves, TextProgress);
         else setter.Draw(session, box, body.Str("anchor"), alignment);
