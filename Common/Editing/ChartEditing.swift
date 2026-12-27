@@ -72,7 +72,7 @@ extension Chart {
 
     mutating func addCategory() {
         let next = kind.isXY
-            ? String((Double(categories.last ?? "0") ?? 0) + 1).replacingOccurrences(of: ".0", with: "")
+            ? Chart.number((Double(categories.last ?? "0") ?? 0) + 1)
             : String(format: String(localized: "Chart.Sample.Category"), categories.count + 1)
         categories.append(next)
         for plot in plots.indices {
