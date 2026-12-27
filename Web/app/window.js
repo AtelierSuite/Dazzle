@@ -2623,6 +2623,7 @@ export class PresentationWindow {
           </div>
         </div>`);
       backdrop.querySelector("[data-cancel]").addEventListener("click", () => resolve(null));
+      backdrop.addEventListener("keydown", (event) => event.key === "Escape" && resolve(null));
       for (const button of backdrop.querySelectorAll("[data-scaling]")) {
         button.addEventListener("click", () => {
           dismissSheet(backdrop);
