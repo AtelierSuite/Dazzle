@@ -14,18 +14,18 @@ public enum VBALibrary {
             if case .null = value { return .null }
             return .integer(try call.string(0).utf16.count)
         case "left", "leftb", "left$":
-            return .string(String(try call.string(0).prefix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.prefix(max(0, try call.integer(1))), as: UTF16.self))
         case "right", "rightb", "right$":
-            return .string(String(try call.string(0).suffix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.suffix(max(0, try call.integer(1))), as: UTF16.self))
         case "mid", "midb", "mid$":
             let text = try call.string(0)
             let start = try call.integer(1)
             guard start >= 1 else { throw VBAError.invalidCall }
-            let characters = Array(text)
+            let characters = Array(text.utf16)
             guard start <= characters.count else { return .string("") }
             let length = try call.optionalInteger(2) ?? characters.count
             guard length >= 0 else { throw VBAError.invalidCall }
-            return .string(String(characters[(start - 1)...].prefix(length)))
+            return .string(String(decoding: characters[(start - 1)...].prefix(length), as: UTF16.self))
         case "instr", "instrb":
             // InStr([start,] string1, string2[, compare]): the start is optional
             // and comes first, and a comparison mode needs it, so three or
@@ -42,8 +42,8 @@ public enum VBALibrary {
             let textCompare = try call.optionalInteger(offset + 2).map { $0 == 1 } ?? frame.module.syntax.optionCompareText
             return .integer(instr(haystack, needle, start: start, textCompare: textCompare))
         case "instrrev":
-            let haystack = Array(try call.string(0))
-            let needle = Array(try call.string(1))
+            let haystack = Array(try call.string(0).utf16)
+            let needle = Array(try call.string(1).utf16)
             var start = try call.optionalInteger(2) ?? -1
             if start == -1 { start = haystack.count }
             guard start >= 0 else { throw VBAError.invalidCall }
@@ -67,16 +67,16 @@ public enum VBALibrary {
             let delimiter = try call.optionalString(1) ?? " "
             let limit = try call.optionalInteger(2) ?? -1
             guard !text.isEmpty else { return .array(VBAArray.empty(of: .string)) }
-            let characters = Array(text)
+            let characters = Array(text.utf16)
             var parts: [String] = []
             var position = 0
             if !delimiter.isEmpty, limit != 1 {
-                for found in occurrences(of: Array(delimiter), in: characters, limit: limit > 0 ? limit - 1 : .max) {
-                    parts.append(String(characters[position..<found]))
-                    position = found + delimiter.count
+                for found in occurrences(of: Array(delimiter.utf16), in: characters, limit: limit > 0 ? limit - 1 : .max) {
+                    parts.append(String(decoding: characters[position..<found], as: UTF16.self))
+                    position = found + delimiter.utf16.count
                 }
             }
-            parts.append(String(characters[position...]))
+            parts.append(String(decoding: characters[position...], as: UTF16.self))
             var array = VBAArray(parts.map { .string($0) })
             array.elementType = .string
             return .array(array)
@@ -628,18 +628,24 @@ public enum VBALibrary {
     }
 
     public static func instr(_ haystack: String, _ needle: String, start: Int, textCompare: Bool) -> Int {
-        let characters = Array(haystack)
+        let characters = Array(haystack.utf16)
         guard start <= characters.count + 1 else { return 0 }
         if needle.isEmpty { return start }
-        let found = occurrences(of: Array(needle), in: Array(characters[(start - 1)...]), limit: 1, textCompare: textCompare)
+        let found = occurrences(of: Array(needle.utf16), in: Array(characters[(start - 1)...]), limit: 1, textCompare: textCompare)
         return found.first.map { $0 + start } ?? 0
     }
 
     /// Where `needle` appears without overlapping, by Knuth–Morris–Pratt so that no text takes quadratic time.
     private static func occurrences(
-        of needle: [Character], in haystack: [Character], limit: Int = .max, textCompare: Bool = false
+        of needle: [UInt16], in haystack: [UInt16], limit: Int = .max, textCompare: Bool = false
     ) -> [Int] {
-        func folded(_ text: [Character]) -> [String] { text.map { textCompare ? $0.lowercased() : String($0) } }
+        func folded(_ text: [UInt16]) -> [UInt16] {
+            guard textCompare else { return text }
+            return text.map { unit in
+                guard let scalar = Unicode.Scalar(unit) else { return unit }
+                return String(scalar).lowercased().utf16.first ?? unit
+            }
+        }
         guard !needle.isEmpty, needle.count <= haystack.count, limit > 0 else { return [] }
         let needle = folded(needle), haystack = folded(haystack)
         var fallback = [0]
@@ -672,19 +678,19 @@ public enum VBALibrary {
 
     private static func replace(_ text: String, _ find: String, _ replacement: String, start: Int, count: Int,
                                 textCompare: Bool) throws -> String {
-        let characters = Array(text)
+        let characters = Array(text.utf16)
         guard start >= 1, start <= characters.count + 1 else { return "" }
         // Replace returns the string from `start` on, not the whole string.
         let source = Array(characters[(start - 1)...])
-        let needle = Array(find)
+        let needle = Array(find.utf16)
         var result = ""
         var position = 0
         for found in occurrences(of: needle, in: source, limit: count < 0 ? .max : count, textCompare: textCompare) {
-            result += String(source[position..<found]) + replacement
+            result += String(decoding: source[position..<found], as: UTF16.self) + replacement
             guard result.utf8.count <= maximumStringLength else { throw VBAError.outOfStringSpace }
             position = found + needle.count
         }
-        return result + String(source[position...])
+        return result + String(decoding: source[position...], as: UTF16.self)
     }
 
     /// `Val` reads as much of a number as it can from the start, ignoring spaces.
