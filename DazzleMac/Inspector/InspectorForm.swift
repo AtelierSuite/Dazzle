@@ -163,7 +163,7 @@ final class InspectorForm {
     /// A pop-up of titles; `get` gives the index shown, or `nil` for none of them.
     func popup(_ titles: [String], get: @escaping () -> Int?, set: @escaping (Int) -> Void) -> NSPopUpButton {
         let popup = regular(NSPopUpButton())
-        popup.addItems(withTitles: titles)
+        for title in titles { popup.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
         bind(popup) { set(popup.indexOfSelectedItem) }
         updates.append {
             if let index = get(), titles.indices.contains(index) {

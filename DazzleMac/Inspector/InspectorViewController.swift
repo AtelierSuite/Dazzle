@@ -148,7 +148,7 @@ final class InspectorViewController: NSViewController {
         let presentation = deck.presentation
         let slide = deck.selectedSlide
         var key: [AnyHashable] = [
-            tab.rawValue, slide?.id, state.selectedShapeIDs, state.isEditingCell, state.selectedCell, state.editingTextShapeID,
+            tab.rawValue, slide?.id, presentation.customShows, state.selectedShapeIDs, state.isEditingCell, state.selectedCell, state.editingTextShapeID,
         ]
         if let shape = deck.selectedShape {
             key += [Self.kindName(of: shape), shape.isEditable, shape.canHoldText, shape.canRotate, shape.geometry.presetName]
