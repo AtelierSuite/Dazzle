@@ -18,7 +18,7 @@ export class EngineError extends Error {
 export const PAGE_EDITS = new Set(["setText", "setNotes"]);
 /** Commands after which the presentation's details may have changed. */
 const DOCUMENT_COMMANDS = new Set([
-  "new", "open", "rename", "save", "confirmSave", "undo", "redo", "addSlide", "duplicateSlides", "deleteSlides", "moveSlides",
+  "new", "open", "rename", "save", "confirmSave", "undo", "redo", "addSlide", "duplicateSlides", "deleteSlides", "cut", "moveSlides",
   "toggleHidden", "setLayout", "setSlideSize", "paste", "loop", "showSettings", "replace", "headerFooter", "masterView", "addLayout", "renameLayout",
   "addCustomShow", "renameCustomShow", "setCustomShowSlides", "duplicateCustomShow", "deleteCustomShow",
   "setTheme",

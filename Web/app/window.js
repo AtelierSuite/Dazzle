@@ -1379,15 +1379,13 @@ export class PresentationWindow {
     }
     if (action === "copy" || action === "cut") {
       const slides = document.activeElement?.closest?.(".app__navigator") ? this.pickedSlides() : null;
-      const copied = await this.engine.call("copy", slides ? { slides } : {});
-      await this.writeClipboard(copied);
-      if (action === "cut") {
-        if (copied?.kind === "slides") await this.engine.call("deleteSlides", { ids: slides ?? [this.selection.slide] });
-        else await this.engine.call("delete");
-      }
-      return;
+      const copied = await this.engine.call(action, slides ? { slides } : {});
+      return this.writeClipboard(copied);
     }
-    if (this.localCopy && await this.engine.call("hasClipboard")) return this.engine.call("paste");
+    if (this.localCopy && await this.engine.call("hasClipboard")) {
+      this.localCopy = false;
+      return this.engine.call("paste");
+    }
     const items = await navigator.clipboard?.read?.().catch(() => null);
     const image = items?.flatMap((item) => item.types.filter((type) => type.startsWith("image/")).map((type) => [item, type]))[0];
     if (image) {
@@ -1408,9 +1406,8 @@ export class PresentationWindow {
   }
 
   async copySlides(ids, { cut = false } = {}) {
-    const copied = await this.engine.call("copy", { slides: ids });
+    const copied = await this.engine.call(cut ? "cut" : "copy", { slides: ids });
     await this.writeClipboard(copied);
-    if (cut && this.engine.state.slides.length > ids.length) await this.engine.call("deleteSlides", { ids });
   }
 
   async selectAll() {

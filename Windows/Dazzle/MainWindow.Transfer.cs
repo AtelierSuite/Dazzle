@@ -202,7 +202,7 @@ public sealed partial class MainWindow
     {
         var arguments = new JsonObject();
         if (engine.State?.SelectedShapes.Count == 0 && navigator.SelectedIds.Count > 0) arguments["slides"] = SlideIds();
-        var copied = await engine.Call("copy", arguments);
+        var copied = await engine.Call(cut ? "cut" : "copy", arguments);
         if (!copied.Ok || copied.Result.ValueKind != JsonValueKind.Object) return;
         var package = new DataPackage();
         package.SetData(ClipboardMark, copied.Result.Str("kind") ?? "");
@@ -215,9 +215,6 @@ public sealed partial class MainWindow
         {
             // Another app holds the clipboard; the copy still pastes within this window.
         }
-        if (!cut) return;
-        if (copied.Result.Str("kind") == "slides") await engine.Call("deleteSlides", new JsonObject { ["ids"] = SlideIds() });
-        else await engine.Call("delete");
     }
 
     async Task Paste()

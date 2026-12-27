@@ -102,7 +102,7 @@ public sealed unsafe class EngineClient
     /// Commands after which the presentation's details may have changed.
     static readonly HashSet<string> DocumentCommands = new()
     {
-        "new", "open", "rename", "save", "confirmSave", "undo", "redo", "addSlide", "duplicateSlides", "deleteSlides", "moveSlides",
+        "new", "open", "rename", "save", "confirmSave", "undo", "redo", "addSlide", "duplicateSlides", "deleteSlides", "cut", "moveSlides",
         "toggleHidden", "setLayout", "setSlideSize", "paste", "loop", "showSettings", "replace", "headerFooter", "masterView",
         "addLayout", "renameLayout", "addCustomShow", "renameCustomShow", "setCustomShowSlides", "duplicateCustomShow",
         "deleteCustomShow", "setTheme", "endText", "setProperties",

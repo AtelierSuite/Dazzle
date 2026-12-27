@@ -1096,17 +1096,25 @@ final class Bridge {
             return matches.count
 
         // Copy and paste, within this window
-        case "copy":
+        case "copy", "cut":
             guard let slide = editor.selectedSlide(in: presentation) else { return nil }
             let shapes = editor.selectedShapes(in: presentation)
             if shapes.isEmpty || r["slides"] != nil {
                 // Masters and layouts are not slides to paste among slides.
                 guard !presentation.isInMasterView else { return nil }
                 let ids = Set(uuids(r["slides"]).isEmpty ? [slide.id] : uuids(r["slides"]))
-                clipboard = .slides(presentation.slides.filter { ids.contains($0.id) }, presentation: presentation)
-                return ["kind": "slides", "text": presentation.slides.filter { ids.contains($0.id) }.compactMap(\.title).joined(separator: "\n")]
+                let slides = presentation.slides.filter { ids.contains($0.id) }
+                guard !slides.isEmpty else { return nil }
+                clipboard = .slides(slides, presentation: presentation)
+                if command == "cut", slides.count < presentation.slides.count {
+                    edit { state, presentation in
+                        for slide in slides { state.deleteSlide(slide.id, in: &presentation) }
+                    }
+                }
+                return ["kind": "slides", "text": slides.compactMap(\.title).joined(separator: "\n")]
             }
             clipboard = .shapes(shapes, slide: slide, presentation: presentation)
+            if command == "cut" { edit { state, presentation in state.deleteSelectedShape(in: &presentation) } }
             return ["kind": "shapes", "text": shapes.compactMap { $0.text?.plainText.nilIfEmpty }.joined(separator: "\n")]
         case "paste":
             switch clipboard {
