@@ -2980,7 +2980,12 @@ private extension KeynoteEditor {
             properties.setBytes(1, try fillBytes(new.fill, data: &data))
         }
         if new.line != old.line {
-            var stroke = ProtoFields()
+            let existing: ProtoFields? = KeynoteStyles(archive: archive).resolve(base) { object in
+                guard let fields = archive.fields(object.identifier) else { return nil }
+                let style = object.type == KeynoteType.textShapeStyle ? fields.nested(1) : fields
+                return style?.nested(11)?.nested(2)
+            }
+            var stroke = existing ?? ProtoFields()
             if let line = new.line, case .solid(let color)? = line.fill {
                 guard line.dash == nil || line.dash == "solid" else { throw KeynoteSaveError.unsupportedChange }
                 stroke.setBytes(1, try colorBytes(color))
