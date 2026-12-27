@@ -91,7 +91,7 @@ export async function saveFileAs(bytes, suggestedName, { mime, extension, descri
         suggestedName,
         types: [{ description, accept: { [mime]: [`.${extension}`] } }],
       });
-      await writeHandle(handle, bytes);
+      if (!(await writeHandle(handle, bytes))) return null;
       return { name: handle.name, handle };
     } catch (error) {
       if (error?.name === "AbortError") return null;

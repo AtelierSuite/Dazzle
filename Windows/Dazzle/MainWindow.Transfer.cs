@@ -148,7 +148,7 @@ public sealed partial class MainWindow
                     pages.Add((bytes, (int)picture.SizeInPixels.Width, (int)picture.SizeInPixels.Height));
                 }
             }
-            await File.WriteAllBytesAsync(file.Path, PDF(pages, width, height));
+            await WriteAtomically(file.Path, PDF(pages, width, height));
         }
         catch (Exception error)
         {

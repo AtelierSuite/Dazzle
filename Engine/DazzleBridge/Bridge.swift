@@ -118,6 +118,7 @@ final class Bridge {
             guard let payload else { throw Failure(message: "No file was given.") }
             let data = try (r["password"] as? String).map { try ProtectedPresentation.open(payload, password: $0) } ?? payload
             session = try WebSession(data: data, fileName: r["name"] as? String ?? "Untitled.pptx")
+            if r["draft"] as? Bool == true { session.recoverDraft() }
             return info()
         case "protectedCopy":
             guard let password = r["password"] as? String else { throw ProtectedPresentation.Failure.invalid }
@@ -131,7 +132,14 @@ final class Bridge {
             output = try session.data(as: format, savedBy: r["draft"] as? Bool == true ? nil : r["author"] as? String ?? "")
             let fileName = session.fileName(for: format)
             if r["keep"] as? Bool != true { session.markSaved(as: format) }
-            return ["fileName": fileName, "format": format.rawValue, "mime": format.mimeType]
+            return ["fileName": fileName, "format": format.rawValue, "mime": format.mimeType,
+                    "session": session.id, "version": session.contentVersion] as [String: Any]
+        case "confirmSave":
+            guard r["session"] as? String == session.id, r["version"] as? Int == session.contentVersion,
+                  let format = (r["format"] as? String).flatMap(WebSession.Format.init(rawValue:)) else { return false }
+            session.markSaved(as: format)
+            if let name = r["name"] as? String { session.fileName = name }
+            return true
         case "rename":
             if let name = r["name"] as? String { session.fileName = name }
             return info()

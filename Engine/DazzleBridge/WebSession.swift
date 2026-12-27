@@ -44,7 +44,12 @@ final class WebSession {
     private var coalescing: String?
     /// Counts changes, so the page knows when to draw again.
     private(set) var contentVersion = 0
+    let id = UUID().uuidString
     private var savedVersion = 0
+
+    func recoverDraft() {
+        savedVersion = -1
+    }
     /// Each slide's own count of changes, so the page draws again only the
     /// slides that changed, and its thumbnails.
     private(set) var revisions: [Slide.ID: Int] = [:]

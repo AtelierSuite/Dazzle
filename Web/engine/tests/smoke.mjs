@@ -3528,6 +3528,20 @@ test("stores a new hierarchy as editable diagram parts", () => {
   assert.match(JSON.stringify(call("scene").result), /East/);
 });
 
+test("only confirms writes for the current document and revision", () => {
+  call("new");
+  call("setNotes", { text: "one" });
+  const first = call("save", { keep: true });
+  call("setNotes", { text: "two" });
+  assert.equal(call("confirmSave", first.result).state.edited, true);
+  const current = call("save", { keep: true });
+  assert.equal(call("confirmSave", current.result).state.edited, false);
+  call("open", { name: "copy.pptx", draft: true }, current.payload);
+  assert.equal(call("select", { slide: call("info").state.sel.slide }).state.edited, true);
+  call("setNotes", { text: "three" });
+  assert.equal(call("confirmSave", first.result).state.edited, true);
+});
+
 for (const path of process.argv.slice(2)) {
   try {
     const bytes = new Uint8Array(await readFile(path));

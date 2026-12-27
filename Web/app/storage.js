@@ -60,8 +60,9 @@ export async function recentDocuments() {
 export async function saveRecord(record) {
   try {
     await transaction("documents", "readwrite", (store) => store.put(record));
+    return true;
   } catch {
-    // Storage may be unavailable (private browsing); recents are a convenience.
+    return false;
   }
 }
 
@@ -88,12 +89,18 @@ async function draftsFolder() {
 /** Writes an autosaved copy of a document. */
 export async function writeDraft(id, bytes) {
   try {
-    const folder = await draftsFolder();
+    const existing = await transaction("blobs", "readonly", (store) => store.get(id));
+    const folder = existing instanceof Blob ? null : await draftsFolder();
     if (folder) {
       const file = await folder.getFileHandle(id, { create: true });
       const writable = await file.createWritable();
-      await writable.write(bytes);
-      await writable.close();
+      try {
+        await writable.write(bytes);
+        await writable.close();
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
+      }
       return true;
     }
   } catch {
@@ -110,17 +117,15 @@ export async function writeDraft(id, bytes) {
 /** @returns {Promise<Uint8Array | null>} */
 export async function readDraft(id) {
   try {
-    const folder = await draftsFolder();
-    if (folder) {
-      const file = await (await folder.getFileHandle(id)).getFile();
-      return new Uint8Array(await file.arrayBuffer());
-    }
+    const blob = await transaction("blobs", "readonly", (store) => store.get(id));
+    if (blob?.size) return new Uint8Array(await blob.arrayBuffer());
   } catch {
-    // Try IndexedDB.
+    // Older drafts may only exist in the private file system.
   }
   try {
-    const blob = await transaction("blobs", "readonly", (store) => store.get(id));
-    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    const folder = await draftsFolder();
+    const file = await (await folder?.getFileHandle(id))?.getFile();
+    return file?.size ? new Uint8Array(await file.arrayBuffer()) : null;
   } catch {
     return null;
   }

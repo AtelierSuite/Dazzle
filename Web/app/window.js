@@ -2660,7 +2660,7 @@ export class PresentationWindow {
         return;
       }
       if (!open) return;
-      await this.flushAutosave();
+      if (!(await this.flushAutosave())) return;
       location.reload();
     };
     retry.addEventListener("click", attempt);
@@ -2841,11 +2841,12 @@ export class PresentationWindow {
   }
 
   async flushAutosave() {
-    if (this.autosaveTimer) {
-      clearTimeout(this.autosaveTimer);
-      this.autosaveTimer = null;
-      await this.autosave();
-    }
+    clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = null;
+    await this.autosave();
+    if (!this.hasUnkeptChanges) return true;
+    this.showMessage(t("Web.Error.Draft"), "error");
+    return false;
   }
 
   /** Everything typed so far, with the engine. */
@@ -2857,7 +2858,7 @@ export class PresentationWindow {
 
   async newDocument() {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     const name = t("Web.Document.Untitled");
     const backdrop = this.sheet(`
       <form class="ds-sheet" role="dialog" aria-labelledby="design-title">
@@ -2898,7 +2899,8 @@ export class PresentationWindow {
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
   async openFile(file, { draftOf = null } = {}) {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
+    let record;
     try {
       let password;
       if (file.bytes[0] === 0xd0 && file.bytes[1] === 0xcf && (await this.engine.call("protection", {}, file.bytes.slice())).password) {
@@ -2907,21 +2909,21 @@ export class PresentationWindow {
         file = { name: file.name.replace(/\.[^.]+$/, "") + " (2).pptx", bytes: file.bytes };
         draftOf = null;
       }
-      this.document = null;
-      await this.engine.call("open", { name: file.name, password }, file.bytes);
+      const recents = await storage.recentDocuments();
+      const existing = file.handle
+        ? await (async () => {
+          for (const record of recents) if (!record.draftAt && record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
+          return null;
+        })()
+        : null;
+      record = draftOf ?? existing ?? { id: crypto.randomUUID() };
+      if (!(await this.flushAutosave())) return;
+      await this.engine.call("open", { name: file.name, password, draft: Boolean(draftOf?.draftAt) }, file.bytes);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
       if (!this.document) this.showStart();
       return;
     }
-    const recents = await storage.recentDocuments();
-    const existing = file.handle
-      ? await (async () => {
-        for (const record of recents) if (record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
-        return null;
-      })()
-      : null;
-    const record = draftOf ?? existing ?? { id: crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showNotices();
     // A slide show file opens straight into playing, as PowerPoint opens one.
@@ -2933,9 +2935,6 @@ export class PresentationWindow {
       const bytes = await storage.readDraft(record.id);
       if (bytes) {
         await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
-        // The draft has unsaved changes: show it as edited.
-        this.engine.state.edited = true;
-        this.updateTitle();
         return;
       }
     }
@@ -2945,7 +2944,7 @@ export class PresentationWindow {
     }
     try {
       const file = await files.readHandle(record.handle);
-      if (file) await this.openFile(file, { draftOf: record });
+      if (file) await this.openFile(file);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", record.name, error.message), "error");
     }
@@ -2987,28 +2986,27 @@ export class PresentationWindow {
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
     await this.canvas.endEditing({ commit: false });
-    await storage.removeDraft(record.id);
     const saved = { ...record };
     delete saved.draftAt;
     delete saved.draftName;
     await this.openFile(file, { draftOf: saved });
+    if (this.document !== record && this.document?.id === saved.id) await storage.removeDraft(saved.id);
   }
 
   /** File › Duplicate: a copy of the presentation as it is now, opened as a new, unsaved document. */
   async duplicateDocument() {
     if (!this.document) return;
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     try {
       const { result, payload } = await this.engine.call("save", { keep: true, draft: true });
       const dot = result.fileName.lastIndexOf(".");
       const name = dot > 0 ? `${t("Web.Document.CopyName", result.fileName.slice(0, dot))}${result.fileName.slice(dot)}` : t("Web.Document.CopyName", result.fileName);
       const record = { id: crypto.randomUUID(), name, openedAt: Date.now() };
-      if (await storage.writeDraft(record.id, payload)) Object.assign(record, { draftAt: Date.now(), draftName: name });
+      if (!(await storage.writeDraft(record.id, payload))) throw new Error(t("Web.Error.Draft"));
+      Object.assign(record, { draftAt: Date.now(), draftName: name });
+      if (!(await storage.saveRecord(record))) throw new Error(t("Web.Error.Draft"));
       await this.openFile({ name, bytes: payload }, { draftOf: record });
-      // Not saved anywhere yet: Save asks where.
-      this.engine.state.edited = true;
-      this.updateTitle();
     } catch (error) {
       this.showMessage(error.message, "error");
     }
@@ -3016,7 +3014,7 @@ export class PresentationWindow {
 
   async closeDocument() {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     this.showStart();
   }
 
@@ -3035,18 +3033,28 @@ export class PresentationWindow {
     }, AUTOSAVE_DELAY);
   }
 
-  /** Keeps a copy of the open presentation on this device, so closing the window loses nothing. */
-  async autosave() {
+  enqueueWrite(write) {
+    const record = this.document;
+    const pending = (this.pendingWrite ?? Promise.resolve()).then(() => {
+      if (this.document === record && record) return write(record);
+    });
+    this.pendingWrite = pending.catch(() => {});
+    return pending;
+  }
+
+  autosave() {
+    return this.enqueueWrite(() => this.writeDraft());
+  }
+
+  async writeDraft() {
     const record = this.document;
     if (!this.hasUnkeptChanges) return;
-    const version = this.engine.state.version;
     try {
       const { result, payload } = await this.engine.call("save", { keep: true, draft: true });
       if (await storage.writeDraft(record.id, payload)) {
         record.draftAt = Date.now();
         record.draftName = result.fileName;
-        this.keptVersion = version;
-        await storage.saveRecord(record);
+        if (await storage.saveRecord(record)) this.keptVersion = result.version;
       }
     } catch {
       // A failed autosave leaves the last one in place; saving will report errors.
@@ -3076,40 +3084,31 @@ export class PresentationWindow {
     }
   }
 
-  async save() {
-    const record = this.document;
-    if (!record) return;
-    await this.flushEdits();
-    const format = this.defaultFormat();
-    const sameKind = record.handle && record.handle.name === format.fileName;
-    if (!sameKind) return this.saveAs();
-    try {
-      const { payload } = await this.engine.call("save", { format: format.key, author: readSetting("author", "") });
-      if (!(await files.writeHandle(record.handle, payload))) return;
-      await this.saved(record);
-    } catch (error) {
-      const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
-      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
-      this.showMessage(error.message, "error");
-    }
+  save() {
+    return this.enqueueWrite((record) => this.writeFile(record));
   }
 
-  async saveAs(format = this.defaultFormat()) {
-    const record = this.document;
-    if (!record) return;
+  saveAs(format = this.defaultFormat()) {
+    return this.enqueueWrite((record) => this.writeFile(record, format));
+  }
+
+  async writeFile(record, requested) {
     await this.flushEdits();
+    const format = requested ?? this.defaultFormat();
     try {
       const { result, payload } = await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: true });
-      const saved = await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key) });
-      if (!saved) return;
-      await this.engine.call("rename", { name: saved.name });
-      await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: false }).catch(() => {});
-      record.name = saved.name;
-      record.handle = saved.handle;
-      await this.saved(record);
+      let target = record;
+      if (requested || !record.handle || record.handle.name !== format.fileName) {
+        target = await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key) });
+        if (!target) return;
+      } else if (!(await files.writeHandle(record.handle, payload))) return;
+      if (this.document !== record || !(await this.engine.call("confirmSave", { ...result, name: target.name }))) return;
+      record.name = target.name;
+      record.handle = target.handle;
+      await this.saved(record, result.version);
     } catch (error) {
       const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
-      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
+      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.writeFile(record, copy);
       this.showMessage(error.message, "error");
     }
   }
@@ -3126,15 +3125,16 @@ export class PresentationWindow {
     }
   }
 
-  async saved(record) {
+  async saved(record, version) {
+    if (this.engine.state.version !== version) return;
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
     await storage.removeDraft(record.id);
     delete record.draftAt;
     delete record.draftName;
     await storage.saveRecord({ ...record, openedAt: Date.now() });
-    if (this.engine.state) this.engine.state.edited = false;
-    this.keptVersion = this.engine.state?.version;
+    this.keptVersion = version;
+    if (this.engine.state.version !== version) return;
     this.updateTitle();
     this.showMessage(t("Web.Document.SavedAs", record.name), "success");
   }
