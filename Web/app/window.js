@@ -427,7 +427,7 @@ export class PresentationWindow {
         label: t("Menu.File.RevertToSaved"), enabled: Boolean(this.document?.handle) && (Boolean(state?.edited) || Boolean(this.document?.draftAt)),
         run: () => this.revertToSaved(),
       },
-      duplicate: { label: t("Menu.File.Duplicate"), enabled: has, run: () => this.duplicateDocument() },
+      duplicateDocument: { label: t("Menu.File.Duplicate"), enabled: has, run: () => this.duplicateDocument() },
       openPackage: { label: t("Web.Menu.OpenPackage"), run: () => this.openPicked({ package: true }) },
       close: { label: t("Menu.File.Close"), shortcut: shortcut("W"), enabled: has, run: () => this.closeDocument() },
       save: { label: t("Menu.File.Save"), shortcut: shortcut("S"), enabled: has, run: () => this.save() },
@@ -692,7 +692,7 @@ export class PresentationWindow {
       ...this.items("new", "open", ...(files.canPickPackages ? ["openPackage"] : [])),
       { label: t("Menu.File.OpenRecent"), submenu: this.recentItems() },
       { separator: true },
-      ...this.items("close", "save", "saveAs", "duplicate", "rename", "revert"),
+      ...this.items("close", "save", "saveAs", "duplicateDocument", "rename", "revert"),
       ...(navigator.share ? this.items("share") : []),
       { separator: true },
       { label: t("Menu.File.ExportTo"), disabled: !this.document, submenu: [
