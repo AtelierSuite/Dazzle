@@ -1941,6 +1941,7 @@ final class EditorState {
         }
         updateRuns(in: &presentation) {
             $0.latinFont = family
+            $0.eastAsianFont = family == "+mj-lt" ? "+mj-ea" : family == "+mn-lt" ? "+mn-ea" : family
             $0.complexScriptFont = complexScript
         }
     }

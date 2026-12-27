@@ -276,10 +276,12 @@ struct RightToLeftTextTests {
         state.setFontFamily("Arial Hebrew", in: &presentation)
         var run = try #require(presentation.slides[0].shapes[0].text?.paragraphs.first?.runs.first?.properties)
         #expect(run.latinFont == "Arial Hebrew")
+        #expect(run.eastAsianFont == "Arial Hebrew")
         #expect(run.complexScriptFont == "Arial Hebrew")
         state.setFontFamily("+mj-lt", in: &presentation)
         run = try #require(presentation.slides[0].shapes[0].text?.paragraphs.first?.runs.first?.properties)
         #expect(run.latinFont == "+mj-lt")
+        #expect(run.eastAsianFont == "+mj-ea")
         #expect(run.complexScriptFont == "+mj-cs")
     }
 
