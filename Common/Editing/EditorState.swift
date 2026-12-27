@@ -1077,10 +1077,16 @@ final class EditorState {
 
     func duplicateSelectedShape(in presentation: inout Presentation) {
         let originals = selectedShapes(in: presentation).filter(\.isEditable)
-        guard !originals.isEmpty, var nextID = selectedSlide(in: presentation)?.nextShapeID else { return }
+        guard !originals.isEmpty, let slide = selectedSlide(in: presentation) else { return }
+        var nextID = slide.nextShapeID
+        var relationships = slide.relationships
+        var importer = PartImporter(from: presentation, into: presentation)
         var copies: [SlideShape] = []
         for original in originals {
-            var shape = SlideShape(copying: original)
+            let source = original.isChart ? importer.transplant(
+                original, from: slide, into: &relationships, targetPart: slide.partName ?? PartImporter.newSlidePart
+            ) : original
+            var shape = SlideShape(copying: source)
             shape.shapeID = nextID
             nextID += 1
             // Offset a little, so the copy is visibly a copy.
@@ -1092,7 +1098,12 @@ final class EditorState {
         }
         // Copied connectors join the copies of the shapes they joined.
         copies.reconnect(Dictionary(zip(originals.map(\.shapeID), copies.map(\.shapeID))) { first, _ in first })
-        updateSlide(in: &presentation) { $0.shapes.append(contentsOf: copies) }
+        presentation.addedParts = importer.target.addedParts
+        presentation.addedContentTypes = importer.target.addedContentTypes
+        updateSlide(in: &presentation) {
+            $0.relationships = relationships
+            $0.shapes.append(contentsOf: copies)
+        }
         selectedShapeIDs = copies.map(\.id)
     }
 
@@ -1471,20 +1482,18 @@ final class EditorState {
                 return otherChart.path == chart.path
             }
         }
+        var source = shape.source
         if isShared {
             var importer = PartImporter(from: presentation, into: presentation)
-            if let copy = importer.importPart(chart.path) {
-                presentation.addedParts = importer.target.addedParts
-                presentation.addedContentTypes = importer.target.addedContentTypes
-                let slidePart = presentation.slides[slideIndex].partName ?? PartImporter.newSlidePart
-                for index in presentation.slides[slideIndex].relationships.indices {
-                    let relationship = presentation.slides[slideIndex].relationships[index]
-                    guard [OOXML.RelationshipType.chart, ChartWriter.extendedRelationship].contains(relationship.type),
-                          PackagePath.resolve(relationship.target, from: slidePart) == chart.path else { continue }
-                    presentation.slides[slideIndex].relationships[index].target = PackagePath.relativeTarget(to: copy, from: slidePart)
-                }
-                chart.path = copy
-            }
+            let slide = presentation.slides[slideIndex]
+            var relationships = slide.relationships
+            let copied = importer.transplant(shape, from: slide, into: &relationships, targetPart: slide.partName ?? PartImporter.newSlidePart)
+            guard case .chart(let copy?) = copied.kind, copy.path != chart.path else { return }
+            presentation.addedParts = importer.target.addedParts
+            presentation.addedContentTypes = importer.target.addedContentTypes
+            presentation.slides[slideIndex].relationships = relationships
+            chart.path = copy.path
+            source = copied.source
         }
 
         let workbook = ChartWriter.workbookPath(of: chart, in: presentation)
@@ -1499,7 +1508,10 @@ final class EditorState {
         }
         // Read back, so each plot and series holds the XML it now has.
         let written = Chart(path: chart.path, data: data) ?? chart
-        updateShape(shape.id, edits: [], in: &presentation) { $0.kind = .chart(written) }
+        updateShape(shape.id, edits: [], in: &presentation) {
+            $0.source = source
+            $0.kind = .chart(written)
+        }
     }
 
     /// Adds a chart of `kind`, with PowerPoint's sample data, in the middle of the slide.

@@ -17,7 +17,7 @@ extension EditorState {
         var pasted: [SlideShape] = []
 
         for original in shapes {
-            var shape = isSameSlide ? original : importer.transplant(
+            var shape = isSameSlide && !original.isChart ? original : importer.transplant(
                 original, from: slide, into: &target.relationships,
                 targetPart: target.partName ?? PartImporter.newSlidePart
             )
@@ -221,5 +221,12 @@ extension EditorState {
         }
         let wanted = kinds(layout)
         return layouts.first { kinds($0) == wanted } ?? layouts.first
+    }
+}
+
+extension SlideShape {
+    var isChart: Bool {
+        if case .chart = kind { return true }
+        return false
     }
 }

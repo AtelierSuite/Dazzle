@@ -6,6 +6,27 @@ import Testing
 @Suite("Chart workbooks")
 @MainActor
 struct ChartWorkbookTests {
+    @Test func independentChartCopies() throws {
+        var deck = Presentation.blank
+        let state = EditorState()
+        state.selectedSlideID = deck.slides[0].id
+        state.insertChart(.column, in: &deck)
+        deck = try reread(deck)
+        state.selectedSlideID = deck.slides[0].id
+        state.selectedShapeID = deck.slides[0].shapes.last?.id
+        state.duplicateSelectedShape(in: &deck)
+        state.updateChart(in: &deck) { $0.plots[0].series[0].values[0] = 987 }
+        let saved = try reread(deck)
+        let charts = saved.slides[0].shapes.compactMap { shape -> Chart? in
+            if case .chart(let chart) = shape.kind { return chart }
+            return nil
+        }
+        try #require(charts.count == 2)
+        #expect(charts[0].path != charts[1].path)
+        #expect(charts[0].allSeries[0].values[0] != 987)
+        #expect(charts[1].allSeries[0].values[0] == 987)
+    }
+
     @Test(arguments: ["docx", "pptx"])
     func editEmbeddedText(_ ext: String) throws {
         var deck = Presentation.blank

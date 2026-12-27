@@ -156,6 +156,7 @@ public struct PartImporter {
             paths[old] = new
             return new
         }
+        if case .chart(let chart?) = shape.kind { _ = importPart(chart.path) }
         return shape.remapped(xml: rewrite, path: path)
     }
 
@@ -165,7 +166,7 @@ public struct PartImporter {
 
     /// Parts that belong to the slide that uses them, rather than being shared.
     private static func isOwned(_ type: String) -> Bool {
-        type.hasSuffix("/chart") || type.hasSuffix("/diagramData") || type.hasSuffix("/diagramLayout")
+        type.hasSuffix("/chart") || type == ChartWriter.extendedRelationship || type.hasSuffix("/diagramData") || type.hasSuffix("/diagramLayout")
             || type.hasSuffix("/diagramQuickStyle") || type.hasSuffix("/diagramColors")
             || type.hasSuffix("/diagramDrawing") || type.hasSuffix("/package") || type.hasSuffix("/oleObject")
             || type.hasSuffix("/chartUserShapes")
