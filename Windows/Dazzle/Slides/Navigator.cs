@@ -85,9 +85,7 @@ public sealed class Navigator : UserControl
         if (state == null || moved.Count == 0) return;
         var order = list.Items.OfType<ListViewItem>().Select(item => (string)item.Tag).ToList();
         if (order.SequenceEqual(shown)) return;
-        var last = order.FindLastIndex(moved.Contains);
-        var next = order.Skip(last + 1).FirstOrDefault(id => !id.StartsWith("section:"));
-        var to = next == null ? state.Slides.Count : state.Slides.FindIndex(slide => slide.Id == next);
+        var to = order.TakeWhile(id => !moved.Contains(id)).Count(id => !id.StartsWith("section:"));
         var ids = new JsonArray();
         foreach (var id in moved.OrderBy(id => state.Slides.FindIndex(slide => slide.Id == id))) ids.Add(id);
         var section = order.Take(order.FindIndex(moved.Contains)).LastOrDefault(id => id.StartsWith("section:"))?[8..];

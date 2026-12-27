@@ -213,7 +213,25 @@ public struct SlideShape: Identifiable, Equatable, Hashable, Sendable {
     public var kind: Kind
     /// Where the shape sits. For a placeholder that does not say, this is
     /// where its layout puts it.
-    public var frame: EMURect
+    public var frame: EMURect {
+        didSet {
+            guard frame != oldValue, case .diagram(var members) = kind else { return }
+            let old = oldValue.points, new = frame.points
+            let sx = old.width > 0 ? new.width / old.width : 1
+            let sy = old.height > 0 ? new.height / old.height : 1
+            func mapped(_ rect: EMURect) -> EMURect {
+                let bounds = rect.points
+                return EMURect(points: CGRect(x: new.minX + (bounds.minX - old.minX) * sx,
+                                              y: new.minY + (bounds.minY - old.minY) * sy,
+                                              width: bounds.width * sx, height: bounds.height * sy))
+            }
+            for index in members.indices {
+                members[index].frame = mapped(members[index].frame)
+                members[index].textFrame = members[index].textFrame.map(mapped)
+            }
+            kind = .diagram(members)
+        }
+    }
     /// Whether the file gives the frame, rather than the layout.
     public var hasOwnFrame: Bool
     /// Degrees clockwise.

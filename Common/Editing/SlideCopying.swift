@@ -17,7 +17,7 @@ extension EditorState {
         var pasted: [SlideShape] = []
 
         for original in shapes {
-            var shape = isSameSlide ? original : importer.transplant(
+            var shape = isSameSlide && !original.isChart ? original : importer.transplant(
                 original, from: slide, into: &target.relationships,
                 targetPart: target.partName ?? PartImporter.newSlidePart
             )
@@ -33,7 +33,7 @@ extension EditorState {
                 }
             }
             // Pasted where it came from, a copy steps aside so it shows.
-            if (target.shapes + pasted).contains(where: { $0.frame == shape.frame }) {
+            while (target.shapes + pasted).contains(where: { $0.frame == shape.frame }) {
                 shape.frame.x += 182_880
                 shape.frame.y += 182_880
             }
@@ -159,6 +159,7 @@ extension EditorState {
     ) -> Slide {
         let layout = matchingLayout(for: source.layout(for: slide), in: presentation)
         var copy = Slide(layoutPath: layout?.path ?? slide.layoutPath)
+        copy.colorMapOverride = slide.colorMapOverride
         if let layout {
             copy.relationships = [Relationship(
                 id: "rId1", type: OOXML.RelationshipType.slideLayout,
@@ -221,5 +222,12 @@ extension EditorState {
         }
         let wanted = kinds(layout)
         return layouts.first { kinds($0) == wanted } ?? layouts.first
+    }
+}
+
+extension SlideShape {
+    var isChart: Bool {
+        if case .chart = kind { return true }
+        return false
     }
 }

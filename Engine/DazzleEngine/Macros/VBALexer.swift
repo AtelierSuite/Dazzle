@@ -126,15 +126,17 @@ public enum VBALexer {
                     digits.append(next)
                     index += 1
                 }
+                let suffix = peek()
                 while let next = peek(), "&%^".contains(next) { index += 1 }
                 guard let value = UInt64(digits, radix: radix) else {
                     throw VBASyntaxError(message: VBASyntaxError.text("Macro.Syntax.MalformedNumber"), line: line)
                 }
                 // `&HFFFF` is an Integer and so -1; wider literals are Longs.
                 let signed: Int
-                if digits.count <= 4 { signed = Int(Int16(truncatingIfNeeded: value)) }
+                if suffix == "^" { signed = Int(truncatingIfNeeded: value) }
+                else if digits.count <= 4, suffix != "&" { signed = Int(Int16(truncatingIfNeeded: value)) }
                 else if digits.count <= 8 { signed = Int(Int32(truncatingIfNeeded: value)) }
-                else { signed = Int(Int64(bitPattern: value)) }
+                else { signed = Int(truncatingIfNeeded: value) }
                 emit(.integer(signed))
                 continue
             }

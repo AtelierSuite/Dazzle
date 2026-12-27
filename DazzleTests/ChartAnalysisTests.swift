@@ -70,6 +70,11 @@ enum ChartAnalysisFixture {
 @Suite("Chart trendlines and error bars")
 @MainActor
 struct ChartAnalysisTests {
+    @Test func quotedUnitsAreNotDates() {
+        #expect(ChartPainter.date(123, format: #""USD" #,##0"#) == nil)
+        #expect(ChartPainter.date(123, format: #"0 "days""#) == nil)
+    }
+
     private func chart(_ data: Data) throws -> Chart {
         try #require(Chart(path: "ppt/charts/chart1.xml", data: data))
     }

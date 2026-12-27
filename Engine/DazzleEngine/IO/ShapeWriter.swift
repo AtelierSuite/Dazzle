@@ -1012,6 +1012,14 @@ public struct ShapeWriter {
                 element.insertChild(latin, at: before ?? element.children.count)
             }
         }
+        if let font = properties.eastAsianFont, let eastAsian = fragment("<a:ea typeface=\"\(XMLLite.escape(font))\"/>") {
+            if let existing = element.firstChild(named: "ea") {
+                if existing.attribute("typeface") != font { element.replaceChild(existing, with: eastAsian) }
+            } else {
+                let before = element.children.firstIndex { ["cs", "sym", "hlinkClick", "hlinkMouseOver", "rtl", "extLst"].contains($0.name) }
+                element.insertChild(eastAsian, at: before ?? element.children.count)
+            }
+        }
         if let font = properties.complexScriptFont, let complex = fragment("<a:cs typeface=\"\(XMLLite.escape(font))\"/>") {
             if let existing = element.firstChild(named: "cs") {
                 // Its other attributes, such as `pitchFamily`, describe the typeface it named.

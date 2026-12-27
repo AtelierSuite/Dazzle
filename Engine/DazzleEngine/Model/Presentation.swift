@@ -304,6 +304,8 @@ public struct Slide: Identifiable, Equatable, Sendable {
     func duplicated(matching counterpart: Slide?) -> Slide {
         var copy = Slide(id: counterpart?.id ?? UUID(), layoutPath: layoutPath, relationships: relationships)
         copy.sourcePart = sourcePart
+        copy.colorMapOverride = colorMapOverride
+        copy.themeOverride = themeOverride
         copy.background = background
         copy.isHidden = isHidden
         copy.showsMasterShapes = showsMasterShapes

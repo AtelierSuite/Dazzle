@@ -350,8 +350,18 @@ export class SlideCanvas extends EventTarget {
       if (!handle && this.editing) {
         // A click outside the text being typed ends typing.
         const node = this.shapeAt(point);
-        if (node?.id === this.editing.id) return;
-        this.endEditing();
+        if (node?.id === this.editing.id) {
+          event.preventDefault();
+          const cell = event.target.closest?.(".table__cell");
+          const current = this.editing.cell;
+          if (cell && current && (current.r !== Number(cell.dataset.r) || current.c !== Number(cell.dataset.c))) {
+            const target = { r: Number(cell.dataset.r), c: Number(cell.dataset.c) };
+            this.endEditing().then(() => this.beginEditing(node.id, { cell: target, at: event }));
+          } else {
+            this.editing.flow.focus({ preventScroll: true });
+          }
+          return;
+        }
       }
       this.element.focus({ preventScroll: true });
       const pin = event.target.closest?.("[data-comment]")?.dataset.comment;
@@ -383,8 +393,9 @@ export class SlideCanvas extends EventTarget {
         this.select(ids, { groups });
         return;
       }
-      if (!this.selection.includes(node.id)) this.select([node.id], { groups });
-      if (!node.locked) this.drag(event, "move");
+      const ids = this.selection.includes(node.id) ? this.selection : [node.id];
+      if (this.editing || ids !== this.selection) this.select(ids, { groups });
+      if (!node.locked) this.drag(event, "move", ids);
     });
     this.element.addEventListener("dblclick", async (event) => {
       if (!this.scene || this.editing) return;
@@ -491,10 +502,10 @@ export class SlideCanvas extends EventTarget {
   }
 
   /** Follows the pointer until it is let go, moving, resizing, turning or rubber-banding. */
-  drag(start, mode) {
+  drag(start, mode, ids = this.selection) {
     const origin = this.point(start);
-    const nodes = this.selection.map((id) => this.shape(id)).filter((node) => node && !node.locked);
-    const others = this.shapes.filter((node) => !this.selection.includes(node.id));
+    const nodes = ids.map((id) => this.shape(id)).filter((node) => node && !node.locked);
+    const others = this.shapes.filter((node) => !ids.includes(node.id));
     let moved = false;
     const move = (event) => {
       const point = this.point(event);
@@ -737,7 +748,8 @@ export class SlideCanvas extends EventTarget {
       if (event.key.length === 1 && !event.altKey && this.selection.length === 1) {
         const node = this.shape(this.selection[0]);
         if (node && !node.locked && (node.text || node.prompt) && node.kind === "shape") {
-          this.beginEditing(node.id, { replace: true });
+          event.preventDefault();
+          this.beginEditing(node.id, { replace: true, initial: event.key });
         }
       }
     });
@@ -765,13 +777,12 @@ export class SlideCanvas extends EventTarget {
     return box;
   }
 
-  async beginEditing(id, { cell = null, at = null, caret = null, selectAll = false, replace = false, quiet = false } = {}) {
+  async beginEditing(id, { cell = null, at = null, caret = null, selectAll = false, replace = false, initial = "", quiet = false } = {}) {
     const node = this.shape(id);
     if (!node) return;
-    if (!quiet) {
-      if (cell) await this.engine.call("selectCell", { r: cell.r, c: cell.c, editing: true });
-      else await this.engine.call("beginText", { shape: id });
-    }
+    const started = quiet ? null : cell
+      ? this.engine.call("selectCell", { r: cell.r, c: cell.c, editing: true })
+      : this.engine.call("beginText", { shape: id });
     const box = this.editableBox(node, cell);
     if (!box) return;
     const flow = box.querySelector(".text__flow");
@@ -824,8 +835,10 @@ export class SlideCanvas extends EventTarget {
       selection.selectAllChildren(flow);
       selection.collapseToEnd();
     }
+    if (initial) document.execCommand("insertText", false, initial);
     this.watchSelection();
     this.dispatchEvent(new CustomEvent("editing", { detail: true }));
+    await started;
   }
 
   watchSelection() {

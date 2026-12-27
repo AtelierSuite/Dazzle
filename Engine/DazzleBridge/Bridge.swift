@@ -118,6 +118,7 @@ final class Bridge {
             guard let payload else { throw Failure(message: "No file was given.") }
             let data = try (r["password"] as? String).map { try ProtectedPresentation.open(payload, password: $0) } ?? payload
             session = try WebSession(data: data, fileName: r["name"] as? String ?? "Untitled.pptx")
+            if r["draft"] as? Bool == true { session.recoverDraft() }
             return info()
         case "protectedCopy":
             guard let password = r["password"] as? String else { throw ProtectedPresentation.Failure.invalid }
@@ -131,7 +132,14 @@ final class Bridge {
             output = try session.data(as: format, savedBy: r["draft"] as? Bool == true ? nil : r["author"] as? String ?? "")
             let fileName = session.fileName(for: format)
             if r["keep"] as? Bool != true { session.markSaved(as: format) }
-            return ["fileName": fileName, "format": format.rawValue, "mime": format.mimeType]
+            return ["fileName": fileName, "format": format.rawValue, "mime": format.mimeType,
+                    "session": session.id, "version": session.contentVersion] as [String: Any]
+        case "confirmSave":
+            guard r["session"] as? String == session.id, r["version"] as? Int == session.contentVersion,
+                  let format = (r["format"] as? String).flatMap(WebSession.Format.init(rawValue:)) else { return false }
+            session.markSaved(as: format)
+            if let name = r["name"] as? String { session.fileName = name }
+            return true
         case "rename":
             if let name = r["name"] as? String { session.fileName = name }
             return info()
@@ -233,7 +241,10 @@ final class Bridge {
             guard let layout else { throw Failure(message: "The presentation has no layouts.") }
             edit { state, presentation in state.addSlide(using: layout, in: &presentation) }
         case "duplicateSlides":
-            for id in uuids(r["ids"]).reversed() { edit { state, presentation in state.duplicateSlide(id, in: &presentation) } }
+            let ids = uuids(r["ids"])
+            edit { state, presentation in
+                for id in ids.reversed() { state.duplicateSlide(id, in: &presentation) }
+            }
         case "deleteSlides":
             let ids = uuids(r["ids"])
             edit { state, presentation in
@@ -294,8 +305,13 @@ final class Bridge {
             let ids = uuids(r["ids"])
             edit { state, presentation in for id in ids { state.toggleHidden(id, in: &presentation) } }
         case "setNotes":
-            edit(coalesce: "notes:\(editor.selectedSlideID?.uuidString ?? "")") { state, presentation in
-                state.setNotes(r["text"] as? String ?? "", in: &presentation)
+            let id = r["slide"] == nil ? editor.selectedSlideID : uuid(r["slide"])
+            guard let id, let index = presentation.index(of: id) else { return nil }
+            edit(coalesce: "notes:\(id)") { _, presentation in
+                let text = r["text"] as? String ?? ""
+                guard presentation.slides[index].notes != text else { return }
+                presentation.slides[index].notes = text
+                presentation.slides[index].areNotesModified = true
             }
         case "setLayout":
             guard let path = r["layout"] as? String, presentation.resources.layouts[path] != nil else { throw Failure(message: "No such layout.") }
@@ -471,8 +487,8 @@ final class Bridge {
                     let frame = Self.placed(shape.frame.points.size, at: dropped, in: presentation.slideSize.points)
                     state.setTransform(frame: frame, rotation: 0, of: shape.id, in: &presentation)
                 }
+                if let ext = r["ext"] as? String, ext != "mp4" { self.renameLastMedia(to: ext, in: &presentation) }
             }
-            if let ext = r["ext"] as? String, ext != "mp4" { renameLastMedia(to: ext) }
         case "insertTable":
             let rows = min(max(r["rows"] as? Int ?? 3, 1), 50)
             let columns = min(max(r["columns"] as? Int ?? 3, 1), 30)
@@ -1080,20 +1096,56 @@ final class Bridge {
             return matches.count
 
         // Copy and paste, within this window
-        case "copy":
+        case "copy", "cut":
             guard let slide = editor.selectedSlide(in: presentation) else { return nil }
             let shapes = editor.selectedShapes(in: presentation)
             if shapes.isEmpty || r["slides"] != nil {
                 // Masters and layouts are not slides to paste among slides.
                 guard !presentation.isInMasterView else { return nil }
                 let ids = Set(uuids(r["slides"]).isEmpty ? [slide.id] : uuids(r["slides"]))
-                clipboard = .slides(presentation.slides.filter { ids.contains($0.id) }, presentation: presentation)
-                return ["kind": "slides", "text": presentation.slides.filter { ids.contains($0.id) }.compactMap(\.title).joined(separator: "\n")]
+                let slides = presentation.slides.filter { ids.contains($0.id) }
+                guard !slides.isEmpty else { return nil }
+                clipboard = .slides(slides, presentation: presentation)
+                if command == "cut", slides.count < presentation.slides.count {
+                    edit { state, presentation in
+                        for slide in slides { state.deleteSlide(slide.id, in: &presentation) }
+                    }
+                }
+                return ["kind": "slides", "text": slides.compactMap(\.title).joined(separator: "\n")]
             }
             clipboard = .shapes(shapes, slide: slide, presentation: presentation)
+            if command == "cut" { edit { state, presentation in state.deleteSelectedShape(in: &presentation) } }
             return ["kind": "shapes", "text": shapes.compactMap { $0.text?.plainText.nilIfEmpty }.joined(separator: "\n")]
-        case "paste":
+        case "clipboardPackage":
+            var package = Presentation.blank
+            let state = EditorState()
+            package.slides[0].shapes = []
+            state.selectSlide(package.slides[0].id)
             switch clipboard {
+            case .shapes(let shapes, let slide, let source)?:
+                package.slideSize = source.slideSize
+                state.pasteShapes(shapes, from: slide, of: source, into: &package)
+            case .slides(let slides, let source)?:
+                package.slideSize = source.slideSize
+                state.pasteSlides(slides, from: source, into: &package)
+                guard package.slides.count > 1 else { return nil }
+                package.slides.removeFirst()
+            case nil: return nil
+            }
+            output = try PPTXWriter.data(from: package)
+            return true
+        case "paste":
+            let contents: Clipboard?
+            if let payload {
+                let package = try PPTXReader.presentation(from: payload)
+                guard let first = package.slides.first else { return false }
+                contents = r["kind"] as? String == "slides"
+                    ? .slides(package.slides, presentation: package)
+                    : .shapes(first.shapes, slide: first, presentation: package)
+            } else {
+                contents = clipboard
+            }
+            switch contents {
             case .shapes(let shapes, let slide, let source)?:
                 edit { state, presentation in state.pasteShapes(shapes, from: slide, of: source, into: &presentation) }
             case .slides(let slides, let source)?:
@@ -1186,19 +1238,16 @@ final class Bridge {
     }
 
     /// A movie that isn't MP4 keeps its own extension, so it plays where it is opened.
-    private func renameLastMedia(to ext: String) {
-        // The editor names new movies .mp4; a WebM or QuickTime movie keeps what it is.
-        edit { _, presentation in
-            guard let slideIndex = presentation.slides.firstIndex(where: { $0.id == self.editor.selectedSlideID }),
-                  let shapeIndex = presentation.slides[slideIndex].shapes.lastIndex(where: { $0.id == self.editor.selectedShapeID }),
-                  case .picture(var picture) = presentation.slides[slideIndex].shapes[shapeIndex].kind,
-                  let old = picture.media?.path, let data = presentation.addedParts[old] else { return }
-            let renamed = PackagePath.unused(prefix: "ppt/media/media", suffix: "." + ext, taken: presentation.partNames)
-            presentation.addedParts[old] = nil
-            presentation.addedParts[renamed] = data
-            picture.media?.path = renamed
-            presentation.slides[slideIndex].shapes[shapeIndex].kind = .picture(picture)
-        }
+    private func renameLastMedia(to ext: String, in presentation: inout Presentation) {
+        guard let slideIndex = presentation.slides.firstIndex(where: { $0.id == self.editor.selectedSlideID }),
+              let shapeIndex = presentation.slides[slideIndex].shapes.lastIndex(where: { $0.id == self.editor.selectedShapeID }),
+              case .picture(var picture) = presentation.slides[slideIndex].shapes[shapeIndex].kind,
+              let old = picture.media?.path, let data = presentation.addedParts[old] else { return }
+        let renamed = PackagePath.unused(prefix: "ppt/media/media", suffix: "." + ext, taken: presentation.partNames)
+        presentation.addedParts[old] = nil
+        presentation.addedParts[renamed] = data
+        picture.media?.path = renamed
+        presentation.slides[slideIndex].shapes[shapeIndex].kind = .picture(picture)
     }
 
     private func inspectorColor(_ color: RGBAColor) -> String {
@@ -1363,8 +1412,7 @@ final class Bridge {
                     paragraph.runs.append(run)
                     continue
                 }
-                if let original, case .field = original.kind, runJSON["field"] as? Bool == true {
-                    // A field the page showed whole, unchanged.
+                if let original, original.kind != .text, original.kind != .lineBreak, runJSON["field"] as? Bool == true {
                     paragraph.runs.append(original)
                     previous = original.properties
                     continue

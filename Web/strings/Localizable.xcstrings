@@ -666,6 +666,41 @@
         }
       }
     },
+    "Web.Error.Draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t keep a draft. Save the presentation before closing it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下書きを保存できませんでした。閉じる前にプレゼンテーションを保存してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "초안을 저장할 수 없습니다. 닫기 전에 프레젠테이션을 저장하십시오."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法存储草稿。请在关闭前存储演示文稿。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法儲存草稿。請在關閉前儲存簡報。"
+          }
+        }
+      }
+    },
     "Web.Error.Engine": {
       "extractionState": "manual",
       "localizations": {

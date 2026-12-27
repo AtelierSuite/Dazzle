@@ -148,7 +148,7 @@ public sealed partial class MainWindow
                     pages.Add((bytes, (int)picture.SizeInPixels.Width, (int)picture.SizeInPixels.Height));
                 }
             }
-            await File.WriteAllBytesAsync(file.Path, PDF(pages, width, height));
+            await WriteAtomically(file.Path, PDF(pages, width, height));
         }
         catch (Exception error)
         {
@@ -197,15 +197,23 @@ public sealed partial class MainWindow
     // MARK: - Clipboard
 
     const string ClipboardMark = "Dazzle.Shapes";
+    const string ClipboardPackage = "Dazzle.Selection.Presentation";
+    string? clipboardID;
 
     async Task Copy(bool cut)
     {
         var arguments = new JsonObject();
         if (engine.State?.SelectedShapes.Count == 0 && navigator.SelectedIds.Count > 0) arguments["slides"] = SlideIds();
-        var copied = await engine.Call("copy", arguments);
+        var copied = await engine.Call(cut ? "cut" : "copy", arguments);
         if (!copied.Ok || copied.Result.ValueKind != JsonValueKind.Object) return;
         var package = new DataPackage();
-        package.SetData(ClipboardMark, copied.Result.Str("kind") ?? "");
+        var id = Guid.NewGuid().ToString();
+        clipboardID = id;
+        package.SetData(ClipboardMark, id);
+        var exported = await engine.Call("clipboardPackage", quiet: true);
+        if (id != clipboardID) return;
+        if (exported.Ok && exported.Payload != null)
+            package.SetData(ClipboardPackage, copied.Result.Str("kind") + ":" + Convert.ToBase64String(exported.Payload));
         if (copied.Result.Str("text") is string text && text.Length > 0) package.SetText(text);
         try
         {
@@ -215,9 +223,6 @@ public sealed partial class MainWindow
         {
             // Another app holds the clipboard; the copy still pastes within this window.
         }
-        if (!cut) return;
-        if (copied.Result.Str("kind") == "slides") await engine.Call("deleteSlides", new JsonObject { ["ids"] = SlideIds() });
-        else await engine.Call("delete");
     }
 
     async Task Paste()
@@ -231,13 +236,30 @@ public sealed partial class MainWindow
         {
             // Read as nothing to paste from outside.
         }
-        if (content == null || content.Contains(ClipboardMark))
+        if (content == null)
         {
             await engine.Call("paste");
             return;
         }
         try
         {
+            if (content.Contains(ClipboardMark))
+            {
+                if (clipboardID != null && await content.GetDataAsync(ClipboardMark) is string id && id == clipboardID)
+                {
+                    await engine.Call("paste");
+                    return;
+                }
+                if (content.Contains(ClipboardPackage) && await content.GetDataAsync(ClipboardPackage) is string data)
+                {
+                    var parts = data.Split(':', 2);
+                    if (parts.Length != 2 || parts[0] is not ("slides" or "shapes")) return;
+                    var result = await engine.Call("paste", new JsonObject { ["kind"] = parts[0] }, Convert.FromBase64String(parts[1]));
+                    await Report(result);
+                    return;
+                }
+                if (!content.Contains(StandardDataFormats.Text)) return;
+            }
             if (content.Contains(StandardDataFormats.StorageItems))
             {
                 var pasted = false;

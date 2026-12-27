@@ -8,7 +8,7 @@ import DazzleEngine
 /// The show itself — where it is, what has been built, the media — is the
 /// shared `PresentationSession`; this puts it on screen.
 @MainActor
-final class SlideshowController {
+final class SlideshowController: NSObject, NSWindowDelegate {
     static let shared = SlideshowController()
 
     private let session = PresentationSession.shared
@@ -41,6 +41,7 @@ final class SlideshowController {
 
         if audienceScreen != editorScreen, let editorScreen {
             let presenter = PresenterWindowController.makeWindow(session: session, screen: editorScreen)
+            presenter.delegate = self
             presenterWindow = presenter
             presenter.makeKeyAndOrderFront(nil)
             audience.orderFront(nil)
@@ -121,6 +122,10 @@ final class SlideshowController {
             self?.macroAlert = nil
             finish(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)
         }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === presenterWindow { end() }
     }
 
     func end() {

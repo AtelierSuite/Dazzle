@@ -3528,6 +3528,35 @@ test("stores a new hierarchy as editable diagram parts", () => {
   assert.match(JSON.stringify(call("scene").result), /East/);
 });
 
+test("only confirms writes for the current document and revision", () => {
+  call("new");
+  call("setNotes", { text: "one" });
+  const first = call("save", { keep: true });
+  call("setNotes", { text: "two" });
+  assert.equal(call("confirmSave", first.result).state.edited, true);
+  const current = call("save", { keep: true });
+  assert.equal(call("confirmSave", current.result).state.edited, false);
+  call("open", { name: "copy.pptx", draft: true }, current.payload);
+  assert.equal(call("select", { slide: call("info").state.sel.slide }).state.edited, true);
+  call("setNotes", { text: "three" });
+  assert.equal(call("confirmSave", first.result).state.edited, true);
+});
+
+test("cut keeps the selected shapes in a standalone clipboard package", () => {
+  const { state } = call("new");
+  const chosen = state.slides[0].id;
+  call("insertChart", { kind: "column" });
+  const copied = call("cut");
+  assert.equal(copied.result.kind, "shapes");
+  const packageBytes = call("clipboardPackage").payload;
+  const saved = unzip(packageBytes);
+  assert(!saved.has("ppt/slides/slide2.xml"));
+  call("new");
+  const pasted = call("paste", { kind: "shapes" }, packageBytes);
+  assert.notEqual(pasted.state.sel.slide, chosen);
+  assert.equal(pasted.state.sel.shapes.length, 1);
+});
+
 for (const path of process.argv.slice(2)) {
   try {
     const bytes = new Uint8Array(await readFile(path));

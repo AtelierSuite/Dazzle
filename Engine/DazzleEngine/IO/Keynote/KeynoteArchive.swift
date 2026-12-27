@@ -150,16 +150,15 @@ public struct KeynoteArchive: Sendable {
         var index = bytes.startIndex
         var records: [Record] = []
         while index < bytes.endIndex {
-            let headerLength = Int(try ProtoMessage.varint(bytes, &index))
-            guard index + headerLength <= bytes.endIndex else { throw KeynoteReadError.corrupt }
+            guard let headerLength = Int(exactly: try ProtoMessage.varint(bytes, &index)),
+                  headerLength <= bytes.endIndex - index else { throw KeynoteReadError.corrupt }
             let headerBytes = bytes[index..<index + headerLength]
             let info = try ProtoMessage(headerBytes)
             index += headerLength
             guard let identifier = info.uint(1) else { throw KeynoteReadError.corrupt }
             var messages: [ArraySlice<UInt8>] = []
             for (position, messageInfo) in info.messages(2).enumerated() {
-                let length = messageInfo.int(3) ?? 0
-                guard length >= 0, index + length <= bytes.endIndex else { throw KeynoteReadError.corrupt }
+                guard let length = Int(exactly: messageInfo.uint(3) ?? 0), length <= bytes.endIndex - index else { throw KeynoteReadError.corrupt }
                 // The first message is the object; any after it extend it.
                 if position == 0, let type = messageInfo.uint(1) {
                     objects[identifier] = Object(

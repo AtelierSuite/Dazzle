@@ -56,23 +56,35 @@ public enum VideoExporter {
         guard writer.startWriting() else { throw ExportError.failed(writer.error?.localizedDescription ?? "") }
         writer.startSession(atSourceTime: .zero)
 
-        let images = slides.compactMap { SlideExporter.cgImage(of: $0, in: presentation, width: width) }
-        let holds = images.indices.map { index in
+        defer { if writer.status == .writing { writer.cancelWriting() } }
+        func render(_ index: Int) throws -> CGImage {
+            try Task.checkCancellation()
+            guard let image = autoreleasepool(invoking: { SlideExporter.cgImage(of: slides[index], in: presentation, width: width) }) else {
+                throw ExportError.couldNotStart
+            }
+            return image
+        }
+        let holds = slides.indices.map { index in
             max(Int((durations.indices.contains(index) ? durations[index] : 3) * Double(framesPerSecond)), 1)
         }
         let total = holds.reduce(0, +)
         var frame: Int64 = 0
 
-        for (index, image) in images.enumerated() {
+        var next: CGImage?
+        for index in slides.indices {
+            let image = try next ?? render(index)
+            next = slides.indices.contains(index + 1) ? try render(index + 1) : nil
             let holdFrames = holds[index]
             let dissolveFrames = min(Int(dissolve * Double(framesPerSecond)), holdFrames / 2)
             for step in 0..<holdFrames {
                 try Task.checkCancellation()
                 // The last frames of a slide dissolve into the next one.
-                let next = images.indices.contains(index + 1) ? images[index + 1] : nil
                 let fade = step >= holdFrames - dissolveFrames && next != nil
                     ? Double(step - (holdFrames - dissolveFrames) + 1) / Double(dissolveFrames + 1) : 0
-                while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+                while !input.isReadyForMoreMediaData {
+                    guard writer.status == .writing else { throw ExportError.failed(writer.error?.localizedDescription ?? "") }
+                    try await Task.sleep(for: .milliseconds(5))
+                }
                 guard let buffer = pixelBuffer(from: adaptor, width: width, height: height, draw: { context in
                     let bounds = CGRect(x: 0, y: 0, width: width, height: height)
                     context.draw(image, in: bounds)
@@ -81,7 +93,9 @@ public enum VideoExporter {
                         context.draw(next, in: bounds)
                     }
                 }) else { throw ExportError.couldNotStart }
-                adaptor.append(buffer, withPresentationTime: CMTime(value: frame, timescale: framesPerSecond))
+                guard adaptor.append(buffer, withPresentationTime: CMTime(value: frame, timescale: framesPerSecond)) else {
+                    throw ExportError.failed(writer.error?.localizedDescription ?? "")
+                }
                 frame += 1
                 if frame % 15 == 0 { progress(Double(frame) / Double(max(total, 1))) }
             }

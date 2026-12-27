@@ -315,7 +315,7 @@ public enum Fill: Equatable, Hashable, Sendable {
         case "gradFill":
             let stops = (element.firstChild(named: "gsLst")?.children(named: "gs") ?? []).compactMap { stop in
                 DrawingColor.first(in: stop).map {
-                    Gradient.Stop(position: Double(stop.attribute("pos").flatMap(Int.init) ?? 0) / 100_000, color: $0)
+                    Gradient.Stop(position: Double(stop.attribute("pos").flatMap(DrawingColor.percentage) ?? 0) / 100_000, color: $0)
                 }
             }.sorted { $0.position < $1.position }
             guard !stops.isEmpty else { return Fill.none }
@@ -765,7 +765,7 @@ public struct Reflection: Equatable, Hashable, Sendable {
     public init?(element: XMLElement?) {
         guard let element else { return nil }
         func fraction(_ key: String, _ fallback: Int) -> Double {
-            Double(element.attribute(key).flatMap(Int.init) ?? fallback) / 100_000
+            Double(element.attribute(key).flatMap(DrawingColor.percentage) ?? fallback) / 100_000
         }
         startOpacity = fraction("stA", 100_000)
         endOpacity = fraction("endA", 0)

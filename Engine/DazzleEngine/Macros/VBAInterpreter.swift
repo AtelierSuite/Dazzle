@@ -192,9 +192,6 @@ public final class VBAInterpreter {
         guard !module.isInitialized else { return }
         module.isInitialized = true
         let context = try moduleFrame(for: module)
-        for constant in module.syntax.constants {
-            module.constants[constant.name.lowercased()] = try evaluate(constant.value, context)
-        }
         for enumeration in module.syntax.enums {
             var next = 0
             for (member, expression) in enumeration.members {
@@ -202,6 +199,9 @@ public final class VBAInterpreter {
                 module.constants[member.lowercased()] = .integer(next)
                 next &+= 1
             }
+        }
+        for declaration in module.syntax.constants {
+            _ = try constant(declaration.name, context)
         }
         guard module.kind != .classModule else {
             // A class's variables belong to its instances.
@@ -969,13 +969,27 @@ public final class VBAInterpreter {
         return nil
     }
 
-    private func constant(_ name: String, _ frame: Frame) -> VBAValue? {
+    private var resolving = Set<String>()
+
+    private func constant(_ name: String, _ frame: Frame) throws -> VBAValue? {
         let key = name.lowercased()
-        if let value = frame.module.constants[key] { return value }
-        for module in modules {
-            if let value = module.constants[key],
-               module.syntax.constants.first(where: { $0.name.lowercased() == key }).map({ !$0.isPrivate }) ?? true {
+        for module in [frame.module] + modules.filter({ $0 !== frame.module }) {
+            let declaration = module.syntax.constants.first { $0.name.lowercased() == key }
+            if module !== frame.module, declaration?.isPrivate == true { continue }
+            if let value = module.constants[key] { return value }
+            if let declaration {
+                let token = module.name + "." + key
+                guard resolving.count < 64, resolving.insert(token).inserted else { throw VBAError.notDefined(name) }
+                defer { resolving.remove(token) }
+                let value = try evaluate(declaration.value, moduleFrame(for: module))
+                module.constants[key] = value
                 return value
+            }
+            if !module.isInitialized, module.syntax.enums.contains(where: { item in
+                item.members.contains { $0.0.lowercased() == key }
+            }) {
+                try initialize(module)
+                return module.constants[key]
             }
         }
         return nil
@@ -1016,7 +1030,7 @@ public final class VBAInterpreter {
         return (positional, named, writeBacks)
     }
 
-    private func invokeWithReferences(
+    fileprivate func invokeWithReferences(
         _ procedure: VBAProcedure, in module: Module, instance: VBAClassInstance?,
         _ expressions: [VBAArgument], _ frame: Frame
     ) throws -> VBAValue {
@@ -1099,7 +1113,7 @@ public final class VBAInterpreter {
                 return try apply(variable.value, evaluateArguments(argumentExpressions, frame))
             }
         }
-        if let value = constant(name, frame) { return value }
+        if let value = try constant(name, frame) { return value }
 
         // A member of the current class instance or document module.
         if let instance = frame.instance,
@@ -1218,6 +1232,11 @@ public final class VBAClassInstance: VBAObject {
 
     public func call(_ name: String, _ argumentExpressions: [VBAArgument], _ frame: VBAInterpreter.Frame,
               interpreter: VBAInterpreter) throws -> VBAValue {
+        let lookup = name.isEmpty ? defaultMemberName : name
+        if let procedure = module.procedure(lookup, kinds: [.function, .propertyGet, .sub]),
+           !procedure.isPrivate || frame.module === module {
+            return try interpreter.invokeWithReferences(procedure, in: module, instance: self, argumentExpressions, frame)
+        }
         let arguments = try interpreter.evaluateArguments(argumentExpressions, frame)
         return try member(name, arguments, in: interpreter)
     }

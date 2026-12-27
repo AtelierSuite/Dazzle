@@ -374,6 +374,7 @@ public struct Metafile {
     }
 
     private enum Tool {
+        case reserved
         case font(Font)
         case brush(UInt32?)
         case pen(UInt32?, CGFloat)
@@ -793,6 +794,9 @@ public struct Metafile {
                     add(points, closed: [3, 86, 0x0324].contains(kind), continuing: relativeToCurrent)
                 }
                 if relativeToCurrent, let end = points.last { current = end }
+            case (false, 0x00f7), (false, 0x0142), (false, 0x01f9), (false, 0x06ff):
+                tools[next] = .reserved
+                while tools[next] != nil { next += 1 }
             case (true, 38), (false, 0x02fa), (true, 39), (false, 0x02fc):
                 let isPen = kind == 38 || kind == 0x02fa
                 let start = p + (emf ? 4 : 0)
@@ -824,6 +828,7 @@ public struct Metafile {
                     case .pen(let rgb, let w): pen = rgb; width = w
                     case .brush(let rgb): brush = rgb
                     case .font(let font): textState.font = font
+                    case .reserved: break
                     }
                 }
             case (true, 40), (false, 0x01f0):

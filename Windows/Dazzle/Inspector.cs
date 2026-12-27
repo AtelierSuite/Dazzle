@@ -311,6 +311,7 @@ public sealed partial class Inspector : UserControl
         double x = shape.Num("x"), y = shape.Num("y"), w = shape.Num("w"), h = shape.Num("h"), turn = shape.Num("rot");
         void Frame(double nx, double ny, double nw, double nh, double? rotation = null)
         {
+            (x, y, w, h) = (nx, ny, Math.Max(nw, 1), Math.Max(nh, 1));
             var frame = new JsonObject { ["x"] = nx, ["y"] = ny, ["w"] = Math.Max(nw, 1), ["h"] = Math.Max(nh, 1) };
             if (rotation is double angle) frame["rot"] = angle;
             _ = Send("setFrames", new JsonObject { ["frames"] = new JsonObject { [id] = frame } });

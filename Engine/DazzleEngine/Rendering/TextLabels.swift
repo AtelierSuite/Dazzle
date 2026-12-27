@@ -66,6 +66,7 @@ public enum TextLabels {
     }
 
     private static func alphabetic(_ number: Int, uppercase: Bool) -> String {
+        let number = max(1, min(number, 32_767))
         let letter = Character(UnicodeScalar(UInt8((number - 1) % 26) + (uppercase ? 65 : 97)))
         return String(repeating: letter, count: (number - 1) / 26 + 1)
     }

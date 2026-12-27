@@ -241,7 +241,9 @@ public sealed partial class SlideshowWindow : Window
         {
             builds--;
             buildBegan = double.NegativeInfinity;
-            await Ask();
+            var mine = ++turn;
+            while (asking && mine == turn && !closed) await Task.Delay(15);
+            if (mine == turn && !closed) await Ask();
             return;
         }
         if (index == 0) return;

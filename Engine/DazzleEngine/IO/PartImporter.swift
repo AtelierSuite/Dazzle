@@ -65,7 +65,7 @@ public struct PartImporter {
         imported[path] = name
         target.addedParts[name] = data
         if let type = source.contentType(of: path),
-           source.addedContentTypes[path] != nil || source.package.contentTypes.isOverridden(path) {
+           source.addedContentTypes[path] != nil || source.package.contentTypes.isOverridden(path) || !sharesPackage {
             target.addedContentTypes[name] = type
         }
         // Its own relationships, followed in turn.
@@ -156,6 +156,7 @@ public struct PartImporter {
             paths[old] = new
             return new
         }
+        if case .chart(let chart?) = shape.kind { _ = importPart(chart.path) }
         return shape.remapped(xml: rewrite, path: path)
     }
 
@@ -165,7 +166,7 @@ public struct PartImporter {
 
     /// Parts that belong to the slide that uses them, rather than being shared.
     private static func isOwned(_ type: String) -> Bool {
-        type.hasSuffix("/chart") || type.hasSuffix("/diagramData") || type.hasSuffix("/diagramLayout")
+        type.hasSuffix("/chart") || type == ChartWriter.extendedRelationship || type.hasSuffix("/diagramData") || type.hasSuffix("/diagramLayout")
             || type.hasSuffix("/diagramQuickStyle") || type.hasSuffix("/diagramColors")
             || type.hasSuffix("/diagramDrawing") || type.hasSuffix("/package") || type.hasSuffix("/oleObject")
             || type.hasSuffix("/chartUserShapes")
@@ -196,6 +197,7 @@ public struct PartImporter {
                 let prefix = String(key.prefix { $0 != ":" })
                 guard element.sourceNamespaceBinding(forPrefix: prefix) == OOXML.relationshipsNS else { continue }
                 let local = String(key.drop { $0 != ":" }.dropFirst())
+                if value.isEmpty, ["hlinkClick", "hlinkHover"].contains(element.name), element.attribute("action") != nil { continue }
                 if let id = map(value) {
                     element.setAttribute(local, id)
                 } else if ["hlinkClick", "hlinkHover"].contains(element.name), let parent = element.parent {

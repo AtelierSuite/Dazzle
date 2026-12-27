@@ -27,6 +27,7 @@ final class CustomShowsSheet: NSObject, NSTableViewDataSource, NSTableViewDelega
 
     /// The show being edited.
     private var selectedID: CustomShow.ID?
+    private var editingID: CustomShow.ID?
 
     init(deck: Deck, play: @escaping (CustomShow.ID) -> Void) {
         self.deck = deck
@@ -228,24 +229,33 @@ final class CustomShowsSheet: NSObject, NSTableViewDataSource, NSTableViewDelega
         reload()
     }
 
+    func control(_ control: NSControl, textShouldBeginEditing fieldEditor: NSText) -> Bool {
+        editingID = selectedID
+        return true
+    }
+
     func controlTextDidEndEditing(_ notification: Notification) {
-        guard let id = selectedID else { return }
+        guard let id = editingID else { return }
+        editingID = nil
         let text = name.stringValue
         edit { state, presentation in state.renameCustomShow(id, to: text, in: &presentation) }
     }
 
     @objc private func newShow(_ sender: Any?) {
+        window?.makeFirstResponder(nil)
         let first = deck.selectedSlide.map { [$0.id] } ?? []
         edit { state, presentation in selectedID = state.addCustomShow(slides: first, in: &presentation) }
         window?.makeFirstResponder(name)
     }
 
     @objc private func deleteShow(_ sender: Any?) {
+        window?.makeFirstResponder(nil)
         guard let id = selectedID else { return }
         edit { state, presentation in state.deleteCustomShow(id, in: &presentation) }
     }
 
     @objc private func duplicate(_ sender: Any?) {
+        window?.makeFirstResponder(nil)
         guard let id = selectedID else { return }
         edit { state, presentation in
             state.duplicateCustomShow(id, in: &presentation)

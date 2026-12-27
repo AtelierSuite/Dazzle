@@ -33,7 +33,13 @@ struct RemoteView: View {
 
     private var presenting: some View {
         VStack(spacing: 6) {
-            thumbnail
+            if !connection.isReachable || connection.deliveryFailed {
+                Text("Remote.Idle.Unreachable")
+                    .font(.caption2)
+                    .multilineTextAlignment(.center)
+            } else {
+                thumbnail
+            }
             HStack {
                 Text(String(format: String(localized: "Remote.Position"), state.slideNumber, state.slideCount))
                     .font(.footnote.weight(.semibold))
@@ -146,7 +152,7 @@ struct RemoteView: View {
     }
 
     private func send(_ command: RemoteCommand) {
-        WKInterfaceDevice.current().play(.click)
+        WKInterfaceDevice.current().play(connection.isReachable ? .click : .failure)
         connection.send(command)
     }
 }

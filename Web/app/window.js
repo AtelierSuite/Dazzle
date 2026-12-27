@@ -367,13 +367,13 @@ export class PresentationWindow {
   buildNotes() {
     this.notes.addEventListener("input", () => {
       clearTimeout(this.notesTimer);
-      this.notesTimer = setTimeout(() => this.engine.call("setNotes", { text: this.notes.value }), 400);
+      this.notesTimer = setTimeout(() => this.engine.call("setNotes", { slide: this.notesSlide, text: this.notes.value }), 400);
     });
     this.notes.addEventListener("blur", () => {
       if (!this.notesTimer) return;
       clearTimeout(this.notesTimer);
       this.notesTimer = null;
-      this.engine.call("setNotes", { text: this.notes.value });
+      this.engine.call("setNotes", { slide: this.notesSlide, text: this.notes.value });
     });
     // The divider drags to make the notes taller or shorter.
     const divider = this.root.querySelector(".app__notes-divider");
@@ -427,7 +427,7 @@ export class PresentationWindow {
         label: t("Menu.File.RevertToSaved"), enabled: Boolean(this.document?.handle) && (Boolean(state?.edited) || Boolean(this.document?.draftAt)),
         run: () => this.revertToSaved(),
       },
-      duplicate: { label: t("Menu.File.Duplicate"), enabled: has, run: () => this.duplicateDocument() },
+      duplicateDocument: { label: t("Menu.File.Duplicate"), enabled: has, run: () => this.duplicateDocument() },
       openPackage: { label: t("Web.Menu.OpenPackage"), run: () => this.openPicked({ package: true }) },
       close: { label: t("Menu.File.Close"), shortcut: shortcut("W"), enabled: has, run: () => this.closeDocument() },
       save: { label: t("Menu.File.Save"), shortcut: shortcut("S"), enabled: has, run: () => this.save() },
@@ -692,7 +692,7 @@ export class PresentationWindow {
       ...this.items("new", "open", ...(files.canPickPackages ? ["openPackage"] : [])),
       { label: t("Menu.File.OpenRecent"), submenu: this.recentItems() },
       { separator: true },
-      ...this.items("close", "save", "saveAs", "duplicate", "rename", "revert"),
+      ...this.items("close", "save", "saveAs", "duplicateDocument", "rename", "revert"),
       ...(navigator.share ? this.items("share") : []),
       { separator: true },
       { label: t("Menu.File.ExportTo"), disabled: !this.document, submenu: [
@@ -1320,6 +1320,13 @@ export class PresentationWindow {
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       const tag = node.localName;
       if (["style", "script", "noscript", "head", "template"].includes(tag)) return;
+      if ((tag === "td" || tag === "th") && node.previousElementSibling) {
+        if (!paragraph) {
+          paragraph = { runs: [] };
+          paragraphs.push(paragraph);
+        }
+        paragraph.runs.push({ text: "\t" });
+      }
       const block = /^(p|div|li|h[1-6]|br|tr|blockquote)$/.test(tag);
       if (block) paragraph = null;
       if (tag === "ul" || tag === "ol") lists = [...lists, tag];
@@ -1345,6 +1352,19 @@ export class PresentationWindow {
     return true;
   }
 
+  async writeClipboard(copied) {
+    if (!copied) return;
+    this.clipboardStamp = copied.text ?? "";
+    this.localCopy = true;
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(this.clipboardStamp);
+      this.localCopy = false;
+    } catch {
+      this.localCopy = true;
+    }
+  }
+
   async clipboard(action) {
     if (this.canvas.editing || document.activeElement?.matches?.("input, textarea")) {
       // Text being typed uses the browser's own clipboard.
@@ -1359,16 +1379,13 @@ export class PresentationWindow {
     }
     if (action === "copy" || action === "cut") {
       const slides = document.activeElement?.closest?.(".app__navigator") ? this.pickedSlides() : null;
-      const copied = await this.engine.call("copy", slides ? { slides } : {});
-      if (copied?.text) navigator.clipboard?.writeText?.(copied.text).catch(() => {});
-      this.clipboardStamp = copied?.text ?? "";
-      if (action === "cut") {
-        if (copied?.kind === "slides") await this.engine.call("deleteSlides", { ids: slides ?? [this.selection.slide] });
-        else await this.engine.call("delete");
-      }
-      return;
+      const copied = await this.engine.call(action, slides ? { slides } : {});
+      return this.writeClipboard(copied);
     }
-    // Paste: this window's own shapes or slides, unless another app's picture or text is newer.
+    if (this.localCopy && await this.engine.call("hasClipboard")) {
+      this.localCopy = false;
+      return this.engine.call("paste");
+    }
     const items = await navigator.clipboard?.read?.().catch(() => null);
     const image = items?.flatMap((item) => item.types.filter((type) => type.startsWith("image/")).map((type) => [item, type]))[0];
     if (image) {
@@ -1389,10 +1406,8 @@ export class PresentationWindow {
   }
 
   async copySlides(ids, { cut = false } = {}) {
-    const copied = await this.engine.call("copy", { slides: ids });
-    this.clipboardStamp = copied?.text ?? "";
-    if (copied?.text) navigator.clipboard?.writeText?.(copied.text).catch(() => {});
-    if (cut && this.engine.state.slides.length > ids.length) await this.engine.call("deleteSlides", { ids });
+    const copied = await this.engine.call(cut ? "cut" : "copy", { slides: ids });
+    await this.writeClipboard(copied);
   }
 
   async selectAll() {
@@ -2173,17 +2188,20 @@ export class PresentationWindow {
     const slide = this.selection.slide;
     if (!slide || document.activeElement === this.notes) return;
     if (this.notesSlide === slide && this.notesRev === this.currentSlide()?.rev) return;
-    this.notesSlide = slide;
-    this.notesRev = this.currentSlide()?.rev;
+    const revision = this.currentSlide()?.rev;
     const timeline = await this.engine.call("timeline", { slide }).catch(() => null);
-    if (timeline && document.activeElement !== this.notes) this.notes.value = timeline.notes ?? "";
+    if (timeline && document.activeElement !== this.notes && slide === this.selection.slide && revision === this.currentSlide()?.rev) {
+      this.notesSlide = slide;
+      this.notesRev = revision;
+      this.notes.value = timeline.notes ?? "";
+    }
   }
 
   async flushNotes() {
     if (!this.notesTimer) return;
     clearTimeout(this.notesTimer);
     this.notesTimer = null;
-    await this.engine.call("setNotes", { text: this.notes.value });
+    await this.engine.call("setNotes", { slide: this.notesSlide, text: this.notes.value });
   }
 
   updateStatus() {
@@ -2602,6 +2620,7 @@ export class PresentationWindow {
           </div>
         </div>`);
       backdrop.querySelector("[data-cancel]").addEventListener("click", () => resolve(null));
+      backdrop.addEventListener("keydown", (event) => event.key === "Escape" && resolve(null));
       for (const button of backdrop.querySelectorAll("[data-scaling]")) {
         button.addEventListener("click", () => {
           dismissSheet(backdrop);
@@ -2660,7 +2679,7 @@ export class PresentationWindow {
         return;
       }
       if (!open) return;
-      await this.flushAutosave();
+      if (!(await this.flushAutosave())) return;
       location.reload();
     };
     retry.addEventListener("click", attempt);
@@ -2841,11 +2860,12 @@ export class PresentationWindow {
   }
 
   async flushAutosave() {
-    if (this.autosaveTimer) {
-      clearTimeout(this.autosaveTimer);
-      this.autosaveTimer = null;
-      await this.autosave();
-    }
+    clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = null;
+    await this.autosave();
+    if (!this.hasUnkeptChanges) return true;
+    this.showMessage(t("Web.Error.Draft"), "error");
+    return false;
   }
 
   /** Everything typed so far, with the engine. */
@@ -2857,7 +2877,7 @@ export class PresentationWindow {
 
   async newDocument() {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     const name = t("Web.Document.Untitled");
     const backdrop = this.sheet(`
       <form class="ds-sheet" role="dialog" aria-labelledby="design-title">
@@ -2898,7 +2918,8 @@ export class PresentationWindow {
   /** @param {{ name: string, bytes: Uint8Array, handle?: FileSystemFileHandle }} file */
   async openFile(file, { draftOf = null } = {}) {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
+    let record;
     try {
       let password;
       if (file.bytes[0] === 0xd0 && file.bytes[1] === 0xcf && (await this.engine.call("protection", {}, file.bytes.slice())).password) {
@@ -2907,21 +2928,21 @@ export class PresentationWindow {
         file = { name: file.name.replace(/\.[^.]+$/, "") + " (2).pptx", bytes: file.bytes };
         draftOf = null;
       }
-      this.document = null;
-      await this.engine.call("open", { name: file.name, password }, file.bytes);
+      const recents = await storage.recentDocuments();
+      const existing = file.handle
+        ? await (async () => {
+          for (const record of recents) if (!record.draftAt && record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
+          return null;
+        })()
+        : null;
+      record = draftOf ?? existing ?? { id: crypto.randomUUID() };
+      if (!(await this.flushAutosave())) return;
+      await this.engine.call("open", { name: file.name, password, draft: Boolean(draftOf?.draftAt) }, file.bytes);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", file.name, error.message), "error");
       if (!this.document) this.showStart();
       return;
     }
-    const recents = await storage.recentDocuments();
-    const existing = file.handle
-      ? await (async () => {
-        for (const record of recents) if (record.handle && (await record.handle.isSameEntry?.(file.handle))) return record;
-        return null;
-      })()
-      : null;
-    const record = draftOf ?? existing ?? { id: crypto.randomUUID() };
     this.showDocument({ ...record, name: file.name, handle: file.handle ?? record.handle, openedAt: Date.now() });
     this.showNotices();
     // A slide show file opens straight into playing, as PowerPoint opens one.
@@ -2933,9 +2954,6 @@ export class PresentationWindow {
       const bytes = await storage.readDraft(record.id);
       if (bytes) {
         await this.openFile({ name: record.draftName ?? record.name, bytes, handle: record.handle }, { draftOf: record });
-        // The draft has unsaved changes: show it as edited.
-        this.engine.state.edited = true;
-        this.updateTitle();
         return;
       }
     }
@@ -2945,7 +2963,7 @@ export class PresentationWindow {
     }
     try {
       const file = await files.readHandle(record.handle);
-      if (file) await this.openFile(file, { draftOf: record });
+      if (file) await this.openFile(file);
     } catch (error) {
       this.showMessage(t("Web.Error.Open", record.name, error.message), "error");
     }
@@ -2987,28 +3005,27 @@ export class PresentationWindow {
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
     await this.canvas.endEditing({ commit: false });
-    await storage.removeDraft(record.id);
     const saved = { ...record };
     delete saved.draftAt;
     delete saved.draftName;
     await this.openFile(file, { draftOf: saved });
+    if (this.document !== record && this.document?.id === saved.id) await storage.removeDraft(saved.id);
   }
 
   /** File › Duplicate: a copy of the presentation as it is now, opened as a new, unsaved document. */
   async duplicateDocument() {
     if (!this.document) return;
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     try {
       const { result, payload } = await this.engine.call("save", { keep: true, draft: true });
       const dot = result.fileName.lastIndexOf(".");
       const name = dot > 0 ? `${t("Web.Document.CopyName", result.fileName.slice(0, dot))}${result.fileName.slice(dot)}` : t("Web.Document.CopyName", result.fileName);
       const record = { id: crypto.randomUUID(), name, openedAt: Date.now() };
-      if (await storage.writeDraft(record.id, payload)) Object.assign(record, { draftAt: Date.now(), draftName: name });
+      if (!(await storage.writeDraft(record.id, payload))) throw new Error(t("Web.Error.Draft"));
+      Object.assign(record, { draftAt: Date.now(), draftName: name });
+      if (!(await storage.saveRecord(record))) throw new Error(t("Web.Error.Draft"));
       await this.openFile({ name, bytes: payload }, { draftOf: record });
-      // Not saved anywhere yet: Save asks where.
-      this.engine.state.edited = true;
-      this.updateTitle();
     } catch (error) {
       this.showMessage(error.message, "error");
     }
@@ -3016,7 +3033,7 @@ export class PresentationWindow {
 
   async closeDocument() {
     await this.flushEdits();
-    await this.flushAutosave();
+    if (!(await this.flushAutosave())) return;
     this.showStart();
   }
 
@@ -3035,18 +3052,28 @@ export class PresentationWindow {
     }, AUTOSAVE_DELAY);
   }
 
-  /** Keeps a copy of the open presentation on this device, so closing the window loses nothing. */
-  async autosave() {
+  enqueueWrite(write) {
+    const record = this.document;
+    const pending = (this.pendingWrite ?? Promise.resolve()).then(() => {
+      if (this.document === record && record) return write(record);
+    });
+    this.pendingWrite = pending.catch(() => {});
+    return pending;
+  }
+
+  autosave() {
+    return this.enqueueWrite(() => this.writeDraft());
+  }
+
+  async writeDraft() {
     const record = this.document;
     if (!this.hasUnkeptChanges) return;
-    const version = this.engine.state.version;
     try {
       const { result, payload } = await this.engine.call("save", { keep: true, draft: true });
       if (await storage.writeDraft(record.id, payload)) {
         record.draftAt = Date.now();
         record.draftName = result.fileName;
-        this.keptVersion = version;
-        await storage.saveRecord(record);
+        if (await storage.saveRecord(record)) this.keptVersion = result.version;
       }
     } catch {
       // A failed autosave leaves the last one in place; saving will report errors.
@@ -3076,40 +3103,31 @@ export class PresentationWindow {
     }
   }
 
-  async save() {
-    const record = this.document;
-    if (!record) return;
-    await this.flushEdits();
-    const format = this.defaultFormat();
-    const sameKind = record.handle && record.handle.name === format.fileName;
-    if (!sameKind) return this.saveAs();
-    try {
-      const { payload } = await this.engine.call("save", { format: format.key, author: readSetting("author", "") });
-      if (!(await files.writeHandle(record.handle, payload))) return;
-      await this.saved(record);
-    } catch (error) {
-      const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
-      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
-      this.showMessage(error.message, "error");
-    }
+  save() {
+    return this.enqueueWrite((record) => this.writeFile(record));
   }
 
-  async saveAs(format = this.defaultFormat()) {
-    const record = this.document;
-    if (!record) return;
+  saveAs(format = this.defaultFormat()) {
+    return this.enqueueWrite((record) => this.writeFile(record, format));
+  }
+
+  async writeFile(record, requested) {
     await this.flushEdits();
+    const format = requested ?? this.defaultFormat();
     try {
       const { result, payload } = await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: true });
-      const saved = await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key) });
-      if (!saved) return;
-      await this.engine.call("rename", { name: saved.name });
-      await this.engine.call("save", { format: format.key, author: readSetting("author", ""), keep: false }).catch(() => {});
-      record.name = saved.name;
-      record.handle = saved.handle;
-      await this.saved(record);
+      let target = record;
+      if (requested || !record.handle || record.handle.name !== format.fileName) {
+        target = await files.saveFileAs(payload, result.fileName, { ...format, description: this.formatLabel(format.key) });
+        if (!target) return;
+      } else if (!(await files.writeHandle(record.handle, payload))) return;
+      if (this.document !== record || !(await this.engine.call("confirmSave", { ...result, name: target.name }))) return;
+      record.name = target.name;
+      record.handle = target.handle;
+      await this.saved(record, result.version);
     } catch (error) {
       const copy = this.engine.info?.saveFormats?.find((item) => item.key === "pptx");
-      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.saveAs(copy);
+      if (format.key === "key" && copy && window.confirm(t("Keynote.Copy.Message"))) return this.writeFile(record, copy);
       this.showMessage(error.message, "error");
     }
   }
@@ -3126,15 +3144,16 @@ export class PresentationWindow {
     }
   }
 
-  async saved(record) {
+  async saved(record, version) {
+    if (this.engine.state.version !== version) return;
     clearTimeout(this.autosaveTimer);
     this.autosaveTimer = null;
     await storage.removeDraft(record.id);
     delete record.draftAt;
     delete record.draftName;
     await storage.saveRecord({ ...record, openedAt: Date.now() });
-    if (this.engine.state) this.engine.state.edited = false;
-    this.keptVersion = this.engine.state?.version;
+    this.keptVersion = version;
+    if (this.engine.state.version !== version) return;
     this.updateTitle();
     this.showMessage(t("Web.Document.SavedAs", record.name), "success");
   }

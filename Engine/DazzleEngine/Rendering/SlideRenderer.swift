@@ -106,15 +106,27 @@ public struct SlideRenderer {
         linkAreasWithTooltips().compactMap { area in area.2.map { (area.0, $0) } }
     }
 
-    private func linkAreasWithTooltips() -> [(CGRect, Hyperlink, String?)] {
+    public func link(at point: CGPoint, tolerance: CGFloat = 0) -> Hyperlink? {
+        linkAreasWithTooltips(at: point, tolerance: tolerance).first?.1
+    }
+
+    private func linkAreasWithTooltips(at point: CGPoint? = nil, tolerance: CGFloat = 0) -> [(CGRect, Hyperlink, String?)] {
         let style = style
         let renderer = TextRenderer(style: style, slideNumber: slideNumber, presentation: presentation)
         var areas: [(CGRect, Hyperlink, String?)] = []
-        func visit(_ shape: SlideShape) {
-            guard !shape.isHidden, shape.rotation == 0 else { return }
+        func visit(_ shape: SlideShape, parent: CGAffineTransform = .identity) {
+            guard !shape.isHidden else { return }
+            let frame = shape.frame.points
+            let transform = parent.translatedBy(x: frame.midX, y: frame.midY)
+                .rotated(by: shape.rotation * .pi / 180)
+                .translatedBy(x: -frame.midX, y: -frame.midY)
+            func add(_ rect: CGRect, _ link: Hyperlink, _ tooltip: String?) {
+                if let point, !rect.insetBy(dx: -tolerance, dy: -tolerance).contains(point.applying(transform.inverted())) { return }
+                areas.append((rect.applying(transform), link, tooltip))
+            }
             if case .group(let group) = shape.kind {
                 for member in group.children.reversed() {
-                    visit(.ungrouped(member, from: shape, childFrame: group.childFrame))
+                    visit(.ungrouped(member, from: shape, childFrame: group.childFrame), parent: transform)
                 }
             }
             let sources = style.sources(for: shape)
@@ -122,9 +134,11 @@ public struct SlideRenderer {
                 let textFrame = shape.textFrame?.points ?? shape.geometry.presetName.map {
                     PresetGeometry.textRect($0, adjustments: shape.geometry.adjustments, in: shape.frame.points)
                 } ?? shape.frame.points
-                areas += renderer.linkAreas(text, shape: shape, sources: sources, in: textFrame)
+                for (rect, link, tooltip) in renderer.linkAreas(text, shape: shape, sources: sources, in: textFrame) {
+                    add(rect, link, tooltip)
+                }
             }
-            if let link = shape.link { areas.append((shape.frame.points, link, shape.linkTooltip)) }
+            if let link = shape.link { add(frame, link, shape.linkTooltip) }
         }
         for shape in slide.shapes.reversed() { visit(shape) }
         return areas
@@ -1339,7 +1353,7 @@ public struct TableLayout {
         if color != nil || bold != nil {
             body.updateRuns { run in
                 if run.isBold == nil, let bold { run.isBold = bold }
-                if run.color == nil, let color { run.color = color }
+                if run.fill == nil, let color { run.color = color }
             }
         }
         return body

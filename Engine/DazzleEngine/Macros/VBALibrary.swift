@@ -14,18 +14,18 @@ public enum VBALibrary {
             if case .null = value { return .null }
             return .integer(try call.string(0).utf16.count)
         case "left", "leftb", "left$":
-            return .string(String(try call.string(0).prefix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.prefix(max(0, try call.integer(1))), as: UTF16.self))
         case "right", "rightb", "right$":
-            return .string(String(try call.string(0).suffix(max(0, try call.integer(1)))))
+            return .string(String(decoding: try call.string(0).utf16.suffix(max(0, try call.integer(1))), as: UTF16.self))
         case "mid", "midb", "mid$":
             let text = try call.string(0)
             let start = try call.integer(1)
             guard start >= 1 else { throw VBAError.invalidCall }
-            let characters = Array(text)
+            let characters = Array(text.utf16)
             guard start <= characters.count else { return .string("") }
             let length = try call.optionalInteger(2) ?? characters.count
             guard length >= 0 else { throw VBAError.invalidCall }
-            return .string(String(characters[(start - 1)...].prefix(length)))
+            return .string(String(decoding: characters[(start - 1)...].prefix(length), as: UTF16.self))
         case "instr", "instrb":
             // InStr([start,] string1, string2[, compare]): the start is optional
             // and comes first, and a comparison mode needs it, so three or
@@ -42,8 +42,8 @@ public enum VBALibrary {
             let textCompare = try call.optionalInteger(offset + 2).map { $0 == 1 } ?? frame.module.syntax.optionCompareText
             return .integer(instr(haystack, needle, start: start, textCompare: textCompare))
         case "instrrev":
-            let haystack = Array(try call.string(0))
-            let needle = Array(try call.string(1))
+            let haystack = Array(try call.string(0).utf16)
+            let needle = Array(try call.string(1).utf16)
             var start = try call.optionalInteger(2) ?? -1
             if start == -1 { start = haystack.count }
             guard start >= 0 else { throw VBAError.invalidCall }
@@ -67,16 +67,16 @@ public enum VBALibrary {
             let delimiter = try call.optionalString(1) ?? " "
             let limit = try call.optionalInteger(2) ?? -1
             guard !text.isEmpty else { return .array(VBAArray.empty(of: .string)) }
-            let characters = Array(text)
+            let characters = Array(text.utf16)
             var parts: [String] = []
             var position = 0
             if !delimiter.isEmpty, limit != 1 {
-                for found in occurrences(of: Array(delimiter), in: characters, limit: limit > 0 ? limit - 1 : .max) {
-                    parts.append(String(characters[position..<found]))
-                    position = found + delimiter.count
+                for found in occurrences(of: Array(delimiter.utf16), in: characters, limit: limit > 0 ? limit - 1 : .max) {
+                    parts.append(String(decoding: characters[position..<found], as: UTF16.self))
+                    position = found + delimiter.utf16.count
                 }
             }
-            parts.append(String(characters[position...]))
+            parts.append(String(decoding: characters[position...], as: UTF16.self))
             var array = VBAArray(parts.map { .string($0) })
             array.elementType = .string
             return .array(array)
@@ -628,18 +628,24 @@ public enum VBALibrary {
     }
 
     public static func instr(_ haystack: String, _ needle: String, start: Int, textCompare: Bool) -> Int {
-        let characters = Array(haystack)
+        let characters = Array(haystack.utf16)
         guard start <= characters.count + 1 else { return 0 }
         if needle.isEmpty { return start }
-        let found = occurrences(of: Array(needle), in: Array(characters[(start - 1)...]), limit: 1, textCompare: textCompare)
+        let found = occurrences(of: Array(needle.utf16), in: Array(characters[(start - 1)...]), limit: 1, textCompare: textCompare)
         return found.first.map { $0 + start } ?? 0
     }
 
     /// Where `needle` appears without overlapping, by Knuth–Morris–Pratt so that no text takes quadratic time.
     private static func occurrences(
-        of needle: [Character], in haystack: [Character], limit: Int = .max, textCompare: Bool = false
+        of needle: [UInt16], in haystack: [UInt16], limit: Int = .max, textCompare: Bool = false
     ) -> [Int] {
-        func folded(_ text: [Character]) -> [String] { text.map { textCompare ? $0.lowercased() : String($0) } }
+        func folded(_ text: [UInt16]) -> [UInt16] {
+            guard textCompare else { return text }
+            return text.map { unit in
+                guard let scalar = Unicode.Scalar(unit) else { return unit }
+                return String(scalar).lowercased().utf16.first ?? unit
+            }
+        }
         guard !needle.isEmpty, needle.count <= haystack.count, limit > 0 else { return [] }
         let needle = folded(needle), haystack = folded(haystack)
         var fallback = [0]
@@ -672,19 +678,19 @@ public enum VBALibrary {
 
     private static func replace(_ text: String, _ find: String, _ replacement: String, start: Int, count: Int,
                                 textCompare: Bool) throws -> String {
-        let characters = Array(text)
+        let characters = Array(text.utf16)
         guard start >= 1, start <= characters.count + 1 else { return "" }
         // Replace returns the string from `start` on, not the whole string.
         let source = Array(characters[(start - 1)...])
-        let needle = Array(find)
+        let needle = Array(find.utf16)
         var result = ""
         var position = 0
         for found in occurrences(of: needle, in: source, limit: count < 0 ? .max : count, textCompare: textCompare) {
-            result += String(source[position..<found]) + replacement
+            result += String(decoding: source[position..<found], as: UTF16.self) + replacement
             guard result.utf8.count <= maximumStringLength else { throw VBAError.outOfStringSpace }
             position = found + needle.count
         }
-        return result + String(source[position...])
+        return result + String(decoding: source[position...], as: UTF16.self)
     }
 
     /// `Val` reads as much of a number as it can from the start, ignoring spaces.
@@ -711,11 +717,12 @@ public enum VBALibrary {
         return .double(Double(number) ?? 0)
     }
 
-    private static func formatNumber(_ value: Double, digits: Int, grouping: Bool) -> String {
+    private static func formatNumber(_ value: Double, digits: Int, grouping: Bool, minimum: Int = 1) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = grouping
+        formatter.minimumIntegerDigits = min(max(1, minimum), 99)
         formatter.minimumFractionDigits = min(max(0, digits), 99)
         formatter.maximumFractionDigits = min(max(0, digits), 99)
         return formatter.string(from: NSNumber(value: value)) ?? VBAValue.format(value)
@@ -773,11 +780,58 @@ public enum VBALibrary {
             if code.allSatisfy({ "0#.,$+- ".contains($0) }) {
                 let decimals = code.split(separator: ".").dropFirst().first?.filter { $0 == "0" || $0 == "#" }.count ?? 0
                 let prefix = code.hasPrefix("$") ? "$" : ""
-                return prefix + formatNumber(number, digits: decimals, grouping: code.contains(","))
+                let zeros = code.prefix { $0 != "." }.filter { $0 == "0" }.count
+                return prefix + formatNumber(number, digits: decimals, grouping: code.contains(","), minimum: zeros)
             }
+            if let formatted = datePattern(code, number) { return formatted }
             if case .date = value { return VBAValue.formatDate(number) }
             return VBAValue.format(number)
         }
+    }
+
+    private static func datePattern(_ code: String, _ serial: Double) -> String? {
+        let c = VBADate.components(serial)
+        let month = c.month ?? 1, weekday = c.weekday ?? 1
+        let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+        let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+        let named = ["long date": "dddd, mmmm d, yyyy", "medium date": "dd-mmm-yy"]
+        var input = (named[code.lowercased()] ?? code)[...]
+        let clock = input.lowercased().contains("am/pm")
+        var result = "", minutes = false, matched = false
+        while let first = input.first {
+            if first == "\"" {
+                input.removeFirst()
+                let literal = input.prefix { $0 != "\"" }
+                result += literal
+                input = input.dropFirst(literal.count + 1)
+                continue
+            }
+            if input.prefix(5).lowercased() == "am/pm" {
+                result += (c.hour ?? 0) < 12 ? "AM" : "PM"
+                input = input.dropFirst(5)
+                continue
+            }
+            if !first.isLetter { result.append(input.removeFirst()); continue }
+            let token = input.prefix { $0 == first }.lowercased()
+            input = input.dropFirst(token.count)
+            matched = true
+            let number: Int
+            switch token {
+            case "yyyy": number = c.year ?? 1900
+            case "yy": number = (c.year ?? 1900) % 100
+            case "m", "mm": number = minutes ? c.minute ?? 0 : month
+            case "mmm", "mmmm": result += months[month - 1].prefix(token.count == 3 ? 3 : 10); continue
+            case "d", "dd": number = c.day ?? 1
+            case "ddd", "dddd": result += days[weekday - 1].prefix(token.count == 3 ? 3 : 10); continue
+            case "h", "hh": number = clock ? ((c.hour ?? 0) + 11) % 12 + 1 : c.hour ?? 0
+            case "n", "nn": number = c.minute ?? 0
+            case "s", "ss": number = c.second ?? 0
+            default: return nil
+            }
+            minutes = first == "h" || first == "H"
+            result += token.count == 2 ? String(format: "%02d", number) : String(number)
+        }
+        return matched ? result : nil
     }
 
     private static func dateAdd(_ interval: String, _ amount: Double, _ serial: Double) throws -> Double {

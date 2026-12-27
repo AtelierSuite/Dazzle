@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 using Windows.System;
 
@@ -24,7 +25,9 @@ public sealed partial class MainWindow : Window
     readonly Inspector inspector;
     string? documentPath;
     string fileName = "";
-    bool syncing, closeConfirmed;
+    bool closeConfirmed, closing, saving;
+    string? notesSlide;
+    string displayedNotes = "";
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern uint GetDpiForWindow(IntPtr window);
@@ -72,7 +75,10 @@ public sealed partial class MainWindow : Window
         NotesBox.PlaceholderText = Loc.T("Mac.Notes.Placeholder");
         NotesBox.TextChanged += (_, _) =>
         {
-            if (!syncing) _ = engine.Call("setNotes", new JsonObject { ["text"] = NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n') });
+            var text = NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+            if (notesSlide == null || text == displayedNotes) return;
+            displayedNotes = text;
+            _ = engine.Call("setNotes", new JsonObject { ["slide"] = notesSlide, ["text"] = text });
         };
 
         engine.StateChanged += OnState;
@@ -132,13 +138,12 @@ public sealed partial class MainWindow : Window
         var result = await engine.Call("inspect", quiet: true);
         if (!result.Ok) return;
         inspector.Show(result.Result, engine.Info);
-        var notes = result.Result.Get("slide")?.Str("notes") ?? "";
-        if (NotesBox.FocusState == FocusState.Unfocused && NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n') != notes)
-        {
-            syncing = true;
-            NotesBox.Text = notes;
-            syncing = false;
-        }
+        var slide = result.Result.Get("slide");
+        var id = slide?.Str("id");
+        if (id != engine.State?.SelectedSlide || (id == notesSlide && NotesBox.FocusState != FocusState.Unfocused)) return;
+        notesSlide = id;
+        displayedNotes = slide?.Str("notes") ?? "";
+        if (NotesBox.Text.Replace("\r\n", "\n").Replace('\r', '\n') != displayedNotes) NotesBox.Text = displayedNotes;
     }
 
     void ShowTitle(bool edited)
@@ -481,7 +486,7 @@ public sealed partial class MainWindow : Window
         var index = sections.FindIndex(section => section.Id == id);
         menu.Items.Add(Item(Loc.T("Section.Rename"), () => _ = RenameSection(id)));
         var up = Item(Loc.T("Section.MoveUp"), () => _ = engine.Call("moveSection", new JsonObject { ["id"] = id, ["to"] = index - 1 }));
-        var down = Item(Loc.T("Section.MoveDown"), () => _ = engine.Call("moveSection", new JsonObject { ["id"] = id, ["to"] = index + 2 }));
+        var down = Item(Loc.T("Section.MoveDown"), () => _ = engine.Call("moveSection", new JsonObject { ["id"] = id, ["to"] = index + 1 }));
         up.IsEnabled = index > 0;
         down.IsEnabled = index >= 0 && index < sections.Count - 1;
         menu.Items.Add(up);
@@ -869,6 +874,14 @@ public sealed partial class MainWindow : Window
 
     async Task<bool> Save(bool choose, bool powerPointCopy = false, string? password = null, bool keynoteCopy = false)
     {
+        if (saving) return false;
+        saving = true;
+        try { return await WriteDocument(choose, powerPointCopy, password, keynoteCopy); }
+        finally { saving = false; }
+    }
+
+    async Task<bool> WriteDocument(bool choose, bool powerPointCopy, string? password, bool keynoteCopy)
+    {
         var path = documentPath;
         var format = engine.Info.Str("format") ?? "pptx";
         if (choose || path == null)
@@ -890,7 +903,7 @@ public sealed partial class MainWindow : Window
         }
         if ((keynoteCopy || password != null) && string.Equals(documentPath, path, StringComparison.OrdinalIgnoreCase)) return false;
         var result = await engine.Call(password == null ? "save" : "protectedCopy",
-            new JsonObject { ["format"] = format, ["author"] = Environment.UserName, ["password"] = password, ["keep"] = keynoteCopy });
+            new JsonObject { ["format"] = format, ["author"] = Environment.UserName, ["password"] = password, ["keep"] = true });
         if (!result.Ok || result.Payload == null)
         {
             if (format == "key" && !powerPointCopy && !keynoteCopy)
@@ -899,14 +912,14 @@ public sealed partial class MainWindow : Window
                     XamlRoot = Root.XamlRoot, Title = Loc.T("Keynote.Copy.Message"),
                     PrimaryButtonText = Loc.T("Keynote.Copy"), CloseButtonText = Loc.T("Common.Cancel")
                 };
-                return await prompt.ShowAsync() == ContentDialogResult.Primary && await Save(true, true);
+                return await prompt.ShowAsync() == ContentDialogResult.Primary && await WriteDocument(true, true, null, false);
             }
             await Report(result);
             return false;
         }
         try
         {
-            await File.WriteAllBytesAsync(path, result.Payload);
+            await WriteAtomically(path, result.Payload);
         }
         catch (Exception error)
         {
@@ -914,14 +927,33 @@ public sealed partial class MainWindow : Window
             return false;
         }
         if (password != null || keynoteCopy) return true;
+        var confirmation = await engine.Call("confirmSave", new JsonObject
+        {
+            ["session"] = result.Result.Str("session"), ["version"] = result.Result.GetProperty("version").GetInt32(),
+            ["format"] = format, ["name"] = Path.GetFileName(path)
+        });
+        if (!confirmation.Ok || confirmation.Result.ValueKind != JsonValueKind.True) return false;
         documentPath = path;
         NoteRecent(path);
-        await engine.Call("rename", new JsonObject { ["name"] = Path.GetFileName(path) });
         return true;
+    }
+
+    static async Task WriteAtomically(string path, byte[] bytes)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true);
+        try
+        {
+            await using (file)
+                await file.WriteAsync(bytes);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
 
     async Task<bool> ConfirmDiscard()
     {
+        if (saving) return false;
         if (engine.State?.Edited != true) return true;
         var dialog = new ContentDialog
         {
@@ -939,8 +971,15 @@ public sealed partial class MainWindow : Window
 
     async void RequestClose()
     {
-        if (!await ConfirmDiscard()) return;
-        closeConfirmed = true;
-        Close();
+        if (closing || saving || VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Any(p => p.Child is ContentDialog)) return;
+        closing = true;
+        try
+        {
+            if (!await ConfirmDiscard()) return;
+            closeConfirmed = true;
+            Close();
+        }
+        catch (Exception) when (!closeConfirmed) { }
+        finally { closing = false; }
     }
 }

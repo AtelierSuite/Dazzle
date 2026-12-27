@@ -862,6 +862,7 @@ public struct KeynoteEditor {
                 rest.kind = old.kind
             }
             if case .chart(let chart?) = shape.kind, case .chart(let prior?) = old.kind, chart != prior {
+                guard chart.legendPosition == prior.legendPosition else { throw KeynoteSaveError.unsupportedChange }
                 guard let id = origin.drawables[shape.shapeID], let object = archive[id],
                       [KeynoteType.chart, KeynoteType.olderChart].contains(object.type),
                       var fields = archive.fields(id) else { throw KeynoteSaveError.unsupportedChange }
@@ -1318,6 +1319,14 @@ private extension KeynoteEditor {
         fields.setBool(6, shape.isTextBox || shape.placeholder != nil)
         var references: [UInt64] = []
         if let text = shape.text {
+            if let anchor = text.properties.anchor {
+                var style = ProtoFields()
+                style.update(1) { $0.setBytes(1, []) }
+                style.update(11) { $0.setVarint(2, anchor == .center ? 1 : anchor == .bottom ? 2 : 0) }
+                let styleID = try archive.append(KeynoteType.textShapeStyle, fields: style, near: origin.slide)
+                fields.update(1) { $0.setBytes(2, Self.reference(styleID)) }
+                references.append(styleID)
+            }
             let id = try storeText(text, near: origin.slide)
             fields.setBytes(4, Self.reference(id))
             references.append(id)
@@ -2971,7 +2980,12 @@ private extension KeynoteEditor {
             properties.setBytes(1, try fillBytes(new.fill, data: &data))
         }
         if new.line != old.line {
-            var stroke = ProtoFields()
+            let existing: ProtoFields? = KeynoteStyles(archive: archive).resolve(base) { object in
+                guard let fields = archive.fields(object.identifier) else { return nil }
+                let style = object.type == KeynoteType.textShapeStyle ? fields.nested(1) : fields
+                return style?.nested(11)?.nested(2)
+            }
+            var stroke = existing ?? ProtoFields()
             if let line = new.line, case .solid(let color)? = line.fill {
                 guard line.dash == nil || line.dash == "solid" else { throw KeynoteSaveError.unsupportedChange }
                 stroke.setBytes(1, try colorBytes(color))

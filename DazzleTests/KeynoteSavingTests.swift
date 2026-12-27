@@ -499,6 +499,23 @@ struct KeynoteEditWritingTests {
         #expect(chart.title == "Revised & verified")
         #expect(chart.hasLegend != sample.hasLegend)
         #expect(chart.plots[0].series[0].values[0] == 42.25)
+        state.updateChart(in: &saved) {
+            $0.hasLegend = true
+            $0.legendPosition = "b"
+        }
+        #expect(state.selectedChart(in: saved)?.legendPosition == "b")
+        #expect(!KeynoteEditor.canSave(saved))
+    }
+
+    @Test @MainActor func insertedTextAlignment() throws {
+        var deck = Presentation.blank
+        let state = EditorState()
+        state.selectSlide(deck.slides[0].id)
+        state.insertShape("rect", in: &deck)
+        state.setText("Label", in: &deck)
+        let data = try #require(try KeynoteWriter.fileWrapper(for: deck).regularFileContents)
+        let saved = try KeynoteImporter.presentation(from: data)
+        #expect(saved.slides[0].shapes.last?.text?.properties.anchor == .center)
     }
 
     @Test func nativeGroup() throws {

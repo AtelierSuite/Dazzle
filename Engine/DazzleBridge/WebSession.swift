@@ -44,7 +44,12 @@ final class WebSession {
     private var coalescing: String?
     /// Counts changes, so the page knows when to draw again.
     private(set) var contentVersion = 0
+    let id = UUID().uuidString
     private var savedVersion = 0
+
+    func recoverDraft() {
+        savedVersion = -1
+    }
     /// Each slide's own count of changes, so the page draws again only the
     /// slides that changed, and its thumbnails.
     private(set) var revisions: [Slide.ID: Int] = [:]
@@ -139,7 +144,13 @@ final class WebSession {
         let everything = previous.map { $0.resources != presentation.resources || $0.slideSize != presentation.slideSize } ?? true
         for (index, slide) in presentation.slides.enumerated() {
             let numberMoved = previous.map { $0.slides.indices.contains(index) ? $0.slides[index].id != slide.id : true } ?? true
-            if !everything, !numberMoved, let before = old[slide.id], before == slide, let revision = revisions[slide.id] {
+            let previews = slide.shapes.contains { shape in
+                shape.flattened.contains { member in
+                    if case .zoom(let zoom) = member.link { return zoom.showsPreview }
+                    return false
+                }
+            }
+            if !everything, !numberMoved, !previews, let before = old[slide.id], before == slide, let revision = revisions[slide.id] {
                 next[slide.id] = revision
             } else {
                 next[slide.id] = nextRevision
@@ -174,7 +185,7 @@ final class WebSession {
     }
 
     func fileName(for format: Format) -> String {
-        let base = fileName.lastIndex(of: ".").map { String(fileName[..<$0]) } ?? fileName
+        let base = Format(fileName: fileName) == nil ? fileName : (fileName as NSString).deletingPathExtension
         return "\(base).\(format.rawValue)"
     }
 

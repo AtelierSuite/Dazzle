@@ -4,6 +4,8 @@ public final class VBAPowerPointHost: VBAHost {
     public var presentation: Presentation
     public let name: String
     public var currentSlideIndex: Int
+    fileprivate var hiddenFills: [UUID: Fill] = [:]
+    fileprivate var hiddenLines: [UUID: Fill] = [:]
     public private(set) var didModifyPresentation = false
     public private(set) var navigation: Hyperlink?
     public private(set) var visibilityChanges: [Int: [Int: Bool]] = [:]
@@ -963,9 +965,11 @@ private final class VBAFillObject: VBAObject {
         _ = try currentShape()
         switch name.lowercased() {
         case "visible":
-            if try !interpreter.letValue(value).asBoolean() {
-                try host.updateShape(shapeID, on: slideIndex) { $0.fill = Fill.none; $0.edits.insert(.fill) }
-            }
+            let shape = try currentShape()
+            let visible = try interpreter.letValue(value).asBoolean()
+            if !visible, shape.fill != Fill.none { host.hiddenFills[shape.id] = shape.fill }
+            let fill = visible ? host.hiddenFills[shape.id] ?? shape.fill.flatMap { $0 == .none ? nil : $0 } ?? .solid(.scheme("accent1")) : Fill.none
+            try host.updateShape(shapeID, on: slideIndex) { $0.fill = fill; $0.edits.insert(.fill) }
         default:
             throw VBAError.unsupportedMember(name)
         }
@@ -1005,11 +1009,11 @@ private final class VBALineObject: VBAObject {
         let shape = try currentShape()
         switch name.lowercased() {
         case "visible":
-            if try !interpreter.letValue(value).asBoolean() {
-                var line = shape.line ?? LineStyle()
-                line.fill = Fill.none
-                try host.updateShape(shapeID, on: slideIndex) { $0.line = line; $0.edits.insert(.line) }
-            }
+            let visible = try interpreter.letValue(value).asBoolean()
+            var line = shape.line ?? LineStyle()
+            if !visible, line.fill != Fill.none { host.hiddenLines[shape.id] = line.fill }
+            line.fill = visible ? host.hiddenLines[shape.id] ?? line.fill.flatMap { $0 == .none ? nil : $0 } ?? .solid(.scheme("tx1")) : Fill.none
+            try host.updateShape(shapeID, on: slideIndex) { $0.line = line; $0.edits.insert(.line) }
         default:
             throw VBAError.unsupportedMember(name)
         }

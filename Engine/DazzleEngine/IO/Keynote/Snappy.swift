@@ -39,7 +39,7 @@ public enum Snappy {
             shift += 7
         }
         let base = output.count
-        output.reserveCapacity(base + expected)
+        guard expected >= 0 else { throw CorruptData() }
 
         while index < block.endIndex {
             let tag = block[index]
@@ -54,6 +54,7 @@ public enum Snappy {
                     for byte in 0..<extra { length |= Int(block[index + byte]) << (8 * byte) }
                     index += extra
                 }
+                guard length >= 0, length < block.endIndex - index else { throw CorruptData() }
                 length += 1
                 guard index + length <= block.endIndex else { throw CorruptData() }
                 output.append(contentsOf: block[index..<index + length])

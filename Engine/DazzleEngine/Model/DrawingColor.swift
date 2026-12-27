@@ -31,6 +31,12 @@ public struct DrawingColor: Equatable, Hashable, Sendable {
     public var base: Base
     public var transforms: [Transform] = []
 
+    static func percentage(_ value: String) -> Int? {
+        guard value.hasSuffix("%") else { return Int(value) }
+        guard let number = Double(value.dropLast()) else { return nil }
+        return Int(exactly: (number * 1000).rounded())
+    }
+
     public static func rgb(_ value: UInt32) -> DrawingColor { DrawingColor(base: .rgb(value)) }
     public static func rgb(_ value: UInt32, opacity: Double) -> DrawingColor {
         var color = rgb(value)
@@ -63,21 +69,21 @@ extension DrawingColor {
         case "scrgbClr":
             // Linear percentages; near enough to store as sRGB once.
             func channel(_ key: String) -> UInt32 {
-                let linear = Double(element.attribute(key).flatMap(Int.init) ?? 0) / 100_000
+                let linear = Double(element.attribute(key).flatMap(Self.percentage) ?? 0) / 100_000
                 let encoded = linear <= 0.003_130_8 ? linear * 12.92 : 1.055 * pow(linear, 1 / 2.4) - 0.055
                 return UInt32((min(max(encoded, 0), 1) * 255).rounded())
             }
             base = .rgb(channel("r") << 16 | channel("g") << 8 | channel("b"))
         case "hslClr":
             let hue = Double(element.attribute("hue").flatMap(Int.init) ?? 0) / 21_600_000
-            let saturation = Double(element.attribute("sat").flatMap(Int.init) ?? 0) / 100_000
-            let luminance = Double(element.attribute("lum").flatMap(Int.init) ?? 0) / 100_000
+            let saturation = Double(element.attribute("sat").flatMap(Self.percentage) ?? 0) / 100_000
+            let luminance = Double(element.attribute("lum").flatMap(Self.percentage) ?? 0) / 100_000
             base = .rgb(RGBAColor(hue: hue, saturation: saturation, luminance: luminance).hexValue)
         default:
             return nil
         }
         transforms = element.children.compactMap { child in
-            child.attribute("val").flatMap(Int.init).map { Transform(name: child.name, value: $0) }
+            child.attribute("val").flatMap(Self.percentage).map { Transform(name: child.name, value: $0) }
                 ?? (["inv", "gray", "comp"].contains(child.name) ? Transform(name: child.name, value: 0) : nil)
         }
     }

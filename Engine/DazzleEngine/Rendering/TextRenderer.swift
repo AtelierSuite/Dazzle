@@ -332,23 +332,27 @@ public struct TextRenderer {
     /// Highlighted runs' colour, behind their letters, as tall as the line's letters reach.
     private static let gradientKey = NSAttributedString.Key("DazzleTextGradient")
 
+    private func glyphPath(_ run: CTRun, font: CTFont) -> CGPath {
+        let count = CTRunGetGlyphCount(run)
+        var glyphs = [CGGlyph](repeating: 0, count: count)
+        var positions = [CGPoint](repeating: .zero, count: count)
+        CTRunGetGlyphs(run, CFRange(), &glyphs)
+        CTRunGetPositions(run, CFRange(), &positions)
+        let path = CGMutablePath()
+        for index in glyphs.indices {
+            var transform = CGAffineTransform(translationX: positions[index].x, y: -positions[index].y).scaledBy(x: 1, y: -1)
+            if let letter = CTFontCreatePathForGlyph(font, glyphs[index], &transform) { path.addPath(letter) }
+        }
+        return path
+    }
+
     private func drawGlyphs(_ line: CTLine, at origin: CGPoint, context: CGContext) {
         CTLineDraw(line, context)
         for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
             let attributes = CTRunGetAttributes(run) as NSDictionary
             guard let gradient = attributes[Self.gradientKey.rawValue] as? Fill.Gradient,
                   let value = attributes[Self.fontKey.rawValue] else { continue }
-            let font = value as! CTFont
-            let count = CTRunGetGlyphCount(run)
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            CTRunGetGlyphs(run, CFRange(), &glyphs)
-            CTRunGetPositions(run, CFRange(), &positions)
-            let path = CGMutablePath()
-            for index in glyphs.indices {
-                var transform = CGAffineTransform(translationX: positions[index].x, y: -positions[index].y).scaledBy(x: 1, y: -1)
-                if let letter = CTFontCreatePathForGlyph(font, glyphs[index], &transform) { path.addPath(letter) }
-            }
+            let path = glyphPath(run, font: value as! CTFont)
             let colors = gradient.stops.map { style.color($0.color).cgColor } as CFArray
             let stops = gradient.stops.map { CGFloat($0.position) }
             guard !path.isEmpty, let paint = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: stops) else { continue }
@@ -390,9 +394,19 @@ public struct TextRenderer {
             let displacement = away.applying(CGAffineTransform(a: ctm.a, b: ctm.b, c: ctm.c, d: ctm.d, tx: 0, ty: 0))
             // Fading text fades its shadow with it.
             let textAlpha = attributes[Self.colorKey.rawValue].map { ($0 as! CGColor).alpha } ?? 1 // swiftlint:disable:this force_cast
-            let color = box.color.copy(alpha: box.color.alpha * textAlpha) ?? box.color
+            let gradient = attributes[Self.gradientKey.rawValue] != nil
+            let color = gradient ? box.color : box.color.copy(alpha: box.color.alpha * textAlpha) ?? box.color
             SlideRenderer.setShadow(box.shadow, color: color, space: space, context: context, displacement: displacement)
             context.translateBy(x: away.width, y: away.height)
+            if gradient, let font = attributes[Self.fontKey.rawValue] {
+                context.translateBy(x: origin.x, y: origin.y)
+                context.scaleBy(x: 1, y: -1)
+                context.setFillColor(gray: 0, alpha: 1)
+                context.addPath(glyphPath(run, font: font as! CTFont))
+                context.fillPath()
+                context.restoreGState()
+                continue
+            }
             context.textPosition = origin
             CTRunDraw(run, context, CFRange(location: 0, length: 0))
             drawStackedLetter(in: run, at: origin, context: context)
@@ -911,12 +925,18 @@ public struct TextRenderer {
             if let hidden = hiddenText[index] {
                 let clipped = hidden.clamped(to: 0..<(result.length - textStart))
                 let span = NSRange(location: textStart + clipped.lowerBound, length: clipped.count)
+                result.removeAttribute(Self.gradientKey, range: span)
+                result.removeAttribute(Self.shadowKey, range: span)
                 for key in [Self.colorKey, Self.strokeColorKey, Self.underlineColorKey, Self.highlightKey] {
                     result.addAttribute(key, value: CGColor(gray: 0, alpha: 0), range: span)
                 }
             }
             // A paragraph not yet built in keeps its place, bullet and all, unseen.
             if let opacity = paragraphOpacity[index], opacity < 1, range.length > 0 {
+                if opacity <= 0 {
+                    result.removeAttribute(Self.gradientKey, range: range)
+                    result.removeAttribute(Self.shadowKey, range: range)
+                }
                 for key in [Self.colorKey, Self.strokeColorKey, Self.underlineColorKey, Self.highlightKey] {
                     result.enumerateAttribute(key, in: range) { value, subrange, _ in
                         guard let value, CFGetTypeID(value as CFTypeRef) == CGColor.typeID else { return }

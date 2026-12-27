@@ -407,8 +407,13 @@ export class Slideshow extends EventTarget {
   }
 
   setBlank(on, { quiet = false } = {}) {
+    const resume = this.blanked && !on && !quiet;
     this.blanked = on;
-    if (on) this.setCamera(false);
+    if (on) {
+      clearTimeout(this.advanceTimer);
+      this.setCamera(false);
+    }
+    if (resume && this.timelines.has(this.slideID)) this.scheduleAdvance(this.timelines.get(this.slideID));
     this.post({ type: "blank", on });
     this.view?.classList.toggle("is-blanked", on);
     if (!quiet) this.updatePresenter();
@@ -1227,7 +1232,10 @@ function collectMedia(nodes, paths) {
     if (node.src) paths.add(node.src);
     if (node.media?.path) paths.add(node.media.path);
     if (node.fill?.t === "image") paths.add(node.fill.src);
-    if (node.table) for (const cell of node.table.cells) if (cell.fill?.t === "image") paths.add(cell.fill.src);
+    if (node.line?.paint?.t === "image") paths.add(node.line.paint.src);
+    for (const paragraph of node.text?.paras ?? []) if (paragraph.bullet?.img) paths.add(paragraph.bullet.img);
+    if (node.table) collectMedia(node.table.cells, paths);
+    if (node.zoomScene) for (const path of sceneMedia(node.zoomScene)) paths.add(path);
     if (node.children) collectMedia(node.children, paths);
   }
 }

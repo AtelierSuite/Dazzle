@@ -29,6 +29,7 @@ enum MediaImporter {
     static func chooseReplacement(into deck: Deck, for window: NSWindow?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
+        let target = deck.state.selectedShapeID
         let replace = { (response: NSApplication.ModalResponse) in
             guard response == .OK, let url = panel.url else { return }
             Task {
@@ -36,6 +37,7 @@ enum MediaImporter {
                     deck.state.errorMessage = String(localized: "Error.UnreadablePicture")
                     return
                 }
+                guard let target, deck.state.selectedShapeID == target else { return }
                 deck.edit { deck.state.replacePicture(with: media, in: &$0) }
             }
         }
@@ -49,12 +51,14 @@ enum MediaImporter {
     /// Puts each file on the slide: pictures where `point` is, in slide
     /// points, or in the middle without one; videos in the middle.
     static func insert(_ urls: [URL], into deck: Deck, at point: CGPoint? = nil) {
+        guard let target = deck.selectedSlide?.id else { return }
         for url in urls {
             let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
                 ?? UTType(filenameExtension: url.pathExtension)
             if type?.conforms(to: .audio) == true {
                 Task {
                     let data = await Task.detached { try? Data(contentsOf: url) }.value
+                    guard deck.selectedSlide?.id == target else { return }
                     deck.edit {
                         if !deck.state.insertAudio(data ?? Data(), fileExtension: url.pathExtension, in: &$0) {
                             deck.state.errorMessage = String(localized: "Error.UnreadableAudio")
@@ -65,7 +69,10 @@ enum MediaImporter {
                 Task {
                     do {
                         let video = try await PreparedVideo.prepare(from: url)
-                        deck.edit { deck.state.insertVideo(video, in: &$0) }
+                        guard deck.presentation.index(of: target) != nil else { return }
+                        let state = deck.selectedSlide?.id == target ? deck.state : EditorState()
+                        state.selectedSlideID = target
+                        deck.edit { state.insertVideo(video, in: &$0) }
                     } catch {
                         deck.state.errorMessage = String(localized: "Error.UnreadableVideo")
                     }
@@ -76,6 +83,7 @@ enum MediaImporter {
                         deck.state.errorMessage = String(localized: "Error.UnreadablePicture")
                         return
                     }
+                    guard deck.selectedSlide?.id == target else { return }
                     insert(media, into: deck, at: point)
                 }
             }

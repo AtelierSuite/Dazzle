@@ -12,6 +12,8 @@ final class ChartDataSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private var observing: Observing?
     private var chart: Chart?
     private var columnCount = 0
+    private weak var editingField: NSTextField?
+    private var originalText = ""
 
     private static let columnWidth: CGFloat = 110
 
@@ -70,6 +72,7 @@ final class ChartDataSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - Keeping current
 
     private func reload() {
+        guard editingField == nil else { return }
         let chart = deck.state.selectedChart(in: deck.presentation)
         guard chart != self.chart else { return }
         self.chart = chart
@@ -84,8 +87,7 @@ final class ChartDataSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate
             }
             columnCount = columns
         }
-        // A field being typed in keeps what is typed until it is left.
-        if table.currentEditor() == nil { table.reloadData() }
+        table.reloadData()
     }
 
     // MARK: - NSTableViewDataSource
@@ -120,8 +122,21 @@ final class ChartDataSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate
         return field
     }
 
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        editingField = notification.object as? NSTextField
+    }
+
+    func control(_ control: NSControl, textShouldBeginEditing fieldEditor: NSText) -> Bool {
+        originalText = control.stringValue
+        editingField = control as? NSTextField
+        return true
+    }
+
     func controlTextDidEndEditing(_ notification: Notification) {
         guard let field = notification.object as? NSTextField else { return }
+        editingField = nil
+        defer { DispatchQueue.main.async { [weak self] in self?.reload() } }
+        guard field.stringValue != originalText else { return }
         let row = field.tag / 1_000
         let column = field.tag % 1_000
         let text = field.stringValue
@@ -155,7 +170,7 @@ final class ChartDataSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     /// Deletes the series whose column holds the selected cell.
     @objc private func deleteSeries(_ sender: Any?) {
-        let column = table.column(for: table.window?.firstResponder as? NSView ?? table) - 1
+        let column = (editingField.map { $0.tag % 1_000 } ?? table.selectedColumn) - 1
         guard let chart, chart.allSeries.count > 1 else { return }
         let index = chart.allSeries.indices.contains(column) ? column : chart.allSeries.count - 1
         change { $0.removeSeries(at: index) }
@@ -163,7 +178,7 @@ final class ChartDataSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     /// Deletes the category whose row holds the selected cell.
     @objc private func deleteCategory(_ sender: Any?) {
-        let row = table.row(for: table.window?.firstResponder as? NSView ?? table) - 1
+        let row = (editingField.map { $0.tag / 1_000 } ?? table.selectedRow) - 1
         guard let chart, chart.categories.count > 1 else { return }
         let index = chart.categories.indices.contains(row) ? row : chart.categories.count - 1
         change { $0.removeCategory(at: index) }

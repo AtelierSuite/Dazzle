@@ -170,7 +170,7 @@ public struct BodyProperties: Equatable, Hashable, Sendable {
         rightInset = element.attribute("rIns").flatMap(Int.init)
         bottomInset = element.attribute("bIns").flatMap(Int.init)
         wraps = element.attribute("wrap").map { $0 != "none" }
-        vertical = element.attribute("vert").flatMap { $0 == "horz" ? nil : $0 }
+        vertical = element.attribute("vert")
         columnCount = element.attribute("numCol").flatMap(Int.init).map { min(max($0, 1), 16) }
         columnSpacing = element.attribute("spcCol").flatMap(Int.init).map { max($0, 0) }
         columnsRightToLeft = element.attribute("rtlCol").map { $0 == "1" || $0 == "true" }
@@ -418,7 +418,7 @@ public struct ParagraphProperties: Equatable, Hashable, Sendable {
         } else if let number = element.firstChild(named: "buAutoNum") {
             bullet = .autoNumber(
                 scheme: number.attribute("type") ?? "arabicPeriod",
-                startAt: number.attribute("startAt").flatMap(Int.init) ?? 1
+                startAt: number.attribute("startAt").flatMap(Int.init).flatMap { (1...32767).contains($0) ? $0 : nil } ?? 1
             )
         } else if let reference = element.firstChild(named: "buBlip")?.firstChild(named: "blip")?.attribute("embed"),
                   let path = image(reference) {
@@ -539,7 +539,7 @@ public struct RunProperties: Equatable, Hashable, Sendable {
         }
         baseline = element.attribute("baseline").flatMap(Int.init)
         spacing = element.attribute("spc").flatMap(Int.init)
-        capitalization = element.attribute("cap").flatMap { $0 == "none" ? nil : $0 }
+        capitalization = element.attribute("cap")
         fill = Fill.parse(in: element, image: { _ in nil })
         latinFont = element.firstChild(named: "latin")?.attribute("typeface")
         eastAsianFont = element.firstChild(named: "ea")?.attribute("typeface")

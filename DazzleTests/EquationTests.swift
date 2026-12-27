@@ -6,6 +6,12 @@ import Testing
 
 @Suite("Equations")
 struct EquationTests {
+    @Test func uncommonOperators() {
+        let equation = MathEquation(content: [.nary(operator: "⋃", limits: .underOver, sub: nil, sup: nil,
+                                                     body: [.accent(character: "\u{303}", base: [.run(MathRun(text: "x"))])])])
+        #expect(MathEquation(linear: equation.editingText).content == equation.content)
+    }
+
     @Test @MainActor func structuredInput() throws {
         var deck = Presentation.blank
         let editor = EditorState()
