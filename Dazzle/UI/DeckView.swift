@@ -168,6 +168,7 @@ struct DeckView: View {
         }
         .alert("Keynote.Copy", isPresented: Binding(get: { conversion != nil }, set: { if !$0 { conversion = nil } }), presenting: conversion) { copy in
             Button("Keynote.Copy") {
+                copyType = .openXMLPresentation
                 copyDocument = DazzleDocument(presentation: copy)
                 exportingCopy = true
             }
@@ -554,6 +555,7 @@ struct DeckView: View {
                 }.value
                 var copy = DazzleDocument(presentation: snapshot)
                 copy.protectedData = encrypted
+                copyType = .openXMLPresentation
                 copyDocument = copy
                 exportingCopy = true
             } catch { state.errorMessage = error.localizedDescription }
