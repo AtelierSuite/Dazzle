@@ -1353,7 +1353,7 @@ public struct TableLayout {
         if color != nil || bold != nil {
             body.updateRuns { run in
                 if run.isBold == nil, let bold { run.isBold = bold }
-                if run.color == nil, let color { run.color = color }
+                if run.fill == nil, let color { run.color = color }
             }
         }
         return body
