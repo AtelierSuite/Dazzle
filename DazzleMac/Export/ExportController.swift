@@ -20,7 +20,9 @@ struct ExportController {
     func export(_ format: ExportOptions.Format) {
         var options = Self.options
         options.format = format
-        if let id = deck.selectedSlide?.id {
+        if let view = deck.presentation.masterView {
+            options.chosenSlideIDs = Set([view.selectedSlideID ?? presentation.slides.first?.id].compactMap { $0 })
+        } else if let id = deck.selectedSlide?.id {
             options.chosenSlideIDs = Set(deck.state.slideIDs(for: id, in: presentation))
         } else {
             options.chosenSlideIDs = []
@@ -127,7 +129,10 @@ struct ExportController {
     private func slides(for options: ExportOptions) -> [Slide] {
         switch options.scope {
         case .current:
-            return deck.state.storedSlide(in: deck.presentation).map { [$0] } ?? []
+            if let view = deck.presentation.masterView {
+                return (presentation.slides.first { $0.id == view.selectedSlideID } ?? presentation.slides.first).map { [$0] } ?? []
+            }
+            return deck.state.storedSlide(in: presentation).map { [$0] } ?? []
         case .chosen:
             return presentation.slides.filter { options.chosenSlideIDs.contains($0.id) }
         case .all:
