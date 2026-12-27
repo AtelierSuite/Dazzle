@@ -274,57 +274,65 @@ sealed class TextSetter : IDisposable
             var y = origin.Y + paragraph.Top;
             var saved = session.Transform;
             if (!Begin(session, paragraph, new Rect(origin.X, y, Math.Max(Width, box.Width), paragraph.Height), out var layer)) continue;
-            var look = Looks?.Get(paragraph.Index.ToString());
-            foreach (var (start, length, color) in paragraph.Highlights)
-            {
-                var from = start;
-                var to = start + length;
-                if (look is JsonElement range && range.Has("hideEnd"))
-                {
-                    if (range.Num("hideStart") == 0) from = Math.Max(from, (int)range.Num("hideEnd"));
-                    else to = Math.Min(to, (int)range.Num("hideStart"));
-                }
-                if (from >= to) continue;
-                foreach (var region in paragraph.Layout.GetCharacterRegions(from, to - from))
-                {
-                    var bounds = region.LayoutBounds;
-                    session.FillRectangle(new Rect(x + bounds.X, y + bounds.Y, bounds.Width, bounds.Height), color);
-                }
-            }
-            if (paragraph.Equation is JsonElement math)
-            {
-                var available = (float)paragraph.Layout.RequestedSize.Width;
-                var spare = available - math.Num("w") * paragraph.EquationSize;
-                var inset = paragraph.Format?.HorizontalAlignment switch
-                {
-                    CanvasHorizontalAlignment.Center => spare / 2,
-                    CanvasHorizontalAlignment.Right => spare,
-                    _ => 0,
-                };
-                DrawEquation(creator, session, math, x + inset, y, paragraph.EquationSize, Json.Color(paragraph.Runs[0].Run.Str("c")));
-            }
-            else session.DrawTextLayout(paragraph.Layout, x, y, Microsoft.UI.Colors.Black);
-            var lines = paragraph.Layout.LineMetrics;
-            var baseline = lines.Length > 0 ? lines[0].Baseline : 0;
-            if (paragraph.Bullet != null)
-            {
-                var bulletLines = paragraph.Bullet.LineMetrics;
-                var bulletBaseline = bulletLines.Length > 0 ? bulletLines[0].Baseline : 0;
-                session.DrawTextLayout(paragraph.Bullet, origin.X + paragraph.BulletLeft, y + baseline - bulletBaseline, Microsoft.UI.Colors.Black);
-            }
-            else if (paragraph.BulletPicture is CanvasBitmap picture)
-            {
-                // As tall as the text, standing on its baseline.
-                var height = paragraph.BulletSize;
-                var width = (float)(height * picture.Size.Width / Math.Max(picture.Size.Height, 1));
-                session.DrawImage(picture, new Rect(origin.X + paragraph.BulletLeft, y + baseline - height * 0.85f, width, height));
-            }
+            DrawParagraph(session, paragraph, x, y, origin.X);
             layer?.Dispose();
             session.Transform = saved;
         }
     }
 
-    /// Starts a paragraph's animated look over the area it takes up; false when it isn't showing at all.
+    void DrawParagraph(CanvasDrawingSession session, Paragraph paragraph, float x, float y, float left, bool bullet = true, float? verticalRight = null)
+    {
+        var look = Looks?.Get(paragraph.Index.ToString());
+        foreach (var (start, length, color) in paragraph.Highlights)
+        {
+            var from = start;
+            var to = start + length;
+            if (look is JsonElement range && range.Has("hideEnd"))
+            {
+                if (range.Num("hideStart") == 0) from = Math.Max(from, (int)range.Num("hideEnd"));
+                else to = Math.Min(to, (int)range.Num("hideStart"));
+            }
+            if (from >= to) continue;
+            foreach (var region in paragraph.Layout.GetCharacterRegions(from, to - from))
+            {
+                var bounds = region.LayoutBounds;
+                session.FillRectangle(new Rect(x + bounds.X, y + bounds.Y, bounds.Width, bounds.Height), color);
+            }
+        }
+        if (paragraph.Equation is JsonElement math)
+        {
+            var available = verticalRight.HasValue ? math.Num("w") * paragraph.EquationSize : (float)paragraph.Layout.RequestedSize.Width;
+            if (verticalRight is float edge) x = edge - available;
+            var spare = available - math.Num("w") * paragraph.EquationSize;
+            var inset = paragraph.Format?.HorizontalAlignment switch
+            {
+                CanvasHorizontalAlignment.Center => spare / 2,
+                CanvasHorizontalAlignment.Right => spare,
+                _ => 0,
+            };
+            DrawEquation(creator, session, math, x + inset, y, paragraph.EquationSize, Json.Color(paragraph.Runs[0].Run.Str("c")));
+        }
+        else session.DrawTextLayout(paragraph.Layout, x, y, Microsoft.UI.Colors.Black);
+        if (!bullet) return;
+        var lines = paragraph.Layout.LineMetrics;
+        var baseline = lines.Length > 0 ? lines[0].Baseline : 0;
+        var bulletX = verticalRight.HasValue ? verticalRight.Value - paragraph.BulletSize : left + paragraph.BulletLeft;
+        var bulletY = verticalRight.HasValue ? y - paragraph.Left + paragraph.BulletLeft : y;
+        if (paragraph.Bullet != null)
+        {
+            var bulletLines = paragraph.Bullet.LineMetrics;
+            var bulletBaseline = bulletLines.Length > 0 ? bulletLines[0].Baseline : 0;
+            session.DrawTextLayout(paragraph.Bullet, bulletX, verticalRight.HasValue ? bulletY : y + baseline - bulletBaseline, Microsoft.UI.Colors.Black);
+        }
+        else if (paragraph.BulletPicture is CanvasBitmap picture)
+        {
+            // As tall as the text, standing on its baseline.
+            var height = paragraph.BulletSize;
+            var width = (float)(height * picture.Size.Width / Math.Max(picture.Size.Height, 1));
+            session.DrawImage(picture, new Rect(bulletX, verticalRight.HasValue ? bulletY : y + baseline - height * 0.85f, width, height));
+        }
+    }
+
     public static void DrawEquation(ICanvasResourceCreator creator, CanvasDrawingSession session, JsonElement math, float x, float y, float size, Color color)
     {
         using var format = new CanvasTextFormat { FontFamily = "Cambria Math", WordWrapping = CanvasWordWrapping.NoWrap };
@@ -481,13 +489,14 @@ sealed class TextSetter : IDisposable
     /// The text in vertical lines from the right of `box` leftwards, East Asian letters upright.
     public void DrawVertical(CanvasDrawingSession session, Rect box, string? anchor)
     {
+        static float Thickness(Paragraph p) => p.Equation?.Num("w") * p.EquationSize ?? (float)p.Layout.LayoutBounds.Width;
         const float across = 4096;
         var total = 0f;
         foreach (var paragraph in paragraphs)
         {
             paragraph.Layout.Direction = CanvasTextDirection.TopToBottomThenRightToLeft;
             paragraph.Layout.RequestedSize = new Size(across, Math.Max(box.Height - paragraph.Left, 1));
-            total += paragraph.Before + (float)paragraph.Layout.LayoutBounds.Width + paragraph.After;
+            total += paragraph.Before + Thickness(paragraph) + paragraph.After;
         }
         var right = (float)(box.X + box.Width);
         var used = anchor switch
@@ -499,11 +508,11 @@ sealed class TextSetter : IDisposable
         foreach (var paragraph in paragraphs)
         {
             used += paragraph.Before;
-            var thickness = (float)paragraph.Layout.LayoutBounds.Width;
+            var thickness = Thickness(paragraph);
             var saved = session.Transform;
             if (Begin(session, paragraph, new Rect(right - used - thickness, box.Y, thickness, box.Height), out var layer))
             {
-                session.DrawTextLayout(paragraph.Layout, right - across - used, (float)box.Y + paragraph.Left, Microsoft.UI.Colors.Black);
+                DrawParagraph(session, paragraph, right - across - used, (float)box.Y + paragraph.Left, right - used, verticalRight: right - used);
                 layer?.Dispose();
             }
             session.Transform = saved;
@@ -521,6 +530,25 @@ sealed class TextSetter : IDisposable
         foreach (var paragraph in paragraphs)
         {
             if (used > 0) used += paragraph.Before;
+            if (paragraph.Equation != null)
+            {
+                if (used > 0 && used + paragraph.Height > box.Height && column < count - 1)
+                {
+                    column++;
+                    used = 0;
+                }
+                var left = Left(column);
+                var y = (float)box.Y + used;
+                var transform = session.Transform;
+                if (Begin(session, paragraph, new Rect(left, y, width, paragraph.Height), out var layer))
+                {
+                    DrawParagraph(session, paragraph, left + paragraph.Left, y, left);
+                    layer?.Dispose();
+                }
+                session.Transform = transform;
+                used += paragraph.Height + paragraph.After;
+                continue;
+            }
             var lines = paragraph.Layout.LineMetrics;
             var done = 0f;
             var index = 0;
@@ -546,12 +574,7 @@ sealed class TextSetter : IDisposable
                 var showing = Begin(session, paragraph, new Rect(x, top, width, take), out var look);
                 if (showing) using (session.CreateLayer(1, new Rect(x - 2, top, width + 4, take)))
                 {
-                    session.DrawTextLayout(paragraph.Layout, x + paragraph.Left, top - done, Microsoft.UI.Colors.Black);
-                    if (paragraph.Bullet != null && done == 0)
-                    {
-                        var bulletLines = paragraph.Bullet.LineMetrics;
-                        session.DrawTextLayout(paragraph.Bullet, x + paragraph.BulletLeft, top + lines[0].Baseline - (bulletLines.Length > 0 ? bulletLines[0].Baseline : 0), Microsoft.UI.Colors.Black);
-                    }
+                    DrawParagraph(session, paragraph, x + paragraph.Left, top - done, x, done == 0);
                 }
                 look?.Dispose();
                 session.Transform = saved;
