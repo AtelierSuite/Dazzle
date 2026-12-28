@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import Vision
 import XCTest
 
 struct Stage {
@@ -42,8 +44,8 @@ final class AppStoreScreenshots: XCTestCase {
             ]
         }
         let title = localized("Festival Proposal", "合同祭のご提案")
-        func stage(_ slide: Int, _ panel: String, _ en: String, _ ja: String) -> Stage {
-            Stage(en, ja, ["-ScreenshotDocument", title + ".pptx", "-ScreenshotSlide", String(slide),
+        func stage(_ slide: Int, _ panel: String, _ english: String, _ japanese: String) -> Stage {
+            Stage(english, japanese, ["-ScreenshotDocument", title + ".pptx", "-ScreenshotSlide", String(slide),
                            "-ScreenshotPanel", panel])
         }
         let deck = stage(1, "none", title, title)
@@ -63,8 +65,9 @@ final class AppStoreScreenshots: XCTestCase {
         continueAfterFailure = false
         guard let path = environment["SCREENSHOT_DIR"], !path.isEmpty else { throw XCTSkip("Run capture.sh") }
         directory = URL(fileURLWithPath: path)
-        command = URL(fileURLWithPath: try XCTUnwrap(environment["AGENT_DEVICE"]))
         device = try XCTUnwrap(environment["DEVICE"])
+        let executable = watchFromHost ? "/usr/bin/xcrun" : try XCTUnwrap(environment["AGENT_DEVICE"])
+        command = URL(fileURLWithPath: executable)
         language = try XCTUnwrap(environment["SCREENSHOT_LANGUAGE"])
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -104,6 +107,13 @@ final class AppStoreScreenshots: XCTestCase {
             var args = ["-AppleLanguages", "(\(language))", "-AppleLocale", localized("en_US", "ja_JP"),
                         "-ScreenshotMode", "YES", "-HidesAllTips", "YES", "-ScreenshotAppearance", "light"]
             args += stage.arguments
+            if device == "Watch" {
+                args += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXS"]
+                if watchFromHost {
+                    try captureWatch(name, arguments: args, anchor: localized(stage.english, stage.japanese))
+                    continue
+                }
+            }
             let launch = ["open", identifier, "--relaunch", "--no-snapshot"] + args.flatMap { ["--launch-args", $0] }
             if first {
                 try drive(launch)
@@ -200,7 +210,95 @@ final class AppStoreScreenshots: XCTestCase {
         try drive(options)
         let data = try Data(contentsOf: pending)
         XCTAssertGreaterThan(data.count, device == "Watch" ? 2000 : 10000)
-        try data.write(to: directory.appendingPathComponent("\(name).png"), options: .atomic)
+        if device == "Watch" {
+            try writeWatch(watchImage(data), named: name)
+        } else {
+            try data.write(to: directory.appendingPathComponent("\(name).png"), options: .atomic)
+        }
+    }
+}
+
+private extension AppStoreScreenshots {
+    var watchFromHost: Bool {
+        device == "Watch" && environment["WATCH_SCREENSHOT_SOURCE"] == "simctl"
+    }
+
+    func watchImage(_ data: Data) throws -> CGImage {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let size = (image.width, image.height)
+        guard size == (416, 496) || size == (422, 514) else {
+            throw NSError(domain: "WatchCapture", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "Unexpected Watch size \(size)"
+            ])
+        }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let pixels = try XCTUnwrap(CGContext(
+            data: nil, width: size.0, height: size.1, bitsPerComponent: 8, bytesPerRow: size.0 * 4,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let bounds = CGRect(x: 0, y: 0, width: size.0, height: size.1)
+        pixels.setFillColor(CGColor(gray: 0, alpha: 1))
+        pixels.fill(bounds)
+        pixels.draw(image, in: bounds)
+        return try XCTUnwrap(pixels.makeImage())
+    }
+
+    func writeWatch(_ image: CGImage, named name: String) throws {
+        let data = NSMutableData()
+        let file = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(file, image, nil)
+        guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
+        try (data as Data).write(to: directory.appendingPathComponent(name + ".png"), options: .atomic)
+    }
+
+    func captureWatch(_ name: String, arguments: [String], anchor: String) throws {
+        guard watchFromHost, identifier.hasSuffix(".watchkitapp") else { throw CocoaError(.executableRuntimeMismatch) }
+        let udid = try XCTUnwrap(environment["UDID"])
+        let path = try drive(["simctl", "get_app_container", udid, identifier, "app"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundle = try XCTUnwrap(Bundle(path: path))
+        guard bundle.bundleIdentifier == identifier,
+              bundle.object(forInfoDictionaryKey: "AtelierScreenshotBuild") as? Bool == true,
+              bundle.object(forInfoDictionaryKey: "WKWatchOnly") as? Bool == true,
+              bundle.object(forInfoDictionaryKey: "CFBundleSupportedPlatforms") as? [String] == ["WatchSimulator"]
+        else { throw CocoaError(.executableRuntimeMismatch) }
+        try drive(["simctl", "launch", "--terminate-running-process", udid, identifier] + arguments)
+        let pending = directory.appendingPathComponent(".\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: pending) }
+        let start = ProcessInfo.processInfo.systemUptime
+        var previous: Data?
+        func canonical(_ text: String) -> String {
+            text.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+        while ProcessInfo.processInfo.systemUptime - start < 30 {
+            try drive(["simctl", "io", udid, "screenshot", "--mask=ignored", pending.path])
+            let frame = try Data(contentsOf: pending)
+            if frame == previous, ProcessInfo.processInfo.systemUptime - start >= 1 {
+                let image = try watchImage(frame)
+                let request = VNRecognizeTextRequest()
+                request.recognitionLanguages = language == "ja" ? ["ja-JP", "en-US"] : ["en-US"]
+                request.usesLanguageCorrection = false
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                let matches = lines.map(canonical).contains { $0 == canonical(anchor) }
+                if matches {
+                    try writeWatch(image, named: name)
+                    if let audit = environment["SCREENSHOT_HIERARCHY"] {
+                        let folder = URL(fileURLWithPath: audit).appendingPathComponent("Watch/\(language)")
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        try lines.joined(separator: "\n").write(
+                            to: folder.appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8
+                        )
+                    }
+                    print("Verified Watch/\(language)/\(name) · \(anchor)")
+                    return
+                }
+            }
+            previous = frame
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        XCTFail("No stable Watch display showing \(anchor) for \(name)")
     }
 }
 

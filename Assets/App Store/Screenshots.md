@@ -49,11 +49,22 @@ Archive holds earlier images. The composer ignores that folder.
 
 ## Watch
 
-Use `./prepare-watch.sh` to build the isolated Watch app without opening a simulator. Its local fixtures are included in the build. When the device host supports Watch sessions, choose an idle 46 mm Watch and export its UDID and bound AGENT_DEVICE before running the commands below. The script keeps the existing pairing, system language and installed app intact. It saves native Watch images without a marketing frame.
+Capture the native display on an idle 46 mm Apple Watch simulator. The Debug build has a separate Watch-only bundle ID. It uses local samples and needs no phone connection. The capture command leaves pairing and system settings alone.
+
+Use a bound session when T3 offers a Watch. Set `UDID` and `AGENT_DEVICE` from `device_open` and run the following commands.
 
 ```sh
 ./capture-watch.sh en ja
 ./compose.swift --verify Watch
 ```
 
-The Watch uses unframed display captures. The default command validates those captures when either Watch language folder contains images. Use `./compose.swift --verify Watch` to require both languages even on a fresh checkout.
+With explicit authorization for Watch capture through Xcode, set `UDID` to the identifier of a booted Watch and run these commands instead.
+
+```sh
+./capture-watch.sh --simctl en ja
+./compose.swift --verify Watch
+```
+
+In this mode, host XCTest checks that the installed app is an isolated Watch build. It waits for two matching frames, then verifies the localized control or event name with local Vision text recognition before writing the image. The Watch clock is live. Review it along with the UI, especially across a minute change. Shut down only a simulator you booted after confirming it is idle.
+
+Run `./prepare-watch.sh` to build without installing or launching. Set `SKIP_BUILD=1` to reuse that build. Each language has three unframed RGB PNGs in `Watch/en` or `Watch/ja`. The Watch labels in `--list` describe the scenes. The composer leaves the display as captured and verifies both languages when Watch files are present.
