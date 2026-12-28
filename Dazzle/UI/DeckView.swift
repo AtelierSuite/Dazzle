@@ -390,6 +390,9 @@ struct DeckView: View {
             }
         }
         if let item { state.selectedShapeIDs = [item.id] }
+        if panel == .comments {
+            document.presentation.slides[index].comments = EditorState.festivalComments
+        }
         state.presentedPanel = panel
     }
     #endif

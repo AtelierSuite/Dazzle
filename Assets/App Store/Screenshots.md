@@ -1,6 +1,10 @@
 # Dazzle screenshots
 
-Run these commands from this directory. The Swift composer lists the shot IDs and both localized headlines in display order.
+Each composed set has eight scenes in English and Japanese. Watch keeps three native captures per language. The mobile images fill the canvas edge to edge. The composer adds no text or device frame.
+
+iPhone uses 1242 × 2688 pixels. To export at the original 1206 × 2622 resolution, run `./compose.swift "iPhone 6.3"`. iPad uses 2064 × 2752 pixels. Mac uses a native window and any attached sheet, centered on a 2880 × 1800 gradient in the app’s accent color.
+
+Run these commands from this directory. The list shows the device, shot ID and both scene names in display order. The names are for review only.
 
 ```sh
 ./compose.swift --list
@@ -27,7 +31,7 @@ DEVICE=iPad SKIP_BUILD=1 ./capture.sh en ja
 
 Use SCREENSHOT_ROOT to direct raw captures and exports to a separate directory. Without it, Raw and the device folders here are used. Keep the same root for capture, composition and verification. Set ONLY to a comma-separated list of IDs for retakes. Use SKIP_BUILD=1 only with a current build. DERIVED_DATA must be outside the project.
 
-Verification checks the exact ID sets in English and Japanese, distinct captures, one-line headlines, glyph bounds, canvas size, RGB opacity and the complete rendered output. Review the images together for content, localization and unexpected UI before using them.
+The Swift verifier checks scene counts, matching IDs in both languages, distinct captures, canvas size and RGB opacity. It recomposes each export and compares the pixels. Inspect the native UI in both languages for legibility, missing content, open alerts and cropping. The older images in `Archive` are excluded.
 
 ## Mac windows
 
@@ -44,8 +48,6 @@ The document fixtures use uv in offline mode. Have python-pptx cached locally be
 ## Existing commands
 
 Use the commands above for capture and composition. The UI test target can also check an already staged screen. Set SCREENSHOT_EXPECTED in its test environment to a visible localized label or accessibility identifier. This check targets only the isolated bundle and skips when the variable is unset.
-
-Archive holds earlier images. The composer ignores that folder.
 
 ## Watch
 
@@ -68,3 +70,52 @@ With explicit authorization for Watch capture through Xcode, set `UDID` to the i
 In this mode, host XCTest checks that the installed app is an isolated Watch build. It waits for two matching frames, then verifies the localized control or event name with local Vision text recognition before writing the image. The Watch clock is live. Review it along with the UI, especially across a minute change. Shut down only a simulator you booted after confirming it is idle.
 
 Run `./prepare-watch.sh` to build without installing or launching. Set `SKIP_BUILD=1` to reuse that build. Each language has three unframed RGB PNGs in `Watch/en` or `Watch/ja`. The Watch labels in `--list` describe the scenes. The composer leaves the display as captured and verifies both languages when Watch files are present.
+
+## Shot list
+
+### iPhone
+
+| ID | English | 日本語 |
+| --- | --- | --- |
+| `01-deck` | Create a presentation | スライドを作成 |
+| `02-format` | Style every shape | 図形を思いどおりに |
+| `03-chart` | Charts you can edit | グラフもそのまま編集 |
+| `04-animations` | Bring slides to life | スライドに動きを |
+| `05-notes` | Speaker notes | 発表者ノート |
+| `06-theme` | Slide themes | スライドのテーマ |
+| `07-comments` | Comments | コメント |
+| `08-export` | Export slides | スライドを書き出す |
+
+### iPad
+
+| ID | English | 日本語 |
+| --- | --- | --- |
+| `01-deck` | Create a presentation | スライドを作成 |
+| `02-chart` | Charts you can edit | グラフもそのまま編集 |
+| `03-format` | Style every shape | 図形を思いどおりに |
+| `04-animations` | Bring slides to life | スライドに動きを |
+| `05-notes` | Notes for every slide | スライドごとにメモ |
+| `06-theme` | Slide themes | スライドのテーマ |
+| `07-comments` | Comments | コメント |
+| `08-export` | Export slides | スライドを書き出す |
+
+### Mac
+
+| ID | English | 日本語 |
+| --- | --- | --- |
+| `01-deck` | Create a presentation | スライドを作成 |
+| `02-format` | Style every shape | 図形を思いどおりに |
+| `03-chart` | Charts you can edit | グラフもそのまま編集 |
+| `04-animations` | Slide animations | スライドのアニメーション |
+| `05-notes` | Speaker notes | 発表者ノート |
+| `06-theme` | Slide design | スライドのデザイン |
+| `07-comments` | Comments | コメント |
+| `08-text` | Text formatting | テキストの書式 |
+
+### Watch
+
+| ID | English | 日本語 |
+| --- | --- | --- |
+| `01-remote` | Control the presentation | 手元でスライドを操作 |
+| `02-chart` | Preview a chart | グラフを手元で確認 |
+| `03-start` | Start from your wrist | 手元で発表を開始 |

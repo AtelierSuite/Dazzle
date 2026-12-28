@@ -251,7 +251,7 @@ def main():
     root = Path(os.environ.get("SCREENSHOT_ROOT", base))
     ids = [row.split("\t")[1] for row in output([base / "compose.swift", "--list", "Mac"]).splitlines()]
     only = set(filter(None, os.getenv("ONLY", "").split(",")))
-    if not 3 <= len(ids) <= 10 or set(ids) != set(SCENES) or not only.issubset(SCENES):
+    if len(ids) != 8 or set(ids) != set(SCENES) or not only.issubset(SCENES):
         raise ValueError("Mac staging does not match compose.swift")
     with MacSession(APP, args.build) as session:
         for lang in args.languages or ["en", "ja"]:
@@ -274,11 +274,20 @@ def main():
 APP = "Dazzle"
 def slide(position, panel):
     return lambda text, folder: (["-ScreenshotSlide", str(position), "-ScreenshotPanel", panel],
-                                 folder + "/" + text("Festival Proposal.pptx", "合同祭のご提案.pptx"), "main")
+                                 folder + "/" + text("Festival Proposal.pptx", "合同祭のご提案.pptx"),
+                                 "sheet" if panel == "theme" else "main")
 
 
-SCENES = {"01-deck": slide(1, "none"), "02-format": slide(2, "format"), "03-chart": slide(3, "chart")}
-
+SCENES = {
+    "01-deck": slide(1, "none"),
+    "02-format": slide(2, "format"),
+    "03-chart": slide(3, "chart"),
+    "04-animations": slide(4, "animations"),
+    "05-notes": slide(3, "notes"),
+    "06-theme": slide(6, "theme"),
+    "07-comments": slide(5, "comments"),
+    "08-text": slide(6, "text")
+}
 
 
 if __name__ == "__main__":

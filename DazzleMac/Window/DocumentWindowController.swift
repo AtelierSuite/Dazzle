@@ -54,6 +54,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         toolbar.allowsUserCustomization = true
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
+        #if DEBUG && ATELIER_SCREENSHOTS
+        Task { @MainActor [weak self] in
+            if let self { ScreenshotSlide.arrange(self) }
+        }
+        #endif
         observing.append(Observing { [weak self] in self?.showErrorIfAny() })
         observing.append(Observing { [weak self] in self?.updateToolbar() })
         observing.append(Observing { [weak self] in self?.showSlide() })

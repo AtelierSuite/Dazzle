@@ -52,13 +52,16 @@ final class AppStoreScreenshots: XCTestCase {
         let format = stage(2, "format", "Format", "書式")
         let chart = stage(3, "chart", "Chart", "グラフ")
         let effects = stage(4, "animations", "Animations", "アニメーション")
-        if device == "iPad" {
-            return [
-                "01-deck": deck, "02-chart": chart, "03-format": format, "04-animations": effects,
-                "05-notes": stage(2, "notes", "Speaker Notes", "発表者ノート")
-            ]
-        }
-        return ["01-deck": deck, "02-format": format, "03-chart": chart, "04-animations": effects]
+        return [
+            "01-deck": deck,
+            (device == "iPad" ? "03-format" : "02-format"): format,
+            (device == "iPad" ? "02-chart" : "03-chart"): chart,
+            "04-animations": effects,
+            "05-notes": stage(2, "notes", "Speaker Notes", "発表者ノート"),
+            "06-theme": stage(6, "theme", "Theme", "テーマ"),
+            "07-comments": stage(5, "comments", "lanterns", "提灯"),
+            "08-export": stage(1, "export", "Export", "書き出す")
+        ]
     }
 
     override func setUpWithError() throws {
@@ -97,9 +100,9 @@ final class AppStoreScreenshots: XCTestCase {
         let plan = try XCTUnwrap(environment["SCREENSHOT_IDS"]).split(separator: ",").map(String.init)
         let only = Set((environment["ONLY"] ?? "").split(separator: ",").map(String.init))
         XCTAssertEqual(Set(plan), Set(stages.keys))
-        XCTAssertTrue((3...10).contains(plan.count))
+        XCTAssertTrue(plan.count == (device == "Watch" ? 3 : 8))
         XCTAssertTrue(only.isSubset(of: Set(plan)))
-        guard only.isSubset(of: Set(plan)), Set(plan) == Set(stages.keys), (3...10).contains(plan.count) else { return }
+        guard only.isSubset(of: Set(plan)), Set(plan) == Set(stages.keys), plan.count == (device == "Watch" ? 3 : 8) else { return }
         var first = device != "Watch"
         for name in plan where only.isEmpty || only.contains(name) {
             print("Staging \(device)/\(language)/\(name)")
@@ -202,18 +205,45 @@ final class AppStoreScreenshots: XCTestCase {
         }
     }
 
+    func showsDynamicIsland(_ data: Data) throws -> Bool {
+        guard device == "iPhone" else { return false }
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let row = CGRect(x: 0, y: image.height * 31 / 1000, width: image.width, height: 1)
+        let strip = try XCTUnwrap(image.cropping(to: row))
+        let bitmap = try XCTUnwrap(CGContext(data: nil, width: image.width, height: 1, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                             bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        bitmap.draw(strip, in: CGRect(x: 0, y: 0, width: image.width, height: 1))
+        let pixels = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+        func black(_ percent: Int) -> Bool { pixels[image.width * percent / 100] < 8 }
+        return !black(32) && !black(68) && [40, 46, 50, 58, 61].allSatisfy(black)
+    }
+
     func capture(_ name: String) throws {
-        let pending = directory.appendingPathComponent(".\(name)-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: pending) }
-        var options = ["screenshot", pending.path, "--pixel-density", device == "iPhone" ? "3" : "2"]
-        if device != "Watch" { options.append("--normalize-status-bar") }
-        try drive(options)
-        let data = try Data(contentsOf: pending)
-        XCTAssertGreaterThan(data.count, device == "Watch" ? 2000 : 10000)
-        if device == "Watch" {
-            try writeWatch(watchImage(data), named: name)
-        } else {
-            try data.write(to: directory.appendingPathComponent("\(name).png"), options: .atomic)
+        for attempt in 1...6 {
+            let pending = directory.appendingPathComponent(".\(name)-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: pending) }
+            var options = ["screenshot", pending.path, "--pixel-density", device == "iPhone" ? "3" : "2"]
+            if device != "Watch" { options.append("--normalize-status-bar") }
+            try drive(options)
+            let data = try Data(contentsOf: pending)
+            if try showsDynamicIsland(data) {
+                guard attempt < 6 else { return XCTFail("Simulator kept drawing its hardware overlay on \(name)") }
+                print("Waiting for the simulator overlay to clear on \(name)")
+                try drive(["wait", "stable", "500", "30000"])
+                let stage = try XCTUnwrap(stages[name])
+                let tree = try waitForLabel(localized(stage.english, stage.japanese))
+                guard tree.contains(identifier) else { return XCTFail("Unexpected foreground app for \(name)") }
+                continue
+            }
+            XCTAssertGreaterThan(data.count, device == "Watch" ? 2000 : 10000)
+            if device == "Watch" {
+                try writeWatch(watchImage(data), named: name)
+            } else {
+                try data.write(to: directory.appendingPathComponent("\(name).png"), options: .atomic)
+            }
+            return
         }
     }
 }
