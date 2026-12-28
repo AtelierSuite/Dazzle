@@ -2204,3 +2204,22 @@ extension Slide {
         animationTargets.last { $0.name == "Dazzle.LiveCamera" && !$0.isHidden && !$0.frame.points.isEmpty }?.frame.points
     }
 }
+
+#if DEBUG && ATELIER_SCREENSHOTS
+extension EditorState {
+    static var festivalComments: [SlideComment] {
+        let japanese = Locale.preferredLanguages.first?.hasPrefix("ja") == true
+        let reply = SlideComment(
+            id: "paper", author: japanese ? "ノア" : "Noa", initials: japanese ? "ノ" : "N",
+            text: japanese ? "工作部が昨年の分を保管していました。今夜、一緒に数えましょう。" :
+                "The craft club saved last year’s set. Let’s count them together tonight.",
+            format: .legacy
+        )
+        return [SlideComment(
+            id: "lights", author: japanese ? "ユウカ" : "Yuuka", initials: japanese ? "ユ" : "Y",
+            text: japanese ? "中庭の提灯は予算に入っていますか？" : "Did we include the courtyard lanterns in the budget?",
+            position: CGPoint(x: 889, y: 38), replies: [reply], format: .legacy
+        )]
+    }
+}
+#endif

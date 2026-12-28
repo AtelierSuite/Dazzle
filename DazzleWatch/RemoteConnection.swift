@@ -14,6 +14,16 @@ final class RemoteConnection: NSObject {
     private(set) var deliveryFailed = false
 
     func activate() {
+        #if DEBUG && ATELIER_SCREENSHOTS
+        guard Bundle.main.object(forInfoDictionaryKey: "AtelierScreenshotBuild") as? Bool == true,
+              let name = UserDefaults.standard.string(forKey: "AtelierSlide"),
+              ["01-remote", "02-chart", "03-start"].contains(name),
+              let url = Bundle.main.url(forResource: name, withExtension: "plist"),
+              let data = try? Data(contentsOf: url),
+              let context = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { return }
+        update(state: RemoteState(context: context), isReachable: true)
+        #else
         #if DEBUG
         // The App Store screenshots stage a slideshow without an iPhone; see capture.sh.
         if let path = ProcessInfo.processInfo.environment["DAZZLE_REMOTE_STATE"],
@@ -26,9 +36,13 @@ final class RemoteConnection: NSObject {
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
+        #endif
     }
 
     func send(_ command: RemoteCommand) {
+        #if DEBUG && ATELIER_SCREENSHOTS
+        return
+        #else
         let session = WCSession.default
         guard session.activationState == .activated, session.isReachable else {
             deliveryFailed = true
@@ -38,6 +52,7 @@ final class RemoteConnection: NSObject {
         session.sendMessage(command.message, replyHandler: nil) { [weak self] _ in
             Task { @MainActor in self?.deliveryFailed = true }
         }
+        #endif
     }
 
     fileprivate func update(state: RemoteState?, isReachable: Bool) {

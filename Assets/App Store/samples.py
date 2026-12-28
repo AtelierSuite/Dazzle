@@ -260,6 +260,8 @@ def pillars_slide():
     for i, (color, end, number, title, body) in enumerate(cards):
         x = Inches(0.8 + i * 4.0)
         card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, Inches(2.5), Inches(3.6), Inches(3.7))
+        if i == 2:
+            card.name = "FestivalCard"
         card.adjustments[0] = 0.08
         gradient(card, color, end, angle=45)
         no_line(card)
@@ -317,7 +319,7 @@ def timeline_slide():
     stages = [
         (NAVY, t("Plan", "企画"), t("September", "9月"), t("Budget signed off by Yuuka", "ユウカが予算を承認")),
         (DEEP, t("Build", "設営"), t("October", "10月"), t("Stages by the Engineering Club", "エンジニア部がステージを設営")),
-        (BLUE, t("Rehearse", "リハーサル"), t("Early November", "11月上旬"), t("A full run with every school", "全学園で通し稽古")),
+        (BLUE, t("Rehearse", "練習"), t("Early November", "11月上旬"), t("A full run with every school", "全学園で通し稽古")),
         (CYAN, t("Open", "開幕"), t("14 November", "11月14日"), t("Fireworks at eight", "20時に花火")),
     ]
     steps = []
